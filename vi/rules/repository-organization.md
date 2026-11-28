@@ -1,18 +1,28 @@
 # Tiêu chuẩn tổ chức repository và module CIRNETLAB
 
-- **Trạng thái** — PROPOSED (đề xuất)
-- **Phạm vi** — Toàn bộ repository CIRNETLAB
+- **Trạng thái** — APPROVED (đã phê duyệt)
+- **Phạm vi** — Công việc kỹ thuật trong repository CIRNETLAB
 
-Dùng đề xuất này để rà soát quyền sở hữu, tính gắn kết của tính năng và
-trách nhiệm của module. Ưu tiên [chính sách kiến trúc](../policies/architecture.md)
-hiện hành cùng chỉ dẫn, contract và quy ước của repository sở hữu. Áp dụng
-thay đổi cấu trúc qua quy trình rà soát và cấp quyền của chủ sở hữu.
+Áp dụng tiêu chuẩn cùng [chính sách kiến trúc](../policies/architecture.md),
+chỉ dẫn, contract và quy ước ngôn ngữ của chủ sở hữu. Di chuyển cấu trúc cần
+chủ sở hữu rà soát và phạm vi được cấp quyền.
+
+| Công việc | Cách áp dụng bắt buộc |
+| --- | --- |
+| Triển khai repository mới | Xác định quyền sở hữu, bố cục và kiểm chứng áp dụng ngay từ đầu. |
+| Miền, tính năng hoặc module mới | Áp dụng cho phạm vi mới và các ranh giới bị thay đổi. |
+| Repository hiện có | Giữ cách tổ chức phù hợp và quy ước đã có của chủ sở hữu. |
+| Tái cấu trúc | Xác nhận đường dẫn được phép rồi di chuyển có xét phụ thuộc và bên sử dụng. |
+| Repository giữ chỗ | Giữ số tệp tối thiểu phục vụ mục đích hiện tại cho đến khi có lý do triển khai. |
+| Sửa lỗi thông thường | Áp dụng ràng buộc liên quan và giới hạn thay đổi ở đường dẫn cần sửa. |
 
 ## Quyền sở hữu và tính gắn kết
 
 Dùng **Chủ sở hữu repository → Miền → Tính năng → Module → Tệp** làm các
 cấp logic. Tạo thư mục khi việc đó làm rõ quyền sở hữu, phụ thuộc hoặc
-cách kiểm chứng. Mỗi thư mục liên quan cần có trách nhiệm và miền hoặc
+cách kiểm chứng. Một năng lực nhỏ có thể nằm trong một module gắn kết và
+các phép kiểm thử đặt gần đó. Chỉ tạo thư mục khi có nội dung cần thiết.
+Dùng công cụ gốc của ngôn ngữ để dễ tìm điểm vào và phép kiểm thử. Mỗi thư mục liên quan cần có trách nhiệm và miền hoặc
 module sở hữu dễ tìm. Xác định chủ sở hữu và mục đích của module, tệp,
 artifact sinh tự động và bằng chứng. Dựa vào cấu trúc mã, ranh giới module,
 tài liệu hoặc bản đồ repository hiện có của chủ sở hữu. Chỉ thêm README
@@ -141,4 +151,4 @@ Dùng [Skill cấu trúc repository](../skills/cirnet-repository-structure/SKILL
 cho quy trình rà soát và kiểm chứng.
 
 <!-- source: en/rules/repository-organization.md -->
-<!-- source-sha256: 6f5db767e83726ce935d0145cdb3093b35465b40c380d5edd60ed40b6a617d2a -->
+<!-- source-sha256: d6ce915d027f1426017d0f30c90e520addbfe8160ba785696d7e4be4b770f877 -->

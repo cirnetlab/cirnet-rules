@@ -1,6 +1,6 @@
 ---
 name: cirnet-repository-structure
-description: Use when reviewing repository or module organization, file ownership, generated output, or a scoped file move.
+description: Use when initializing a repository, placing new modules, reviewing ownership or generated outputs, or moving files within scope.
 ---
 
 # Repository structure
@@ -10,8 +10,8 @@ restructuring. Keep language-specific layout that already works.
 Choose AUDIT for review requests or when write scope is unclear.
 Choose MODIFY when the requested change is explicitly authorized.
 
-Use the owner's current instructions and applicable architecture. Consult the
-proposal at `en/rules/repository-organization.md` and, when useful, the optional
+Use the owner's current instructions and applicable architecture. Apply the
+approved standard at `en/rules/repository-organization.md` and, when useful, the optional
 map at `en/templates/repository-map.md`. Read these resources from an approved
 `cirnet-rules` checkout. Report unavailable references and continue with the
 owner evidence in scope.
@@ -28,6 +28,16 @@ proposed action. State the evidence or owner decision needed for any gap.
 Keep proposed cleanup, deletion or restructuring in the findings.
 
 ## MODIFY
+
+For authorized initialization, establish the repository purpose, owner,
+architecture, stack and direct integrations. Inspect the placeholder's
+existing files and instructions. Choose native source, test and configuration
+entrypoints, canonical documentation and allocated output paths as applicable.
+Adapt the local instructions template at `en/templates/AGENTS.md` from the
+approved checkout when
+repository-specific guidance is needed. Add only paths that serve the feature.
+Verify entrypoints, dependencies, owner boundaries, build configuration and
+documentation placement before accepting the layout.
 
 Proceed with explicit authorization for the affected paths and operations.
 If ownership or permission is unresolved, report the dependency and hold the

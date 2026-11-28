@@ -39,6 +39,15 @@ $skills = @(
 ./scripts/verify-install.ps1 -Source $bundle -Agent $agent -Skills $skills
 ```
 
+For repository initialization, significant structure changes or documentation
+work, keep the three defaults and add the required
+`cirnet-repository-structure` and `cirnet-documentation-sync` names to
+`$skills` when you want client discovery. Use the same array for preview,
+apply and verification. If a triggered Skill is not installed, read its
+English definition under `en/skills/` in the approved checkout. Give the
+session read access to that checkout for the canonical Rules and policies
+even when the Skill bodies are installed.
+
 To install the Engineering Workspace UI Skill alongside the defaults, put
 the three default names and `cirnet-engineering-workspace-ui` in `$skills`
 and use the same commands. Give the client session the path and read access
@@ -102,9 +111,9 @@ try the read-only portion of a scoped task.
 | Claude Code | Confirm the single import resolves and the chosen skill is available in the intended project. |
 | Antigravity | Confirm user rules and Skills in the chosen surface and request relevant nested context explicitly if needed. |
 
-For all three, choose one relevant skill, check the local/nested rules, and
-report the checks actually run. This task observed file behavior only in fake
-homes. Native discovery and behavior are NOT_RUN. For update and restore, see
-[distribution](distribution.md).
+For each client, choose a relevant skill, check local and nested rules, and
+record file verification, native discovery and task behavior with the surface
+and client version tested. Mark an unexercised check as NOT_RUN. For update
+and restore, see [distribution](distribution.md).
 
 Use the official [Superpowers plugin](https://github.com/obra/superpowers) through native client discovery when appropriate. Follow the [integration guidance](distribution.md#use-superpowers-with-task-continuity) for optional workflow use, checkpoint ownership and compatible local execution.

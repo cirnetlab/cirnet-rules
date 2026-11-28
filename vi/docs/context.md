@@ -24,6 +24,15 @@ Khi nhiệm vụ ảnh hưởng đến một quyết định kiến trúc CIRNET
 repo sở hữu. Sau khi cài đặt, tìm chính sách trong checkout `cirnet-rules`
 được phép hoặc artifact kiến trúc đã xác minh.
 
+Với repo mới hoặc công việc thay đổi cấu trúc đáng kể, đọc
+[chuẩn tổ chức repo](../rules/repository-organization.md) và dùng
+[Cấu trúc repository](../skills/cirnet-repository-structure/SKILL.md).
+Dùng [Đồng bộ tài liệu](../skills/cirnet-documentation-sync/SKILL.md) và
+[chính sách tài liệu](../policies/documentation.md) khi công việc tài liệu
+thuộc phạm vi này. Nếu client không khám phá được Skill cần dùng, mở định
+nghĩa tiếng Anh trong checkout đã được duyệt. Báo tham chiếu không truy cập
+được trước khi dựa vào chỉ dẫn chưa thể kiểm tra.
+
 Mở [ví dụ kỹ thuật](../skills/cirnet-implementation/references/engineering-examples.md)
 khi Before/After tương tự giúp làm rõ thay đổi. Ví dụ đi cùng skill implementation
 và nằm ngoài context khởi động.
@@ -56,4 +65,4 @@ hoặc 250 dòng cho thân skill. Giữ quy tắc an toàn rõ ràng. Checker b�
 văn bản và cảnh báo tham khảo cho người bảo trì.
 
 <!-- source: en/docs/context.md -->
-<!-- source-sha256: 0e365820959dece3e845441d69afba7b4128b160bc9ba0b75e9b93f2d329f1a1 -->
+<!-- source-sha256: 6a3a2e7a664f408d1b81fe612a9f8f64dd89fd0755d4972558a84ff17e77e78e -->

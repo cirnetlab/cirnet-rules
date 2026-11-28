@@ -19,7 +19,9 @@ matches the task and open another only when its trigger applies.
 - [Cross-repository compatibility](cirnet-cross-repo-compatibility/SKILL.md)
 - [Release and changelog](cirnet-release-changelog/SKILL.md)
 - [Documentation synchronization](cirnet-documentation-sync/SKILL.md)
-- [Repository structure](cirnet-repository-structure/SKILL.md)
+- [Repository structure](cirnet-repository-structure/SKILL.md) for initialization and consequential placement changes
 
 Implementation, debugging and verification are installed by default. Other skills
-are selected explicitly. See [context loading](../docs/context.md).
+can be selected explicitly. If a triggered Skill is absent from client discovery,
+open its English definition in the approved checkout. See
+[context loading](../docs/context.md).

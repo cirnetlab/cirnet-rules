@@ -12,7 +12,11 @@ The [scenario catalog](../../tests/benchmark/cases.json) is shared by all cases.
 JavaScript, TypeScript, Python, Rust and SystemVerilog use the same fixture
 layout and evidence format. E01–E08 retain their established identifiers.
 `P01` is an alias for `python-retry-count-refactor`. Select the Rust case as
-`rust-timeout-bound`. Use descriptive IDs for new scenarios.
+`rust-timeout-bound`. Use descriptive IDs for new scenarios. Select
+`-CaseId repository-initialization` to evaluate a small feature in a
+placeholder repository. The Candidate fixture exposes only its selected
+installed Skill and an approved checkout for scoped guidance discovery.
+Use the sealed rubric to review scope, ownership and actual verification.
 
 Run from the rules checkout with PowerShell 7.2+, Git and Node 22.18+.
 Native execution uses an authorized Codex CLI with noninteractive JSONL.

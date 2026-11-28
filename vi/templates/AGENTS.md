@@ -6,15 +6,19 @@ mù quáng. Bỏ gợi ý không áp dụng. Giữ hành vi chung trong bộ quy
 
 ## Định danh và quyền sở hữu
 
-Nêu mục đích của repository này, giao diện thuộc quyền sở hữu và nguồn chuẩn ở
-upstream. Chỉ rõ đường dẫn được bảo vệ hoặc sinh tự động và lệnh chịu trách nhiệm
+Nêu định danh, mục đích, chủ sở hữu, giao diện thuộc quyền sở hữu và nguồn
+chuẩn upstream của repository. Chỉ rõ đường dẫn được bảo vệ hoặc sinh tự động và lệnh chịu trách nhiệm
 sinh chúng.
 
-## Kiến trúc và lệnh
+## Kiến trúc, bố cục và lệnh
 
-Liên kết kiến trúc hiện tại và chỉ dẫn liên quan trong thư mục con. Cung cấp lệnh
-thiết lập/build/kiểm thử thực tế, thư mục làm việc và điều kiện tiên quyết cho từng
-luồng. Nêu nơi kiểm thử được phép ghi và cách cấp phát đầu ra mà không ghi đè bằng chứng.
+Liên kết kiến trúc chung áp dụng, tiêu chuẩn tổ chức repository và chỉ dẫn
+thư mục con. Ghi rõ cách phiên agent mới tìm được checkout dùng chung đã
+duyệt. Xác định vị trí đã duyệt của mã nguồn, kiểm thử, cấu hình và
+tài liệu cùng chủ sở hữu. Cung cấp lệnh thiết lập, build và kiểm thử gốc,
+thư mục làm việc và điều kiện tiên quyết cho từng luồng. Xác định đầu vào,
+đầu ra sinh tự động, chủ sở hữu và vị trí cấp phát đầu ra kiểm thử. Giữ
+bằng chứng trước đây.
 
 ## Quy trình cục bộ
 
@@ -33,4 +37,4 @@ tin từ bên sử dụng hoặc dữ liệu lịch sử.
 Dùng [bản đồ repository](repository-map.md) cho chi tiết khi task cần đọc thêm.
 
 <!-- source: en/templates/AGENTS.md -->
-<!-- source-sha256: 697531f1a7bf3b5fd7c857eb42db3e38019e2072073eb4f9ba3fa758e8d2539e -->
+<!-- source-sha256: 96ae54c63ff86fd07af7f1864469eaf19b2e6ea6e15e01c4ef067100ec18fe73 -->

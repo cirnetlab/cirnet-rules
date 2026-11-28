@@ -30,11 +30,17 @@ Minimum inputs: Authorized files, intended behavior, owning interfaces and nearb
    those values out of examples and new logs.
 3. Write observable acceptance criteria. Follow local planning rules and use
    `Step → check` for nontrivial work.
-4. Make the smallest coherent change in the existing flow. Keep required failure
+4. For repository initialization or consequential structure changes, resolve
+   the owning boundary, check reusable implementations and choose the smallest
+   native source, test, build and documentation layout before creating files.
+   Apply Repository Structure and use Documentation Synchronization for new or
+   substantially changed docs. Read their English definitions from the approved
+   checkout if they are not installed.
+5. Make the smallest coherent change in the existing flow. Keep required failure
    handling and safety controls. Generate derived output from its owning input.
-5. Add meaningful coverage where warranted. Update affected documentation pairs
-   and run the checks tied to acceptance, including the owner's architecture
-   checks for affected boundaries.
+6. Add meaningful coverage where warranted and update affected documentation
+   pairs. Verify behavior and the changed ownership, placement and dependency
+   boundaries with the applicable owner checks.
 
 For a task with Continuity enabled, save before edits, after native edits and
 when progress or decisions change. Run authorized command milestones with

@@ -18,7 +18,11 @@ Use the repository's documentation policy for the affected scope.
 3. Update English first and review the paired Vietnamese for meaning, commands,
    parameters, versions, test outcomes, compatibility, provenance and safety
    limits before refreshing its source hash.
-4. Run the applicable checker and `git diff --check`. Add `--new-file PATH`
+4. Review ownership and placement of each new page, its navigation, matching
+   EN/VI paths, and consistency with current architecture and implementation.
+   Check that commands, capabilities and verification limits match the evidence.
+   Inspect these properties manually where automated checks cannot establish them.
+   Run the applicable checker and `git diff --check`. Add `--new-file PATH`
    to `check-docs` for each new Markdown path it supports. When no suitable
    checker covers a path, review purpose, overlap, links and translation
    freshness manually within scope. Review duplicate suggestions and report

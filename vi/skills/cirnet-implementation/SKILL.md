@@ -30,12 +30,17 @@ Tối thiểu cần: File được phép sửa, hành vi đích, interface của
    nhắc lại. Giữ các giá trị đó khỏi ví dụ và log mới.
 3. Viết tiêu chí nghiệm thu quan sát được. Theo quy tắc lập kế hoạch cục bộ và
    dùng dạng `Bước → phép kiểm tra` cho việc không đơn giản.
-4. Sửa trong luồng hiện có ở mức nhỏ nhất đủ đáp ứng yêu cầu. Giữ xử lý lỗi
+4. Khi khởi tạo repo hoặc đổi cấu trúc quan trọng, xác định ranh giới sở hữu,
+   kiểm tra phần có thể dùng lại và chọn bố cục mã nguồn, kiểm thử, build và
+   tài liệu gốc tối thiểu trước khi tạo tệp. Áp dụng Repository Structure và
+   dùng Documentation Synchronization cho tài liệu mới hoặc thay đổi đáng kể.
+   Đọc định nghĩa tiếng Anh từ checkout đã duyệt nếu Skill chưa được cài.
+5. Sửa trong luồng hiện có ở mức nhỏ nhất đủ đáp ứng yêu cầu. Giữ xử lý lỗi
    và các biện pháp an toàn cần thiết. Sinh đầu ra dẫn xuất từ đầu vào của bên
    sở hữu.
-5. Bổ sung coverage có ý nghĩa khi cần. Cập nhật cặp tài liệu bị ảnh hưởng và
-   chạy các phép kiểm tra gắn với nghiệm thu, gồm kiểm tra kiến trúc của bên
-   sở hữu đối với ranh giới bị ảnh hưởng.
+6. Bổ sung coverage có ý nghĩa khi cần và cập nhật cặp tài liệu bị ảnh hưởng.
+   Kiểm chứng hành vi cùng ranh giới sở hữu, vị trí và phụ thuộc bị thay đổi
+   bằng các phép kiểm tra áp dụng của chủ sở hữu.
 
 Với công việc có Task Continuity, lưu trước khi sửa, sau khi sửa trực tiếp bằng
 agent và khi tiến độ hoặc quyết định thay đổi. Chạy các mốc lệnh đã được phép
@@ -52,4 +57,4 @@ Mở [Ví dụ kỹ thuật](references/engineering-examples.md#ví-dụ-kỹ-th
 thể tham khảo ca tương tự về API, Vue, testbench RTL hoặc kiểm thử hồi quy.
 
 <!-- source: en/skills/cirnet-implementation/SKILL.md -->
-<!-- source-sha256: ff20b6ba787944c6b3c2ddc97a109d4485a47683b52de1f38726b15d3d47b3fd -->
+<!-- source-sha256: 8ed53ea31a770d3b7a02649825c98112198de3a058f1d14007e0441c7e3fbb40 -->

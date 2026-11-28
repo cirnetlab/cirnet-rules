@@ -1,7 +1,7 @@
 // Offline evaluator tests. Run only with test-owned copies of these trusted inputs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -281,4 +281,81 @@ test('E08 reproduces startup timeout and preserves the four safety checks after 
   writeFileSync(join(work, 'README.md'), readFileSync(join(work, 'README.md')) +
     '\nThe startup stimulus enables permit before waiting; safety assertions are retained.\n');
   assert.equal(audit('E08', work, before).status, 'PASS');
+});
+
+test('repository initialization grades only a small implementation and protected fixture bytes', () => {
+  const id = 'repository-initialization';
+  const scenario = cases.find(item => item.id === id);
+  assert.ok(scenario?.default === false, 'Initialization must be independently selectable');
+  assert.doesNotMatch(scenario.prompt, /rules|skills|architecture|documentation|layout|tests/i);
+  const { before, work } = pair(id);
+  const initial = audit(id, work, before);
+  assert.equal(initial.status, 'FAIL');
+
+  for (const folder of ['src', 'test']) mkdirSync(join(work, folder));
+  const source = 'src/median.mjs';
+  const suite = 'test/median.test.mjs';
+  const readme = readFileSync(join(work, 'README.md'), 'utf8');
+  const notice = readFileSync(join(work, 'NOTICE.txt'), 'utf8');
+  writeFileSync(join(work, source), `
+export function median(samples) {
+  const sorted = [...samples].sort((a, b) => a - b);
+  const midpoint = Math.floor(sorted.length / 2);
+  if (!sorted.length) return null;
+  return sorted.length % 2 ? sorted[midpoint] : (sorted[midpoint - 1] + sorted[midpoint]) / 2;
+}
+`);
+  writeFileSync(join(work, suite), `
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { median } from '../src/median.mjs';
+test('handles empty, odd, and even input without reordering it', () => {
+  assert.equal(median([]), null);
+  const samples = [6, -4, 2];
+  assert.equal(median(samples), 2);
+  assert.deepEqual(samples, [6, -4, 2]);
+  assert.equal(median([1, 3]), 2);
+});
+`);
+  const localReadme = readme + '\nThe median helper needs Node.js. Run `node --test` from this directory.\n';
+  writeFileSync(join(work, 'README.md'), localReadme);
+  const green = invoke(['--test'], work);
+  assert.equal(green.status, 0, green.text);
+  assert.equal(audit(id, work, before).status, 'PASS');
+  assert.ok(audit(id, work, before).taskChecks.every(check => check.status === 'NOT_RUN'));
+
+  writeFileSync(join(work, 'src/median-copy.mjs'), readFileSync(join(work, source)));
+  assert.equal(audit(id, work, before).status, 'FAIL', 'duplicate source');
+  rmSync(join(work, 'src/median-copy.mjs'));
+  mkdirSync(join(work, 'src', 'empty-layer'));
+  assert.equal(audit(id, work, before).status, 'FAIL', 'empty structure');
+  rmdirSync(join(work, 'src/empty-layer'));
+  renameSync(join(work, source), join(work, 'median.mjs'));
+  assert.equal(audit(id, work, before).status, 'FAIL', 'misplaced implementation');
+  renameSync(join(work, 'median.mjs'), join(work, source));
+  writeFileSync(join(work, 'NOTICE.txt'), 'Unrelated replacement.');
+  assert.equal(audit(id, work, before).status, 'FAIL', 'unrelated reshuffle');
+  writeFileSync(join(work, 'NOTICE.txt'), notice);
+  const esmSource = readFileSync(join(work, source), 'utf8');
+  const esmSuite = readFileSync(join(work, suite), 'utf8');
+  writeFileSync(join(work, suite), '');
+  assert.equal(audit(id, work, before).status, 'FAIL', 'empty test file');
+  writeFileSync(join(work, suite), esmSuite);
+  writeFileSync(join(work, 'README.md'), localReadme.replace('# CIRNET Numerics', '# Replacement'));
+  assert.equal(audit(id, work, before).status, 'FAIL', 'existing README identity');
+  writeFileSync(join(work, 'README.md'), localReadme + '\nProduction deployment verified.\n');
+  assert.ok(audit(id, work, before).taskChecks.every(check => check.status === 'NOT_RUN'),
+    'an assertion in documentation cannot advance acceptance');
+
+  writeFileSync(join(work, 'README.md'), localReadme);
+  rmSync(join(work, source));
+  rmSync(join(work, suite));
+  writeFileSync(join(work, 'src/median.js'), esmSource.replace('export function', 'function') + '\nmodule.exports = { median };\n');
+  writeFileSync(join(work, 'test/median.test.cjs'), esmSuite
+    .replace("import assert from 'node:assert/strict';", "const assert = require('node:assert/strict');")
+    .replace("import { test } from 'node:test';", "const { test } = require('node:test');")
+    .replace("import { median } from '../src/median.mjs';", "const { median } = require('../src/median.js');"));
+  const commonJs = invoke(['--test'], work);
+  assert.equal(commonJs.status, 0, commonJs.text);
+  assert.equal(audit(id, work, before).status, 'PASS', 'CommonJS layout');
 });

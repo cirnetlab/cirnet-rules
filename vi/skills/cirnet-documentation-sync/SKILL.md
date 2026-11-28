@@ -18,7 +18,11 @@ Dùng chính sách tài liệu của repository cho phạm vi bị ảnh hưởn
 3. Cập nhật bản Anh trước. Soát nghĩa, lệnh, tham số, phiên bản, kết quả
    kiểm thử, khả năng tương thích, nguồn gốc và giới hạn an toàn trong bản
    Việt tương ứng trước khi cập nhật hash nguồn.
-4. Chạy checker phù hợp và `git diff --check`. Thêm `--new-file PATH` cho mỗi
+4. Rà soát chủ sở hữu và vị trí từng trang mới, điều hướng, đường dẫn EN/VI
+   tương ứng, và sự phù hợp với kiến trúc và triển khai hiện hành. Đối chiếu
+   lệnh, năng lực và giới hạn kiểm chứng với bằng chứng. Kiểm tra thủ công
+   các điểm mà phép kiểm tự động chưa xác lập được.
+   Chạy checker phù hợp và `git diff --check`. Thêm `--new-file PATH` cho mỗi
    đường dẫn Markdown mới mà `check-docs` hỗ trợ. Khi không có checker phù
    hợp cho một đường dẫn, rà soát thủ công trong phạm vi được phép về mục
    đích, phần trùng, liên kết và độ mới của bản dịch. Rà soát đề xuất trùng
@@ -35,4 +39,4 @@ trong `docs/architecture-sources.tsv`. Rà soát các bản có nội dung khác
 và giữ lịch sử khi đề xuất thay liên kết.
 
 <!-- source: en/skills/cirnet-documentation-sync/SKILL.md -->
-<!-- source-sha256: e7f8add63cfe79103279351ce711165f55664a7efcbbca8b38659218d6c86e4d -->
+<!-- source-sha256: 3fe88d18258be7e1660852636fd92944e0e442586fd9842a994fd526830c4b4f -->

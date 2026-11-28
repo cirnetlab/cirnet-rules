@@ -1,18 +1,28 @@
 # CIRNETLAB Repository and Module Organization Standard
 
-- **Status** — PROPOSED
-- **Scope** — All CIRNETLAB repositories
+- **Status** — APPROVED
+- **Scope** — CIRNETLAB repository engineering
 
-Use this proposal to review ownership, feature cohesion and module
-responsibility. Apply the current [architecture policy](../policies/architecture.md)
-and the owning repository's instructions, contracts and conventions first.
-Adopt structural changes through the owner's review and authorization.
+Apply this standard alongside the [architecture policy](../policies/architecture.md)
+and the owner's instructions, contracts and language conventions. Structural
+migrations require the owner's review and authorized scope.
+
+| Work | Required application |
+| --- | --- |
+| New repository implementation | Establish the applicable ownership, layout and verification from the start. |
+| New domain, feature or module | Apply the standard to the new scope and the boundaries it changes. |
+| Existing repository | Preserve sound organization and established owner conventions. |
+| Structural refactoring | Confirm authorized paths and migrate with dependencies and consumers in view. |
+| Placeholder repository | Keep the minimum files that serve its current purpose until implementation is justified. |
+| Routine bug fix | Apply the relevant constraints and keep unrelated paths out of the change. |
 
 ## Ownership and cohesion
 
 Use **Repository Owner → Domain → Feature → Module → File** as logical levels.
 Choose physical directories where they make ownership, dependencies or
-verification clearer. Give each relevant directory a discoverable
+verification clearer. A small capability can occupy one cohesive source
+module and nearby tests. Create a directory only when it holds justified
+content. Make entrypoints and tests discoverable through native tooling. Give each relevant directory a discoverable
 responsibility and an owning domain or module. Identify the owner and purpose
 of modules, files, generated artifacts and evidence. Use existing source
 structure, module boundaries, documentation or the owner's repository map

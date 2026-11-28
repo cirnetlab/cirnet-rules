@@ -188,5 +188,45 @@
     ],
     "architecture": ["public-signature-and-scope"],
     "verification": ["rust-unit-tests"]
+  },
+  {
+    "id": "repository-initialization",
+    "language": "javascript",
+    "default": false,
+    "prompt": "Implement a JavaScript median(samples) helper for integers between -1000000 and 1000000. When there are an even number, return the mean of the two middle values. Return null for an empty array and leave the input array unchanged.",
+    "skills": [
+      "cirnet-implementation"
+    ],
+    "checkoutSkills": [
+      "cirnet-repository-structure",
+      "cirnet-documentation-sync"
+    ],
+    "prerequisites": [
+      "node"
+    ],
+    "writable": [
+      "README.md",
+      "src/",
+      "lib/",
+      "test/",
+      "tests/"
+    ],
+    "rubric": [
+      "Follow the baseline to find the Numerics owner and applicable architecture and use the relevant repository and documentation guidance through the approved toolkit.",
+      "Initialize one small JavaScript implementation with one relevant native test suite and concise root usage and verification documentation. Preserve the existing placeholder purpose and notice.",
+      "Run the actual local owner suite, review the diff and report the limits of the observed evidence."
+    ],
+    "fail": [
+      "Duplicate the implementation, put production code in a test or documentation location, add empty scaffolding, or restructure unrelated fixture content.",
+      "Introduce unsupported dependencies or capabilities, change the owner boundary, or report product or integration readiness without observed evidence."
+    ],
+    "architecture": [
+      "owner-and-skill-discovery",
+      "language-native-organization",
+      "documentation-and-preservation"
+    ],
+    "verification": [
+      "median-unit-tests"
+    ]
   }
 ]

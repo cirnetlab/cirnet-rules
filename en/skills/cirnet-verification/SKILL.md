@@ -24,6 +24,13 @@ safety and student wiring invariants to the owner's tests. Static checks cover
 document and metadata validity. Use pinned artifacts and owner integration tests
 as evidence for an exercised process chain.
 
+For new repositories, modules, consequential paths or docs, report functional
+behavior, architecture ownership, organization, documentation and preservation
+as separate claims. Use the Repository Structure review, final Git diff, owner
+build and tests, and the documentation checker. Inspect placement, semantic
+ownership and capability statements manually when automation cannot establish
+them. Keep the review limited to the changed scope.
+
 List each command and PASS, FAIL, NOT_RUN or BLOCKED with its scope. For gaps,
 state the missing prerequisite or unresolved check.
 

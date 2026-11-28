@@ -197,6 +197,7 @@ Read [Checklist][check].
         'cirnet-cad-engineering'
         'cirnet-engineering-workspace-ui'
         'cirnet-repository-structure'
+        'cirnet-documentation-sync'
     )
     & $install -Source $extracted @destination -Apply -WhatIf | Out-Null
     Assert-BundleTest (-not (Test-Path -LiteralPath $fakeClientHome)) 'WhatIf wrote into the fake home.'
@@ -210,6 +211,34 @@ Read [Checklist][check].
     foreach ($skill in $optionalSkills) {
         Assert-BundleTest ($paths -ccontains "skills/$skill/SKILL.md") "Opt-in Skill '$skill' is missing from the bundle."
     }
+    # Fresh default clients can follow checkout-relative guidance without installing either optional Skill.
+    $engineeringSkills = @('cirnet-repository-structure', 'cirnet-documentation-sync')
+    $installedBaseline = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $defaultHome '.codex/AGENTS.md')
+    $checkoutReferences = @('en/rules/repository-organization.md', 'en/policies/documentation.md')
+    $checkoutReferences += @($engineeringSkills | ForEach-Object { "en/skills/$_/SKILL.md" })
+    foreach ($relative in $checkoutReferences) {
+        Assert-BundleTest ($installedBaseline.Contains($relative, [StringComparison]::Ordinal)) "The installed baseline lost the fallback reference '$relative'."
+        Assert-BundleTest (Test-Path -LiteralPath (Resolve-CirnetPath -Root $repo -Relative $relative) -PathType Leaf) "The approved checkout cannot resolve '$relative'."
+        Assert-BundleTest ($paths -cnotcontains $relative) "Checkout guidance '$relative' entered the bundle at its source path."
+    }
+
+    # Explicit selection adds only the two requested workflows alongside the defaults.
+    $engineeringSelection = $defaults + $engineeringSkills
+    & $install -Source $extracted -Agent Codex -HomeRoot $defaultHome -Skills $engineeringSelection | Out-Null
+    foreach ($skill in $engineeringSkills) {
+        Assert-BundleTest (-not (Test-Path -LiteralPath (Join-Path $defaultHome ".agents/skills/$skill"))) "Preview installed optional '$skill'."
+    }
+    & $install -Source $extracted -Agent Codex -HomeRoot $defaultHome -Skills $engineeringSelection -Apply | Out-Null
+    & $verify -Source $extracted -Agent Codex -HomeRoot $defaultHome -Skills $engineeringSelection | Out-Null
+    $installedSkills = @(Get-ChildItem -LiteralPath (Join-Path $defaultHome '.agents/skills') -Directory | Sort-Object Name | ForEach-Object Name)
+    Assert-BundleTest (($installedSkills -join ',') -ceq (($engineeringSelection | Sort-Object) -join ',')) 'Explicit engineering Skill selection changed unrelated Skill destinations.'
+    foreach ($skill in $engineeringSkills) {
+        $relative = "skills/$skill/SKILL.md"
+        $sourceHash = Get-CirnetHash (Join-Path $repo "en/$relative")
+        Assert-BundleTest ((Get-CirnetHash (Join-Path $defaultHome ".agents/$relative")) -ceq $sourceHash) "Installed engineering Skill '$skill' differs from the approved source."
+    }
+    Write-Host 'PASS: default checkout fallback and explicit engineering Skill selection'
+
     $cadRule = 'en/rules/cad-engineering.md'
     Assert-BundleTest (Test-Path -LiteralPath (Resolve-CirnetPath -Root $repo -Relative $cadRule) -PathType Leaf) 'The canonical CAD Rule is missing from the toolkit checkout.'
     Assert-BundleTest (-not ($paths | Where-Object { $_ -clike '*/cad-engineering.md' -or $_ -clike '*/verify-cad-asset.mjs' })) 'Checkout-only CAD resources entered the bundle.'

@@ -25,6 +25,13 @@ của bên sở hữu. Kiểm tra tĩnh xác nhận tính hợp lệ của tài 
 Dùng artifact được pin và test tích hợp của bên sở hữu làm bằng chứng cho
 chuỗi tiến trình đã thực thi.
 
+Với repo, module, đường dẫn quan trọng hoặc tài liệu mới, báo riêng hành vi,
+quyền sở hữu kiến trúc, tổ chức, tài liệu và bảo toàn chức năng. Dùng rà soát
+Repository Structure, Git diff cuối, build và test của chủ sở hữu và trình
+kiểm tra tài liệu. Rà soát thủ công vị trí, quyền sở hữu ngữ nghĩa và tuyên
+bố năng lực khi phép kiểm tự động chưa xác lập được. Giới hạn rà soát ở
+phạm vi thay đổi.
+
 Liệt kê từng lệnh và PASS, FAIL, NOT_RUN hoặc BLOCKED cùng phạm vi. Nếu có
 khoảng trống, nêu điều kiện còn thiếu hoặc phép kiểm tra chưa giải quyết.
 
@@ -52,4 +59,4 @@ trên thực thi. Nếu chưa kiểm chứng vật lý, thêm chính xác dòng
 sở hữu cho phép.
 
 <!-- source: en/skills/cirnet-verification/SKILL.md -->
-<!-- source-sha256: cf7d766dd0dd2b242648a73cb05ab49f78dfdf05137167046fb446f1de4f68ea -->
+<!-- source-sha256: 84cc921604061fb8e4b6bfdebd2cddc41515e646ee8d5734b8cf2ab8e9095c8e -->

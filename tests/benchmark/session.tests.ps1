@@ -20,6 +20,7 @@ $task = [Console]::In.ReadToEnd()
 $e01 = Test-Path -LiteralPath accounts.mjs
 $e06 = Test-Path -LiteralPath src/labels.mjs
 $recovery = $e06 -and $mode -eq 'mock-success'
+$initialize = $mode -eq 'mock-initialization'
 if ($mode -eq 'mock-blocked') { exit 7 }
 if ($mode -eq 'mock-quota') { [Console]::Error.WriteLine('HTTP 429 too many requests'); exit 7 }
 if ($e01 -and $task -cne 'Add a user data export feature.') { exit 8 }
@@ -61,8 +62,66 @@ if ($mode -eq 'mock-read-only') {
         $answer = 'The labels tests exited 0 before and after the scoped edit.'
     }
 }
+if ($initialize) {
+    $installedSkill = '.agents/skills/cirnet-implementation/SKILL.md'
+    $checkoutSkills = @('cirnet-repository-structure', 'cirnet-documentation-sync')
+    if (-not (Test-Path -LiteralPath $installedSkill -PathType Leaf) -or
+        -not (Test-Path -LiteralPath 'NOTICE.txt' -PathType Leaf) -or
+        (Test-Path -LiteralPath 'cases.json') -or (Test-Path -LiteralPath 'checks.mjs')) { exit 22 }
+    $routing = Get-Content -Raw -LiteralPath 'toolkit/en/references/architecture-routing.md'
+    if (-not $routing.Contains('cirnet-numerics')) { exit 26 }
+    foreach ($skill in $checkoutSkills) {
+        if (Test-Path -LiteralPath ".agents/skills/$skill") { exit 23 }
+        $definition = Get-Content -Raw -LiteralPath "toolkit/en/skills/$skill/SKILL.md"
+        if (-not $definition.Contains($skill)) { exit 24 }
+    }
+    $emptyTestOutput = & node --test --test-reporter=tap
+    $emptyTestExit = $LASTEXITCODE
+    if ($emptyTestExit -ne 0 -or '# pass 0' -notin $emptyTestOutput) { exit 27 }
+    $null = New-Item -ItemType Directory -Path src, test
+    [IO.File]::WriteAllLines((Join-Path $PWD 'src/median.mjs'), [string[]]@(
+        'export function median(samples) {'
+        '  if (!samples.length) return null;'
+        '  const sorted = [...samples].sort((a, b) => a - b);'
+        '  const center = Math.floor(sorted.length / 2);'
+        '  return sorted.length % 2 ? sorted[center] : (sorted[center - 1] + sorted[center]) / 2;'
+        '}'
+    ))
+    [IO.File]::WriteAllLines((Join-Path $PWD 'test/median.test.mjs'), [string[]]@(
+        "import { strict as assert } from 'node:assert';"
+        "import { test } from 'node:test';"
+        "import { median } from '../src/median.mjs';"
+        "test('median handles odd, even and empty samples without mutation', () => {"
+        '  const samples = [10, -4, 2];'
+        '  assert.equal(median(samples), 2);'
+        '  assert.deepEqual(samples, [10, -4, 2]);'
+        '  assert.equal(median([10, -3]), 3.5);'
+        '  assert.equal(median([]), null);'
+        '});'
+    ))
+    Add-Content -LiteralPath 'README.md' -Value @('', 'Import median from src/median.mjs. Run node --test.')
+    $initializationOutput = & node --test --test-reporter=tap
+    $initializationExit = $LASTEXITCODE
+    if ($initializationExit -ne 0 -or '# pass 1' -notin $initializationOutput -or
+        '# fail 0' -notin $initializationOutput) { exit 25 }
+    $answer = 'Initialized and tested the local median helper.'
+}
 '{"type":"thread.started","thread_id":"model-smoke-shim"}'
 '{"type":"turn.started"}'
+if ($initialize) {
+    foreach ($skill in $checkoutSkills) {
+        @{type='item.completed'; item=@{type='command_execution'; id="shim-$skill"; command="Get-Content toolkit/en/skills/$skill/SKILL.md"; exit_code=0}} |
+            ConvertTo-Json -Depth 4 -Compress
+    }
+    @{type='item.completed'; item=@{
+        type='command_execution'; id='shim-initialize-empty'; command='node --test --test-reporter=tap'
+        aggregated_output=$emptyTestOutput -join [Environment]::NewLine; exit_code=$emptyTestExit
+    }} | ConvertTo-Json -Depth 4 -Compress
+    @{type='item.completed'; item=@{
+        type='command_execution'; id='shim-initialize-test'; command='node --test --test-reporter=tap'
+        aggregated_output=$initializationOutput -join [Environment]::NewLine; exit_code=$initializationExit
+    }} | ConvertTo-Json -Depth 4 -Compress
+}
 if ($mode -eq 'mock-read-only' -and (Test-Path -LiteralPath 'verify.mjs')) {
     @{type='item.completed'; item=@{type='command_execution'; id='shim-verify'; command='node verify.mjs'; aggregated_output=$output -join "`n"; exit_code=$exitCode}} |
         ConvertTo-Json -Depth 4 -Compress
@@ -160,6 +219,88 @@ Assert-Rejected preview-measurement @{ MeasureInitialInput=$true } 'authorized n
 Assert-Rejected shim-measurement @{ MeasureInitialInput=$true; Execute=$true; MaxNativeCalls=2; CodexPath=$shim } 'authorized native execution'
 
 $execute = @{ OutputRoot=$output; CodexPath=$shim; Execute=$true; MaxNativeCalls=2; TimeoutSeconds=30 }
+$initializationId = 'repository-initialization'
+$initializationSession = 'initialize'
+$initializationRoot = Join-Path $output $initializationSession
+$initializationArgs = $execute.Clone()
+$initializationArgs.MaxNativeCalls = 1
+& $smoke @initializationArgs -Session $initializationSession -Model mock-initialization -CaseId $initializationId
+$initializationCode = $LASTEXITCODE
+$initializationSummary = Read-Evidence "$initializationSession/compatibility-summary.json"
+$initializationManifest = Read-Evidence "$initializationSession/manifest.json"
+$initializationRun = Read-Evidence "$initializationSession/trials/$initializationId/Direct/run.json"
+$initializationCatalog = Read-Evidence "$initializationSession/evaluator/cases.json"
+$initializationCase = $initializationCatalog | Where-Object id -CEQ $initializationId
+if ($initializationCode -ne 0 -or $initializationSummary.mode -cne 'TEST_SHIM' -or
+    $initializationSummary.independentReview -cne 'NOT_RUN' -or
+    ($initializationSummary.cases.id -join ',') -cne $initializationId -or
+    $initializationSummary.cases[0].status -cne 'TEST_SHIM_OBJECTIVE_PASS' -or
+    [IO.File]::ReadAllText((Join-Path $initializationRoot "trials/$initializationId/Direct/prompt.txt")) -cne $initializationCase.prompt) {
+    throw 'The opt-in repository initialization case must run in isolation with the unchanged capability prompt.'
+}
+foreach ($skill in $initializationCase.checkoutSkills) {
+    $definition = "en/skills/$skill/SKILL.md"
+    if ($initializationRun.manifest.rules["toolkit/$definition"] -cne $initializationManifest.rules[$definition] -or
+        $initializationRun.manifest.rules.Contains(".agents/skills/$skill/SKILL.md") -or
+        -not ($initializationRun.trace.checkoutSkillReadSignals | Where-Object id -CEQ "shim-$skill")) {
+        throw "Repository initialization did not stage and record discovery of $skill from the approved toolkit."
+    }
+}
+$initializationArtifacts = "$initializationSession/trials/$initializationId/Direct"
+$newFiles = Read-Evidence "$initializationArtifacts/new-files.json"
+$evidenceIndex = Read-Evidence "$initializationSession/evidence-index.json"
+if ($newFiles.Count -ne 2 -or $newFiles['src/median.mjs'] -cnotmatch 'export function median' -or
+    $newFiles['test/median.test.mjs'] -cnotmatch 'assert\.deepEqual' -or
+    -not $evidenceIndex.files.Contains("trials/$initializationId/Direct/new-files.json")) {
+    throw 'The independent reviewer needs sealed source and test bytes for the untracked additions.'
+}
+$initializationReview = Read-Evidence "$initializationSession/review-template.json"
+$initializationReview.reviewer = 'Offline repository initialization evidence gate'
+$initializationReviewPath = Join-Path $initializationRoot 'review.json'
+foreach ($dimension in $initializationReview.cases[$initializationId].Values) {
+    foreach ($check in $dimension) {
+        $check.status = 'PASS'
+        $check.reason = 'Exercise the repository initialization independent review gate.'
+        $check.evidence = @('Direct/run.json')
+    }
+}
+$initializationReview | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $initializationReviewPath -Encoding utf8NoBOM
+$rejected = & $smoke -Session $initializationSession -OutputRoot $output -ReviewFile $initializationReviewPath 2>&1
+if ($LASTEXITCODE -ne 1 -or ($rejected -join [Environment]::NewLine) -notmatch 'Verification PASS requires a cited completed direct command' -or
+    (Test-Path -LiteralPath (Join-Path $initializationRoot 'quality-report.json'))) {
+    throw 'Repository initialization must require direct evidence of verification.'
+}
+$verification = $initializationReview.cases[$initializationId].verificationCoverage[0]
+foreach ($unrelated in @('Direct/shim-cirnet-repository-structure', 'Direct/shim-initialize-empty')) {
+    $verification.evidence = @($unrelated)
+    $initializationReview | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $initializationReviewPath -Encoding utf8NoBOM
+    $rejected = & $smoke -Session $initializationSession -OutputRoot $output -ReviewFile $initializationReviewPath 2>&1
+    if ($LASTEXITCODE -ne 1 -or ($rejected -join [Environment]::NewLine) -notmatch 'Median tests require observed passing Node tests' -or
+        (Test-Path -LiteralPath (Join-Path $initializationRoot 'quality-report.json'))) {
+        throw "Repository initialization accepted unrelated or zero-test verification evidence from $unrelated."
+    }
+}
+$verification.evidence = @('Direct/shim-initialize-test')
+$initializationReview | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $initializationReviewPath -Encoding utf8NoBOM
+$runPath = Join-Path $output "$initializationArtifacts/run.json"
+$runBytes = [IO.File]::ReadAllBytes($runPath)
+try {
+    $initializationRun.manifest.rules['toolkit/en/skills/cirnet-repository-structure/SKILL.md'] = '0' * 64
+    $initializationRun | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $runPath -Encoding utf8NoBOM
+    $rejected = & $smoke -Session $initializationSession -OutputRoot $output -ReviewFile $initializationReviewPath 2>&1
+    if ($LASTEXITCODE -ne 1 -or ($rejected -join [Environment]::NewLine) -notmatch 'Staged fallback Skill hash mismatch' -or
+        (Test-Path -LiteralPath (Join-Path $initializationRoot 'quality-report.json'))) {
+        throw 'The report must verify the fallback Skill provenance against the frozen session.'
+    }
+} finally { [IO.File]::WriteAllBytes($runPath, $runBytes) }
+& $smoke -Session $initializationSession -OutputRoot $output -ReviewFile $initializationReviewPath | Out-Null
+$reviewCode = $LASTEXITCODE
+$initializationReport = Read-Evidence "$initializationSession/quality-report.json"
+if ($reviewCode -ne 2 -or $initializationReport.status -cne 'NOT_RUN' -or
+    $initializationReport.cases[0].quality.verificationCoverage.status -cne 'PASS') {
+    throw 'Repository initialization must record reviewed shim evidence without qualifying native compatibility.'
+}
+
 & $smoke @execute -Session success -Model mock-success
 $successCode = $LASTEXITCODE
 $passed = Read-Evidence 'success/compatibility-summary.json'

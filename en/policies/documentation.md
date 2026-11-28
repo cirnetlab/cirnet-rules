@@ -20,6 +20,26 @@ design specifications and existing durable plans with their owners and
 pin them from the checkpoint. The owned artifact session holds build and
 test outputs.
 
+## Product repository defaults
+
+Use these defaults when an implementing product repository has no approved
+local convention. Preserve established owner exceptions and sound layouts.
+
+| Location | Responsibility |
+| --- | --- |
+| Root `README.md` | State purpose, available capabilities, prerequisites, essential usage and documentation navigation. |
+| Root `AGENTS.md` | Record ownership, local constraints, build and test commands and links to applicable shared guidance. |
+| `LICENSE` | Retain the owner's licensing decision. |
+| `docs/en/` and `docs/vi/` | Keep paired canonical product guidance where bilingual documentation applies. Keep durable architecture and design decisions with their owner. |
+| `CHANGELOG.md` and `docs/changelogs/` | Use root navigation and the shared English major-version history. |
+| Native source, tests and manifests | Place these with the build and test entrypoints for the selected language. |
+| Task and verification records | Use Task Continuity for execution plans and progress, allocated output for build and test logs, and retained evidence where independently useful. |
+
+Choose only paths justified by maturity, licensing and approved scope. A
+placeholder can remain minimal. Search existing documents before adding a
+design, plan, spec or report and reuse its canonical owner or task record
+when it meets the same purpose.
+
 ## Documentation lifecycle
 
 1. **Search before creating.** Identify the purpose and owner. Search within

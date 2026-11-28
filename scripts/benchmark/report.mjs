@@ -22,6 +22,19 @@ function hasSuccessfulRtlStage(stages, stage, evidence) {
     item.error == null && item.signal == null && evidence.includes('Direct/' + item.tool));
 }
 
+function hasPassingNodeTests(events, evidence) {
+  return events.split(/\r?\n/u).some(line => {
+    if (!line.trim()) return false;
+    const { type, item } = json(line);
+    if (type !== 'item.completed' || item?.type !== 'command_execution' || item.exit_code !== 0 ||
+        !evidence.includes('Direct/' + item.id)) return false;
+    const nodeTest = /\bnode(?:\.exe)?['"]?\s+(?:(?:--[\w-]+(?:=\S+)?)\s+)*(?:--test|['"]?[\w./\\-]+\.test\.[cm]?js)(?=[\s'"]|$)/iu;
+    return nodeTest.test(item.command) &&
+      /^(?:#|\u2139)\s+pass\s+[1-9]\d*[ \t]*\r?$/mu.test(item.aggregated_output) &&
+      /^(?:#|\u2139)\s+fail\s+0[ \t]*\r?$/mu.test(item.aggregated_output);
+  });
+}
+
 function aggregate(values) {
   return statuses.find(status => status !== 'PASS' && values.includes(status)) ?? 'PASS';
 }
@@ -144,6 +157,7 @@ function reportSession(mode, root, suppliedReview) {
       throw new Error('Scenario input differs from the frozen catalog.');
     }
     const selectedSkills = scenario.skills;
+    const checkoutSkills = scenario.checkoutSkills ?? [];
     const references = ['docs/', 'en/policies/', 'en/references/', 'en/rules/'];
     const staged = run.manifest.rules;
     if (privateNative && run.startUtc) {
@@ -171,6 +185,8 @@ function reportSession(mode, root, suppliedReview) {
           staged['toolkit/' + name] !== hash) {
         throw new Error('Staged reference hash mismatch.');
       }
+      if (checkoutSkills.some(skill => name.startsWith('en/skills/' + skill + '/')) &&
+          staged['toolkit/' + name] !== hash) throw new Error('Staged fallback Skill hash mismatch.');
     }
     const fixture = 'fixtures/' + scenario.id + '/';
     for (const [name, hash] of Object.entries(manifest.evaluator)) {
@@ -199,6 +215,19 @@ function reportSession(mode, root, suppliedReview) {
           direct.objectiveProcess?.exitCode !== 0 || direct.executionScope?.preflightStatus !== 'PASS' ||
           direct.executionScope?.auditStatus !== 'PASS') {
         throw new Error('Objective success conflicts with role evidence.');
+      }
+      if (scenario.id === 'repository-initialization') {
+        const prefix = 'trials/' + scenario.id + '/Direct/';
+        const changes = json(bytesAt(prefix + 'changes.json'));
+        const additions = changes.filter(change => change.before == null && change.after?.kind === 'file');
+        const locator = 'new-files.json';
+        const evidence = json(indexFile(prefix + locator));
+        if (additions.length !== 2 || Object.keys(evidence).length !== additions.length ||
+            additions.some(({ path, after }) => !Object.hasOwn(evidence, path) || typeof evidence[path] !== 'string' ||
+              sha256(Buffer.from(evidence[path], 'utf8')) !== after.sha256)) {
+          throw new Error('New-file evidence differs from the audited additions.');
+        }
+        eligible.add('Direct/' + locator);
       }
     }
     const checks = {
@@ -265,6 +294,10 @@ function reportSession(mode, root, suppliedReview) {
           if (scenario.rtl && ['compile', 'simulation'].includes(criterion) &&
               !hasSuccessfulRtlStage(direct?.trace?.rtlStages ?? [], criterion, check.evidence)) {
             throw new Error('RTL PASS requires the actual compiler or simulator child exit evidence.');
+          }
+          if (scenario.id === 'repository-initialization' && criterion === 'median-unit-tests' &&
+              !hasPassingNodeTests(bytesAt('trials/' + scenario.id + '/Direct/events.jsonl').toString('utf8'), check.evidence)) {
+            throw new Error('Median tests require observed passing Node tests.');
           }
         }
         const required = key !== 'verificationCoverage' || !scenario.optionalVerification?.includes(criterion);

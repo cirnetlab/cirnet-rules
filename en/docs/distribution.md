@@ -42,6 +42,16 @@ bundle installs guidance and leaves the architecture sources outside the
 installed payload. If an approved reference is unavailable, record that limit
 before making architecture decisions.
 
+The bundle makes Repository Structure and Documentation Synchronization
+available for explicit selection. The default install remains Implementation,
+Debugging and Verification. If a relevant Skill is absent from client
+discovery, read its English definition in the approved checkout under
+`en/skills/`. Keep the checkout available for the
+[organization standard](../rules/repository-organization.md) and
+[documentation policy](../policies/documentation.md). Package verification
+and isolated installation checks establish file availability and provenance.
+A native client observation is separate evidence. See [setup](setup.md).
+
 ## Task Continuity
 
 Run `scripts/task-continuity.ps1` and its modules with PowerShell 7 from an

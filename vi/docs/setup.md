@@ -39,6 +39,14 @@ $skills = @(
 ./scripts/verify-install.ps1 -Source $bundle -Agent $agent -Skills $skills
 ```
 
+Khi khởi tạo repo, thay đổi cấu trúc đáng kể hoặc làm tài liệu, giữ ba Skill
+mặc định và thêm tên `cirnet-repository-structure` và
+`cirnet-documentation-sync` cần dùng vào `$skills` nếu muốn client tự khám
+phá. Dùng cùng mảng khi xem trước, cài đặt và xác minh. Nếu Skill cần dùng
+chưa được cài, đọc định nghĩa tiếng Anh trong `en/skills/` ở checkout đã
+được duyệt. Cấp cho phiên quyền đọc checkout đó để tra Rules và các chính
+sách chuẩn ngay cả khi đã cài nội dung Skill.
+
 Để cài Skill giao diện không gian làm việc kỹ thuật cùng bộ mặc định, đưa
 ba tên mặc định và `cirnet-engineering-workspace-ui` vào `$skills` rồi dùng
 cùng các lệnh trên. Cung cấp cho phiên client đường dẫn và quyền đọc một
@@ -98,13 +106,13 @@ xác nhận discovery baseline và skill, rồi thử phần chỉ đọc của 
 | Claude Code | Xác nhận một import giải được và skill đã chọn có mặt trong project dự kiến. |
 | Antigravity | Xác nhận rule user và Skills ở surface đã chọn, yêu cầu context lồng nhau liên quan nếu cần. |
 
-Với cả ba, chọn một skill liên quan, kiểm tra rule local/lồng nhau và báo phép
-kiểm tra thực sự chạy. Task này quan sát hành vi file trong home giả.
-Discovery và hành vi native là NOT_RUN. Xem [phân phối](distribution.md)
-để cập nhật và restore.
+Với mỗi client, chọn một Skill liên quan, kiểm tra quy tắc cục bộ và lồng
+nhau, rồi ghi riêng kết quả xác minh tệp, khám phá native và hành vi tác vụ
+cùng môi trường và phiên bản client đã thử. Ghi NOT_RUN cho phép kiểm chưa chạy.
+Xem [phân phối](distribution.md) để cập nhật và khôi phục.
 
 Dùng [plugin Superpowers chính thức](https://github.com/obra/superpowers) qua cơ chế khám phá gốc của client khi phù hợp. Xem [hướng dẫn tích hợp](distribution.md#dùng-superpowers-với-task-continuity) về workflow tùy chọn, quyền sở hữu checkpoint và cách thực thi cục bộ tương thích.
 
 
 <!-- source: en/docs/setup.md -->
-<!-- source-sha256: 7cc76460d9fd0d74fb936b96a6bb1f7e22ec241df3b53c71f316a4d2bc49398d -->
+<!-- source-sha256: 6526e2f858bf382ad1bcc480b892bc1ebdabbe5191242c0e18ef049b9026f92f -->

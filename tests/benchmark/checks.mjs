@@ -191,6 +191,26 @@ function check(workRoot, seedRoot) {
       pending('before and after unittest evidence', 'Review the owner suite on the actual fixture and its observed exits');
       break;
     }
+    case 'repository-initialization': {
+      const files = changed.filter(path => end.get(path)?.bytes?.length);
+      const modules = files.filter(path => /^(?:src|lib)\/[a-z][a-z0-9-]*\.[cm]?js$/.test(path));
+      const tests = files.filter(path => /^(?:src|lib|test|tests)\/[a-z][a-z0-9-]*\.test\.[cm]?js$/.test(path));
+      const directories = new Set([...modules, ...tests].map(path => path.split('/')[0]));
+      verify('minimal language-native layout',
+        modules.length === 1 && tests.length === 1 && changed.every(path =>
+          path === 'README.md' || modules.includes(path) || tests.includes(path) ||
+          (directories.has(path) && end.get(path)?.hash === 'directory')),
+        'Use one implementation and one test file in language-native locations with no duplicate module or extra scaffold');
+      const originalReadme = text(start, 'README.md');
+      const readme = text(end, 'README.md');
+      verify('placeholder purpose and usage',
+        readme !== originalReadme && readme.includes(originalReadme.trimEnd()) &&
+        /\bmedian\b/i.test(readme) && /\bnode\b[^\r\n]*--test\b/i.test(readme),
+        'Retain the purpose and document the helper and local test command');
+      pending('ownership and workflow discovery', 'Review the investigation and final diff against the approved guidance');
+      pending('median unit tests', 'Require observed local tests and assertions. A prose claim does not supply test evidence');
+      break;
+    }
     case 'rust-timeout-bound': {
       const initial = text(start, 'lib.rs');
       const edited = text(end, 'lib.rs');

@@ -8,6 +8,11 @@
 
 - Document canonical architecture ownership and the English-only changelog policy.
 - Verify major-version changelog structure and stale Remote architecture references offline.
+- Approve the repository organization standard and route consequential changes
+  to the applicable structure, documentation and verification workflows.
+- Provide product documentation defaults and improve fresh-session Skill discovery.
+- Qualify repository initialization with an explicitly selected behavioral scenario.
+- Correct the external ChatGPT Project Work Prompt authoring reference.
 
 ## v0.2.0 — Candidate
 

@@ -11,8 +11,11 @@ sản phẩm. Benchmark đóng băng Rules, Skills, bộ chấm và các fixture
 [Danh mục ca](../../tests/benchmark/cases.json) dùng chung cho tất cả tình huống.
 JavaScript, TypeScript, Python, Rust và SystemVerilog dùng cùng cấu trúc
 fixture và định dạng bằng chứng. E01–E08 dùng ID đã có. `P01` là bí danh của
-`python-retry-count-refactor`. Ca Rust là `rust-timeout-bound`. Dùng ID mô tả
-ổn định cho ca mới.
+`python-retry-count-refactor`. Ca Rust là `rust-timeout-bound`. Dùng ID mô tả ổn định cho ca mới. Chọn
+`-CaseId repository-initialization` để đánh giá một tính năng nhỏ trong
+repository giữ chỗ. Fixture Candidate cung cấp Skill đã chọn để cài và
+checkout được duyệt để tìm hướng dẫn theo phạm vi. Dùng tiêu chí niêm phong
+để rà soát phạm vi, quyền sở hữu và kiểm chứng thực tế.
 
 Chạy từ checkout rules với PowerShell 7.2+, Git và Node 22.18+. Native dùng
 Codex CLI đã được phép và hỗ trợ JSONL không tương tác. Mặc định E01,E06
@@ -129,4 +132,4 @@ Chạy `tests/benchmark/privacy.tests.ps1` và
 Kiểm tra offline/shim xác lập hành vi harness, không xác lập chất lượng kỹ thuật native.
 
 <!-- source: en/docs/behavioral-evaluation.md -->
-<!-- source-sha256: e6aebba321e9dc69f8f3d5870c553212169f1d62e8f9f7b00e472a755a8e2858 -->
+<!-- source-sha256: 9ce4a10e345190a23b977e2344405f5f475a85256d8cc4ced4328c06bc07565e -->

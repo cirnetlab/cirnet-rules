@@ -19,6 +19,26 @@ giữ đầu vào dẫn xuất bên ngoài snapshot niêm phong. Giữ đặc t�
 giá trị riêng và kế hoạch dài hạn hiện có tại repo sở hữu, rồi ghim chúng
 từ checkpoint. Phiên artifact được cấp quyền lưu đầu ra build và test.
 
+## Mặc định cho repository sản phẩm
+
+Dùng các mặc định này khi repo sản phẩm đang triển khai chưa có quy ước
+cục bộ đã duyệt. Giữ ngoại lệ của chủ sở hữu và bố cục hiện có nếu phù hợp.
+
+| Vị trí | Trách nhiệm |
+| --- | --- |
+| `README.md` ở gốc | Nêu mục đích, năng lực sẵn có, điều kiện tiên quyết, cách dùng chính và điều hướng tài liệu. |
+| `AGENTS.md` ở gốc | Ghi chủ sở hữu, ràng buộc cục bộ, lệnh build và kiểm thử, cùng liên kết hướng dẫn chung áp dụng. |
+| `LICENSE` | Giữ quyết định cấp phép của chủ sở hữu. |
+| `docs/en/` và `docs/vi/` | Giữ các cặp hướng dẫn sản phẩm chuẩn khi áp dụng tài liệu song ngữ. Lưu quyết định kiến trúc hoặc thiết kế có giá trị lâu dài tại chủ sở hữu. |
+| `CHANGELOG.md` và `docs/changelogs/` | Dùng điều hướng ở gốc và lịch sử tiếng Anh dùng chung theo phiên bản major. |
+| Mã nguồn, kiểm thử và manifest gốc | Đặt theo điểm vào build và kiểm thử của ngôn ngữ đã chọn. |
+| Hồ sơ tác vụ và kiểm chứng | Dùng Task Continuity cho kế hoạch thực thi và tiến độ, vị trí đầu ra được cấp phát cho log build và test, và lưu bằng chứng khi có giá trị riêng. |
+
+Chỉ chọn đường dẫn phù hợp với độ trưởng thành, cấp phép và phạm vi đã duyệt.
+Repo giữ chỗ có thể duy trì tối thiểu. Tìm tài liệu trước khi thêm thiết kế,
+kế hoạch, đặc tả hoặc báo cáo. Dùng lại tài liệu chuẩn hay hồ sơ tác vụ nếu
+đã phục vụ cùng mục đích.
+
 ## Vòng đời tài liệu
 
 1. **Tìm trước khi tạo.** Xác định mục đích và chủ sở hữu. Tìm trong repository
@@ -120,4 +140,4 @@ metadata của nó.
   tạo cây song ngữ hoặc sửa repository khác.
 
 <!-- source: en/policies/documentation.md -->
-<!-- source-sha256: faa28169005b63929212e4d7485059ae01b9bdc51f3e5461820b285a57d1ad12 -->
+<!-- source-sha256: fbb14efd2556af62eb39c3626bdcb1fad081966762297c2e635777b2a4a41126 -->

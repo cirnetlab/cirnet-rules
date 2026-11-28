@@ -38,6 +38,15 @@ chiếu byte cần dùng với [`docs/architecture-sources.tsv`](../../docs/arch
 Bundle cài hướng dẫn, còn các nguồn kiến trúc nằm ngoài payload cài đặt.
 Nếu không có nguồn tham chiếu được phép, báo giới hạn trước khi quyết định về kiến trúc.
 
+Bundle cung cấp Cấu trúc repository và Đồng bộ tài liệu để chọn cài riêng.
+Cài mặc định vẫn gồm Triển khai, Chẩn đoán lỗi và Kiểm chứng. Nếu client
+không khám phá được Skill liên quan, đọc định nghĩa tiếng Anh trong
+`en/skills/` của checkout đã được duyệt. Giữ quyền đọc checkout để tra
+[chuẩn tổ chức repo](../rules/repository-organization.md) và
+[chính sách tài liệu](../policies/documentation.md). Xác minh gói và kiểm tra
+cài đặt cô lập chứng minh tệp sẵn có và có nguồn gốc xác định. Quan sát
+client native là bằng chứng riêng. Xem [thiết lập](setup.md).
+
 ## Task Continuity
 
 Chạy `scripts/task-continuity.ps1` cùng các module bằng PowerShell 7 từ checkout
@@ -641,4 +650,4 @@ Receipt và thư mục rỗng có thể còn lại sau khi restore thành công.
 đã thử trước đó để phục hồi.
 
 <!-- source: en/docs/distribution.md -->
-<!-- source-sha256: c8a8bd6907c27143d7fca567c400c421a6f929bda541a33ae3c6d3e311f92c83 -->
+<!-- source-sha256: dae32207030cc061db5ce669c1a27c6f7e72be8bf79e2e0efc19a4321da4606c -->

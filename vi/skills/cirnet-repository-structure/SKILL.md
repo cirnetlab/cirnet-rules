@@ -1,6 +1,6 @@
 ---
 name: cirnet-repository-structure
-description: Dùng khi rà soát cách tổ chức repository hoặc module, quyền sở hữu tệp, đầu ra sinh tự động hoặc việc di chuyển tệp có phạm vi.
+description: Dùng khi khởi tạo repository, bố trí module mới, rà soát quyền sở hữu hoặc đầu ra sinh tự động, hay di chuyển tệp trong phạm vi.
 ---
 
 # Cấu trúc repository
@@ -10,8 +10,8 @@ cấu trúc code. Giữ layout theo ngôn ngữ nếu đang phù hợp.
 Chọn AUDIT khi được yêu cầu rà soát hoặc khi phạm vi ghi chưa rõ.
 Chọn MODIFY khi thay đổi được yêu cầu đã có quyền rõ ràng.
 
-Dùng chỉ dẫn hiện hành của chủ sở hữu và kiến trúc áp dụng. Tham khảo đề xuất
-tại `en/rules/repository-organization.md` và mẫu bản đồ tùy chọn tại
+Dùng chỉ dẫn hiện hành của chủ sở hữu và kiến trúc áp dụng. Áp dụng tiêu chuẩn
+đã duyệt tại `en/rules/repository-organization.md` và mẫu bản đồ tùy chọn tại
 `en/templates/repository-map.md` khi hữu ích. Đọc các tài liệu này từ checkout
 `cirnet-rules` đã duyệt. Báo tài liệu nào không truy cập được và tiếp tục với
 bằng chứng của chủ sở hữu trong phạm vi.
@@ -28,6 +28,14 @@ và hành động đề xuất. Nêu bằng chứng hoặc quyết định cần
 còn thiếu. Ghi đề xuất dọn dẹp, xóa hoặc tái cấu trúc trong phần phát hiện.
 
 ## MODIFY
+
+Khi được phép khởi tạo, xác định mục đích repo, chủ sở hữu, kiến trúc,
+công nghệ và tích hợp trực tiếp. Kiểm tra tệp và chỉ dẫn đang có của repo
+giữ chỗ. Chọn điểm vào mã nguồn, kiểm thử và cấu hình theo ngôn ngữ, tài
+liệu chuẩn và đường dẫn cấp phát đầu ra khi áp dụng. Điều chỉnh
+mẫu chỉ dẫn cục bộ tại `en/templates/AGENTS.md` từ checkout đã duyệt khi cần hướng dẫn riêng
+của repo. Chỉ thêm đường dẫn phục vụ tính năng. Kiểm tra điểm vào, phụ
+thuộc, ranh giới sở hữu, cấu hình build và vị trí tài liệu trước nghiệm thu.
 
 Chỉ triển khai khi có quyền rõ ràng cho các đường dẫn và thao tác liên quan.
 Nếu còn vướng quyền sở hữu hoặc quyền thao tác, nêu điều kiện còn thiếu và
@@ -46,4 +54,4 @@ sửa, artifact được bảo vệ, bước migration, kết quả kiểm chứ
 Ví dụ: Chỉ di chuyển nguồn của binding sinh tự động sau khi tìm generator và mọi consumer. Sinh lại output bằng lệnh của owner.
 
 <!-- source: en/skills/cirnet-repository-structure/SKILL.md -->
-<!-- source-sha256: 8691b4c5c99faf90c92238f6ac384425aa9820478a382b95789921ecf742de0e -->
+<!-- source-sha256: fd5973a752c22efd8925a5e865b02c8e6d9bdcb898b8e701da0637b0fe3e0342 -->

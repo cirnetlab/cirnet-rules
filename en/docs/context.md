@@ -24,6 +24,15 @@ sections and [ownership routing](../references/architecture-routing.md) to find
 the repository owner. After installation, locate the policy in an approved
 `cirnet-rules` checkout or a verified architecture artifact.
 
+For a new repository or consequential structural work, read the
+[repository organization standard](../rules/repository-organization.md)
+and use [Repository Structure](../skills/cirnet-repository-structure/SKILL.md).
+Use [Documentation Synchronization](../skills/cirnet-documentation-sync/SKILL.md)
+and the [documentation policy](../policies/documentation.md) for applicable
+documentation work. When an applicable Skill is missing from client
+discovery, open its English definition in the approved checkout. Report an
+unavailable reference before relying on guidance you could not inspect.
+
 Open [Engineering examples](../skills/cirnet-implementation/references/engineering-examples.md)
 when a comparable Before/After would clarify a change. The examples travel with
 the implementation skill and stay out of startup context.

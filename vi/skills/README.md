@@ -19,10 +19,12 @@ chỉ mở vai trò khác khi trigger áp dụng.
 - [Tương thích liên repo](cirnet-cross-repo-compatibility/SKILL.md)
 - [Release và changelog](cirnet-release-changelog/SKILL.md)
 - [Đồng bộ tài liệu](cirnet-documentation-sync/SKILL.md)
-- [Cấu trúc repository](cirnet-repository-structure/SKILL.md)
+- [Cấu trúc repository](cirnet-repository-structure/SKILL.md) khi khởi tạo hoặc thay đổi vị trí tệp có ảnh hưởng
 
 Implementation, debugging và verification được cài mặc định. Các skill khác
-được chọn rõ ràng. Xem [nạp context](../docs/context.md).
+có thể được chọn cài riêng. Nếu client không khám phá được Skill cần dùng,
+mở định nghĩa tiếng Anh trong checkout đã được duyệt. Xem
+[nạp context](../docs/context.md).
 
 <!-- source: en/skills/README.md -->
-<!-- source-sha256: 3458ee4990edb22e42ce229e5e5b53a4eecc258536312c4eff0065f1e169985d -->
+<!-- source-sha256: bf5522f22c0f261e8b38bbd86f695ca72865d5a6fc1f964a1dfac76b3a9f191e -->
