@@ -33,9 +33,13 @@ $linkDoc = 'skills/cirnet-verification/SKILL.md'
 
 try {
     New-Item -ItemType Directory -Path (Join-Path $fixture 'skills/cirnet-verification/references') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fixture 'LICENSES') -Force | Out-Null
     $payload = [ordered]@{
         'AGENTS.md' = "# Test baseline`n"
         'LICENSE' = "Test notice`n"
+        'LICENSING.md' = "Test licensing scope`n"
+        'LICENSES/GPL-3.0.txt' = "Test GPL notice`n"
+        'LICENSES/Apache-2.0.txt' = "Test Apache notice`n"
         'THIRD_PARTY_NOTICES.md' = "[License](LICENSE)`n"
         $linkDoc = @'
 ---
@@ -172,8 +176,10 @@ Read [Checklist][check].
     [IO.Compression.ZipFile]::ExtractToDirectory($report.Archive, $extracted)
     $extractedBundle = & $package -Verify -Source $extracted
     $paths = @($extractedBundle.Manifest.files | ForEach-Object path)
-    Assert-BundleTest ($paths.Count -ge 4 -and $paths -ccontains 'AGENTS.md' -and $paths -ccontains 'LICENSE') 'Missing packaged runtime files.'
-    Assert-BundleTest (-not ($paths | Where-Object { $_ -cnotmatch '^(?:AGENTS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|skills/cirnet-.+)$' })) 'Payload escaped the allowlist.'
+    foreach ($required in @('AGENTS.md', 'LICENSE', 'LICENSING.md', 'LICENSES/GPL-3.0.txt', 'LICENSES/Apache-2.0.txt')) {
+        Assert-BundleTest ($paths -ccontains $required) "Missing packaged licensing or runtime file: $required"
+    }
+    Assert-BundleTest (-not ($paths | Where-Object { $_ -cnotmatch '^(?:AGENTS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|LICENSING\.md|LICENSES/(?:GPL-3\.0|Apache-2\.0)\.txt|skills/cirnet-.+)$' })) 'Payload escaped the allowlist.'
     Assert-BundleTest ($extractedBundle.Manifest.revision -ceq $revision -and $extractedBundle.Manifest.dirty -eq [bool]$status) 'Invalid bundle provenance.'
     $examples = 'skills/cirnet-implementation/references/engineering-examples.md'
     Assert-BundleTest ($paths -ccontains $examples) 'Implementation examples are missing from the extracted bundle.'

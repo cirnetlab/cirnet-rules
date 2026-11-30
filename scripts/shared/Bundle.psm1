@@ -2,7 +2,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$bundleRootFiles = @('AGENTS.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+$bundleRootFiles = @('AGENTS.md', 'LICENSE', 'LICENSING.md', 'LICENSES/GPL-3.0.txt', 'LICENSES/Apache-2.0.txt', 'THIRD_PARTY_NOTICES.md')
 $skillNamePattern = '^cirnet-[a-z0-9]+(?:-[a-z0-9]+)*\z'
 $versionPattern = '^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z'
 $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
@@ -232,11 +232,17 @@ function Get-CirnetPayloadSourcePath([string]$Path, [string]$SkillRoot = 'en/ski
 function Get-CirnetPayload {
     param(
         [Parameter(Mandatory)][string]$Root,
-        [Parameter(Mandatory)][string]$SkillRoot
+        [Parameter(Mandatory)][string]$SkillRoot,
+        [switch]$LegacyLicensing
     )
     $pending = [Collections.Generic.Queue[object]]::new()
     $payload = [Collections.Generic.Dictionary[string,byte[]]]::new([StringComparer]::Ordinal)
-    foreach ($path in $bundleRootFiles + @(Get-CirnetSkillEntries $Root $SkillRoot)) {
+    $rootFiles = if ($LegacyLicensing) {
+        @('AGENTS.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')
+    } else {
+        $bundleRootFiles
+    }
+    foreach ($path in $rootFiles + @(Get-CirnetSkillEntries $Root $SkillRoot)) {
         $pending.Enqueue([pscustomobject]@{ Path = $path; Fragment = ''; From = 'bundle' })
     }
     while ($pending.Count -gt 0) {
@@ -319,7 +325,12 @@ function Read-CirnetBundle {
         }
     }
     Assert-CirnetTree $root '' $files $directories
-    $payload = Get-CirnetPayload -Root $root -SkillRoot 'skills'
+    $newLicensing = @('LICENSING.md', 'LICENSES/GPL-3.0.txt', 'LICENSES/Apache-2.0.txt')
+    $presentLicensing = @($newLicensing | Where-Object { $files.Contains($_) })
+    if ($presentLicensing.Count -ne 0 -and $presentLicensing.Count -ne $newLicensing.Count) {
+        throw 'Bundle contains an incomplete licensing payload.'
+    }
+    $payload = Get-CirnetPayload -Root $root -SkillRoot 'skills' -LegacyLicensing:($presentLicensing.Count -eq 0)
     if ($payload.Count -ne $manifest.files.Count) { throw 'Bundle manifest and the referenced payload have different file sets.' }
     foreach ($record in $manifest.files) {
         if (-not $payload.ContainsKey($record.path)) { throw "Bundle path '$($record.path)' is not a referenced payload file." }
