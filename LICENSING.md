@@ -1,12 +1,12 @@
 # Licensing — cirnet-rules
 
-CIRNETLAB's [organization licensing policy](https://github.com/cirnetlab/.github/blob/main/LICENSING.md) establishes a proprietary-first direction for future materials whose rights have been verified.
+The [CIRNETLAB organization licensing policy](https://github.com/cirnetlab/.github/blob/main/LICENSING.md) applies to eligible material in this repository.
 
-**Status: licensing transition pending ownership and compliance review.** This document does not change any existing license grant. Preserve existing license texts, copyright notices, historical grants and third-party terms. Multiple license texts alone do not establish dual licensing. No new proprietary restrictions apply to existing open-source grants.
+**Status: licensing transition pending ownership and compliance review.** Preserve existing license texts, copyright notices, historical grants and third-party terms.
 
 ## Repository-specific review
 
-The root LICENSE was restored from the original identical historical GPLv3 blob to satisfy bundle tooling. Preserve THIRD_PARTY_NOTICES.md and review all bundled Skills and adapters.
+Earlier licensing documentation recorded restoring the root LICENSE from the historical GPLv3 blob for bundle tooling. The current root LICENSE uses the organization proprietary text. Review bundled license notices. Preserve THIRD_PARTY_NOTICES.md and review all bundled Skills and adapters.
 
 ## Approval before relicensing
 
