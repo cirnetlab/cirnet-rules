@@ -104,10 +104,18 @@ cần rà soát mục đích và chủ sở hữu.
 
 ## Tuân thủ kiến trúc
 
-Sáu bản chụp trong [manifest nguồn](../../docs/architecture-sources.tsv) khớp
-các blob Git gốc ở `c00b282dd606dd887e460449fb80da9c4aa4c5c6`. Xem
-[chính sách kiến trúc](../policies/architecture.md) để đối chiếu các bản nguồn
-và [định tuyến repository](../references/architecture-routing.md) để tìm chủ sở hữu.
+Tại baseline lịch sử, sáu bản chụp khớp các blob Git gốc ở
+`c00b282dd606dd887e460449fb80da9c4aa4c5c6`. Ngày 2026-12-03, DEC-007 cập nhật
+bốn bản chuẩn Ecosystem/Lab-First EN/VI; cặp FPGA vẫn giữ nguồn lịch sử.
+[Manifest nguồn](../../docs/architecture-sources.tsv) ghi provenance và SHA-256
+hiện hành. Xem [chính sách kiến trúc](../policies/architecture.md) và
+[định tuyến repository](../references/architecture-routing.md) cho ownership đích.
+
+NHSPICE là owner mô phỏng đích. Tại revision [`b41ec95`](https://github.com/cirnetlab/cirnet-nhspice/tree/b41ec95dc4dd6b4618352473cc564740cf3d455f)
+được kiểm tra ngày 2026-12-03, repo chỉ chứa README và tài liệu giấy phép,
+chưa có solver hay entrypoint build/test. Kiểm chứng NHSPICE: `NOT_RUN`;
+áp dụng cổng migration Lab-First §7.2. Bằng chứng Simulator bên dưới chỉ
+thuộc bộ artifact lịch sử/chuyển tiếp tương ứng.
 
 ### Bằng chứng sản phẩm Lab-First
 
@@ -231,4 +239,4 @@ và [quy trình kiểm chứng](distribution.md#bằng-chứng-kiểm-chứng).
 
 
 <!-- source: en/docs/toolkit-verification.md -->
-<!-- source-sha256: e0ab6471c588a9d1ad839af2acaa28f3dde35e64fe5faa95137cbc85d59dab71 -->
+<!-- source-sha256: 9551e5be9166da294cde2260dff45f297d76bb388f43d0ff0e58fba527f83e13 -->

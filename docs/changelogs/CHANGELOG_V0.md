@@ -6,6 +6,8 @@
 
 ### Changed
 
+- Align architecture verification provenance and owner-check selection with DEC-007: NHSPICE is the target simulation owner, while the historical Simulator worker, fixtures and evidence remain available for transition and rollback. Keep toolkit and product verification separate.
+
 - Document canonical architecture ownership and the English-only changelog policy.
 - Verify major-version changelog structure and stale Remote architecture references offline.
 - Approve the repository organization standard and route consequential changes

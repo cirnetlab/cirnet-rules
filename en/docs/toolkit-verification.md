@@ -104,10 +104,18 @@ review of purpose and ownership.
 
 ## Architecture compliance
 
-The six snapshots in [the source manifest](../../docs/architecture-sources.tsv)
-match the original Git blobs at `c00b282dd606dd887e460449fb80da9c4aa4c5c6`.
-See [architecture policy](../policies/architecture.md) for the source comparison
-and [repository routing](../references/architecture-routing.md) for ownership.
+At the historical baseline, six snapshots matched the original Git blobs at
+`c00b282dd606dd887e460449fb80da9c4aa4c5c6`. On 2026-12-03, DEC-007 revised
+the four canonical Ecosystem/Lab-First EN/VI documents; the FPGA pair retains
+its historical source. The [source manifest](../../docs/architecture-sources.tsv)
+records current provenance and SHA-256. See [architecture policy](../policies/architecture.md)
+and [repository routing](../references/architecture-routing.md) for target ownership.
+
+NHSPICE is the target simulation owner. At revision [`b41ec95`](https://github.com/cirnetlab/cirnet-nhspice/tree/b41ec95dc4dd6b4618352473cc564740cf3d455f)
+inspected on 2026-12-03, the repository contains only README and licensing
+documents, no solver or build/test entrypoints. NHSPICE verification is
+`NOT_RUN`; apply Lab-First §7.2 migration gates. The Simulator evidence below
+belongs only to its corresponding historical/transition artifact set.
 
 ### Lab-First product evidence
 
