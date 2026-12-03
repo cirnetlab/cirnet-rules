@@ -1,4 +1,5 @@
 # Source checkout revision: c00b282dd606dd887e460449fb80da9c4aa4c5c6
+# FPGA EN/VI integration boundaries aligned to DEC-007 on 2026-12-03; prior FPGA source preserved at 66f7d0dcd57d6e3dc08f7df38e1cefd4df54c337.
 # Original checkout revision above retains historical/FPGA provenance. Ecosystem and Lab-First updated by owner-approved DEC-007 on 2026-12-03.
 # Four revised canonical documents synchronized from cirnet-context commit 6f1eae8d529ab38e0d6409abafc6c6c02b803fc1. Digests below identify the current reviewed file bytes.
 # source	language	path	sha256
@@ -6,5 +7,5 @@ ecosystem	en	docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-en.md	81e95f
 ecosystem	vi	docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-vi.md	363c2ef2f9fd7cf7fc547e8bbd05c4ae1c565377bf8835912610573397b2c92b
 lab-first	en	docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md	2f377927864d9b66ae7123ede466f869fff02c6a93d5df44d19b0a60f5d90777
 lab-first	vi	docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md	a2d627144de0ea2e9d9294926a85bda5b064e476c8777ae72a0de6d50baf0c29
-fpga	en	docs/cirnetlab-FPGA-architecture-en.md	3f15048d03ec10c9baac15419c24feb70ed0bc9ce0635a07ed9a560007d0db4b
-fpga	vi	docs/cirnetlab-FPGA-architecture-vi.md	17c0efafdb45704c1a3b5d025bea575db37b1c0a4175adb31f3c40d38d2df119
+fpga	en	docs/cirnetlab-FPGA-architecture-en.md	0bb84df3a9bf673d4ed795c0ef3bf8a3742e73590c556e78aecd5b1622c2f90a
+fpga	vi	docs/cirnetlab-FPGA-architecture-vi.md	b128611fef99d9fad2b3dde6a05341f83199ebf11d6304f628368cdb76dad48f

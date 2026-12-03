@@ -6,6 +6,8 @@
 
 ### Changed
 
+- Align FPGA integration guidance with DEC-007 (NHSPICE, Lab and authorized MCP); retain FPGA technical requirements and historical evidence. Clarify distinct Project ownership/local Project Manager lifecycle, registered CAD documents in Format 1.1, legacy assets and simulation transition routing. Update bilingual source provenance and hashes without changing the four approved Ecosystem/Lab-First documents.
+
 - Align architecture verification provenance and owner-check selection with DEC-007: NHSPICE is the target simulation owner, while the historical Simulator worker, fixtures and evidence remain available for transition and rollback. Keep toolkit and product verification separate.
 
 - Document canonical architecture ownership and the English-only changelog policy.

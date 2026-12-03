@@ -1,25 +1,27 @@
 # CIRNET FPGA — Kiến trúc phần cứng, RTL và thực hành kỹ thuật
 
 > **Tên kiến trúc:** CIRNET FPGA Architecture.  
-> **Organization:** [`cirnetlab`](https://github.com/orgs/cirnetlab/repositories) · **Repository chủ sở hữu:** [`cirnet-fpga`](https://github.com/cirnetlab/cirnet-fpga).  
+> **Organization:** [`cirnetlab`](https://github.com/orgs/cirnetlab/repositories) · **Repository chủ sở hữu:** [`cirnet-embedded-hardware`](https://github.com/cirnetlab/cirnet-embedded-hardware) (định danh kiến trúc lịch sử: `cirnet-fpga`).  
 > **Ngôn ngữ tài liệu:** Tiếng Việt · **Tệp:** `cirnetlab-FPGA-architecture-vi.md`.  
 > **Kiến trúc tổng thể:** `cirnetlab-architecture-en.md` (**CIRNET — STEM & Engineering Learning Ecosystem**).  
-> **Đặc tả điện tử chuyên ngành:** `cirnet-architecture-lab-first.md` (**CIRNET Lab-First**).  
+> **Đặc tả điện tử chuyên ngành:** [CIRNET Lab-First](tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md).  
 > **Ngày đối chiếu nguồn:** 2026-11-15. **Tình trạng:** kiến trúc đích, KHÔNG phải chứng nhận phần cứng/RTL đã được nghiệm thu.
+
+> **Cập nhật 2026-12-03:** đồng bộ ranh giới tích hợp hệ sinh thái theo DEC-007; giữ nguyên đặc tả kỹ thuật FPGA và bằng chứng lịch sử. Không phải nghiệm thu runtime hoặc HIL.
 
 ## Mục đích và phạm vi
 
-Đặc tả này cập nhật kiến trúc FPGA cũ vào hệ sinh thái **CIRNET**: FPGA là một năng lực kỹ thuật có thể học, mô phỏng, lập trình, kiểm thử và đo lường thông qua CIRNET Studio/IDE/Blocks/Lab/Learn/Silicon. Đồng thời, phần **FPGA điều khiển phòng thí nghiệm vật lý** phải tiếp tục tuân thủ mọi bất biến điện và an toàn đã được phát triển trong CIRNET Lab-First. Hai ứng dụng FPGA này dùng chung mô hình artifact/provenance nhưng **không dùng chung quyền truy cập điện thực**.
+Đặc tả này cập nhật kiến trúc FPGA cũ vào hệ sinh thái **CIRNET**: FPGA là một năng lực kỹ thuật có thể học, mô phỏng, lập trình, kiểm thử và đo lường thông qua CIRNET Lab/IDE/Blocks/Learn/Silicon. Đồng thời, phần **FPGA điều khiển phòng thí nghiệm vật lý** phải tiếp tục tuân thủ mọi bất biến điện và an toàn đã được phát triển trong CIRNET Lab-First. Hai ứng dụng FPGA này dùng chung mô hình artifact/provenance nhưng **không dùng chung quyền truy cập điện thực**.
 
 **Ranh giới của tài liệu:** kiến trúc fabric FPGA, thiết bị ngoại vi gắn trực tiếp với FPGA, protected I/O, routing/scan, instruments, capture/memory/transport, RTL verification và giao điểm với các Repo khác. Không tái định nghĩa các backend nghiệp vụ giáo dục, API công khai, rubric hoặc quyền người dùng.
 
 ### Bối cảnh thực tế cần tôn trọng
 
-- `cirnet-fpga` trên `master` hiện có **Lab-First RTL scaffold**, với `fpga/experiment-controller/rtl/top.v`, `fpga/instrument/rtl/top.v`, testbench `fpga/simulation/`, verification tooling, lockfiles và tài liệu EN/VI. README gọi đây là **source scaffold 0.2.2 candidate**; **không** tuyên bố có firmware trên board thật.
+- Tại baseline 2026-11-15, `cirnet-fpga` trên `master` có **Lab-First RTL scaffold**, với `fpga/experiment-controller/rtl/top.v`, `fpga/instrument/rtl/top.v`, testbench `fpga/simulation/`, verification tooling, lockfiles và tài liệu EN/VI. README gọi đây là **source scaffold 0.2.2 candidate**; **không** tuyên bố có firmware trên board thật.
 - `cirnet-hardware` sở hữu **Rust HardwareStation, private transport, Stop, station lifecycle và worker supervision**; `cirnet-remote` sở hữu quyền truy cập, scheduler/lease, experiment và system release selection.
 - `cirnet-contracts` sở hữu canonical schemas/RPC/ICD/SDK. **Các tên kế hoạch phía ngoài không được tự đổi trong RTL**; `FpgaExecutionImage` ở tài liệu này chỉ là **cấu trúc nội bộ FPGA đề xuất**.
 - Những mục EP4CE6, EP4CE10, SDR SDRAM 64 MiB, Logic Analyzer, Scope 2CH, Generator 2CH là **target/candidate**, không phải capability đã chứng minh. Gói firmware/bitstream thực phải có đúng board revision, timing, pin, electrical protection và Hardware-in-the-Loop (HIL) evidence.
-- Python được phép trong **testing, benchmark và parity verification** của hạ tầng CIRNET; production services sử dụng Rust, simulation engine mặc định C++, web dùng TypeScript, FPGA RTL dùng Verilog/SystemVerilog. **Ngôn ngữ chương trình người học** là phạm vi riêng của IDE/Toolchains, có sandbox/target thích hợp.
+- Python được phép trong **testing, benchmark và parity verification** của hạ tầng CIRNET; production services sử dụng Rust, simulation engine đích là NHSPICE native ngspice/XSPICE; worker C++ đã pin chỉ dùng trong phạm vi chuyển tiếp và rollback theo Lab-First §7.2, web dùng TypeScript, FPGA RTL dùng Verilog/SystemVerilog. **Ngôn ngữ chương trình người học** là phạm vi riêng của IDE/Toolchains, có sandbox/target thích hợp.
 
 ### Quy tắc bất biến
 
@@ -1297,7 +1299,7 @@ JTAG/configuration/bench override không được trở thành cổng bypass pro
 
 | Vai trò | Mục đích | Owner chính | Quyền và yêu cầu |
 |---|---|---|---|
-| **Lab Control FPGA** | Scan, protected routing, clock/trigger, measurements, instruments và safety interlocks | `cirnet-fpga` (RTL) + `cirnet-hardware` (host/driver) | Chỉ bitstream đã duyệt, nạp bởi operator được ủy quyền, fail-safe trên board cụ thể |
+| **Lab Control FPGA** | Scan, protected routing, clock/trigger, measurements, instruments và safety interlocks | `cirnet-embedded-hardware` (RTL) + `cirnet-hardware` (host/driver) | Chỉ bitstream đã duyệt, nạp bởi operator được ủy quyền, fail-safe trên board cụ thể |
 | **Learner FPGA Target** | Sinh viên viết HDL, build, simulate, flash/debug trên board học tập | `cirnet-ide`, `cirnet-toolchains`, `cirnet-devices`; `cirnet-silicon` phụ trách EDA learning | Artifacts không tin cậy mặc định; sandbox, board isolation, upload permission riêng |
 
 **Không cho phép** learner-generated bitstream ghi đè Lab Control FPGA đang nối protected fabric của sinh viên. Nếu sử dụng cùng chủng FPGA thì vẫn phải là **khác thiết bị hoặc khác trust/isolation boundary** với interlock được chứng minh. Phải tách namespace artifact, toolchain profile, execution policy và release channel.
@@ -1306,7 +1308,7 @@ JTAG/configuration/bench override không được trở thành cổng bypass pro
 
 ```text
 CIRNET Learn / LMS: HDL assignment + rubric + permitted target
-  -> CIRNET Studio / IDE: Verilog/SystemVerilog source + project revision
+  -> CIRNET IDE (độc lập hoặc tích hợp vào Lab): Verilog/SystemVerilog source + project revision
   -> cirnet-toolchains: pinned synthesis/simulation/fitter/timing toolchain
   -> cirnet-devices: exact FPGA board/part/package/pin/clock profile
   -> CIRNET Silicon: RTL / verification / synthesis / timing analysis
@@ -1318,16 +1320,16 @@ CIRNET Learn / LMS: HDL assignment + rubric + permitted target
 
 - **RTL simulation PASS** không tương đương FPGA board chạy đúng, và FPGA board chạy đúng không tương đương **physical electrical safety**.
 - CIRNET Blocks có thể cung cấp HDL-oriented blocks **nếu** có typed IR, semantics và source-map; không dùng chuỗi sinh RTL để bỏ qua syntax/timing validation.
-- `cirnet-ai` được phép gợi ý/giải thích, không được tự cấp quyền nạp bitstream, kích nguồn, xóa bằng chứng hoặc xác nhận grades.
+- `cirnet-ai` hỗ trợ qua MCP tool adapter và Domain API được cấp quyền; không tự cấp quyền nạp bitstream, kích nguồn, xóa bằng chứng hoặc xác nhận grades. Cài package hay gọi MCP không thay quyền và interlock.
 
 ## 34.3 FPGA Lab Control runtime flow
 
 ```text
-CIRNET Interface / Studio (viewer, not hardware authority)
+CIRNET Lab (cirnet-interface; viewer, not hardware authority)
   -> cirnet-remote (Rust): identity, authorization, lease, experiment
   -> cirnet-contracts: selected version + schema/protocol identity
   -> cirnet-hardware (Rust): plan validation, transport, safe stop
-  -> cirnet-fpga RTL: permit/route/scan/trigger/capture under hard interlock
+  -> cirnet-embedded-hardware RTL: permit/route/scan/trigger/capture under hard interlock
   -> protected external electronics + actual student DUT
   -> real observations + capture quality + checksum
   -> Hardware -> Remote -> authorized UI/LMS/Analyze consumers
@@ -1345,12 +1347,11 @@ Các ứng dụng (Lab, Analyze, Silicon, Robotics, IoT) có thể **đọc** wa
 
 | Repository | FPGA-related ownership | Không được thực hiện |
 |---|---|---|
-| `cirnet-fpga` | RTL, FPGA module logic, SDC/QSF target, testbench, source/bitstream provenance và board-specific timing evidence | Không Auth, Scheduler, Projects, Grading, REST, simulator engine |
+| `cirnet-embedded-hardware` | RTL, FPGA module logic, SDC/QSF target, testbench, source/bitstream provenance và board-specific timing evidence | Không Auth, Scheduler, Projects, Grading, REST, simulator engine |
 | `cirnet-hardware` | Rust HardwareStation, protected transport/driver, station safe-state, worker supervision, applied-image acknowledgment | Không tự đổi canonical schema hoặc thay hard electrical protection |
 | `cirnet-remote` | Experiment admission, auth delegation, durable lease/quarantine, provenance lock, capture/API | Không ghi register FPGA/MUX từ public handler |
 | `cirnet-contracts` | Canonical types, FPGA protocol mapping, RPC, hardware capability, capture envelope | Không tự triển khai RTL hoặc kiểm chứng electrical limits |
-| `cirnet-interface` | Browser circuit/lab editor, capabilities UI, authorized waveform display | Không kết luận mạch SAFE hoặc tạo route thật |
-| `cirnet-studio` | Engineering workspace tổng hợp các editor và result views | Không fork `cirnet-interface` hoặc tự triển khai FPGA driver |
+| `cirnet-interface` | Lab Workbench chính, editor mạch, panel chủ miền có phiên bản, capability UI và waveform được cấp quyền | Không kết luận mạch SAFE hoặc tạo route thật |
 | `cirnet-ide` | HDL editor, LSP, build/debug UI | Không tạo compiler hoặc programmable bridge bypass |
 | `cirnet-toolchains` | Pinned HDL simulator, synthesis, fitter, timing analyzer, reproducible builds | Không tự quyết định điện an toàn hoặc nạp board không có authorization |
 | `cirnet-devices` | BoardProfile, part/package/pins/clock/flash/debug adapter và validation metadata | Không quản lý shared Lab lease hoặc grades |
@@ -1459,7 +1460,7 @@ Không dùng Python test scripts trong production FPGA control path. Python cho 
 | FPGA-ADR-017 | Waveform provenance bao gồm rate/skew/uncertainty/partial/loss/calibration |
 | FPGA-ADR-018 | Capability dựa trên verified board evidence; plan/RTL scaffold không đủ |
 | FPGA-ADR-019 | Lab Control FPGA và Learner FPGA Target phải cách ly về trust, permission và physical I/O |
-| FPGA-ADR-020 | C++ là mặc định cho circuit Simulator; Rust cho services/Hardware; RTL cho FPGA; Python là verification lane của platform |
+| FPGA-ADR-020 | NHSPICE native ngspice/XSPICE là owner mô phỏng điện tử đích theo DEC-007; worker C++ cũ chỉ dùng chuyển tiếp theo Lab-First §7.2. Rust cho services/Hardware; RTL cho FPGA; Python là verification lane của platform |
 | FPGA-ADR-021 | Toolchains/Devices/Silicon/Project/LMS consume versioned artifacts; không nhân bản ownership |
 
 ---
@@ -1481,7 +1482,7 @@ Giữ `OPEN/NOT_RUN/UNAVAILABLE` cho tới khi có đúng loại bằng chứng.
 ## 39.2 Nguồn tài liệu
 
 - **Tài liệu gốc do người dùng cung cấp:** bản dự thảo FPGA phần cứng lịch sử [F0], chứa sáu planes, 22 boundary checks, 22 verification properties, 9 closure gates, khối tính SDRAM/pin và hardware safety. Nội dung kỹ thuật hợp lý được bảo toàn, còn tên tổ chức cũ và các giả định nguồn lỗi thời đã được loại bỏ.
-- **Kiến trúc mới:** `cirnetlab-architecture-en.md` (Ecosystem), `cirnet-architecture-lab-first.md` (Lab-First).
+- **Kiến trúc hiện hành:** [Ecosystem](tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-vi.md), [Lab-First](tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md). Bản nguồn FPGA trước cập nhật vẫn truy vết được tại revision `66f7d0dcd57d6e3dc08f7df38e1cefd4df54c337`.
 - **Mã nguồn tham khảo (2026-11-15):** `cirnetlab/cirnet-fpga` branch `master`, cùng README `cirnet-hardware`, `cirnet-contracts`, `cirnet-simulator`; đây là source observation, không thay HIL.
 - **Nguồn phần cứng [H1]–[H5]:** bảng và liên kết bên dưới là references phục vụ lựa chọn/đối chiếu part, không xác nhận BOM hoặc board đã đạt.
 

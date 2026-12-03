@@ -3,9 +3,7 @@
 This index follows [Ecosystem Architecture §4](../../docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-en.md).
 Use it to find the relevant owner, then verify the live contract, selected
 artifacts and availability in that checkout. The table records target ownership
-and integration paths. The table keys follow the pinned Ecosystem snapshot. The
-historical `cirnet-project` key routes to the official
-[Project Manager repository](https://github.com/cirnetlab/cirnet-project-manager).
+and integration paths. The table keys follow the pinned Ecosystem snapshot. `cirnet-project` is the target EngineeringProject owner under Ecosystem; `cirnet-project-manager` is a separate local Rust library. Do not treat them as aliases or transfer server authority without cutover.
 Verify implementation in the
 [product evidence](../docs/toolkit-verification.md#lab-first-product-evidence).
 
@@ -28,7 +26,7 @@ the API call, data or artifact exchange between direct participants. See the
 | `cirnet-models-library` | `ecosystem` | Engineering model library | Catalog, models, license, revision and provenance | Model packages → Lab/CAD/NHSPICE and compatible consumers | No unaccepted capability claims. |
 | `cirnet-ide` | `ecosystem` | Source editing and device workflow UI | Editor, LSP/debug UI, terminal, serial monitor, typed commands | Blocks or Project → IDE → Toolchains and Devices | Call pinned build and authorized device adapters. Toolchains owns compiler setup. |
 | `cirnet-blocks` | `ecosystem` | Drag-and-drop block-based coding | Editor, AST/IR, type checks, optional source export, diagnostic maps | Blocks ↔ Project/IDE/Toolchains through APIs | No self-granted flash or privileged execution. |
-| `cirnet-analyze` | `ecosystem` | Analysis experience | Notebooks, plots, reproducible jobs and derived measurements | Remote, Simulator or IoT plus Numerics → Analyze → Project | Preserve raw evidence, units and provenance. Numerics owns reusable kernels. |
+| `cirnet-analyze` | `ecosystem` | Analysis experience | Notebooks, plots, reproducible jobs and derived measurements | Remote, NHSPICE (or selected transition worker) or IoT plus Numerics → Analyze → Project | Preserve raw evidence, units and provenance. Numerics owns reusable kernels. |
 | `cirnet-learn` | `ecosystem` | Learning experience | Coursework, feedback and progress UI | LMS → Learn, with links to Project and Lab | LMS owns gradebook, rubrics and academic decisions. Enforce allowed disclosure. |
 | `cirnet-desktop` | `ecosystem` | Application/package/update manager | Manifest, dependencies, signature/hash, staging, rollback, scoped native bridge | Desktop installs/opens Lab and apps; Extensions supplies package contracts | No self-granted native/physical authority or duplicate engines. |
 | `cirnet-app` | `ecosystem` | Mobile and tablet experience | Mobile client, notifications, scoped offline cache | LMS, Project and IoT → App | Confirm mobile capabilities. Device actions and safety stay with owners. |
@@ -39,7 +37,7 @@ the API call, data or artifact exchange between direct participants. See the
 | --- | --- | --- | --- | --- | --- |
 | `cirnet-platform` | `ecosystem` | Shared identity and tenant context | IAM and tenant APIs, OIDC sessions, scoped claims, audit context | Platform → Project, LMS, Remote and other domains after tested cutover | Domain owners authorize resources, leases, grades and physical actions. |
 | `cirnet-contracts` | `ecosystem`, `lab-first` | Canonical shared cross-repo contracts | Versioned schemas, DTOs, API/RPC/NCAP descriptors, Rust/TS SDKs, conformance fixtures | Domain owners → Contracts → Interface, Remote, Hardware and other pinned consumers | Domain owners retain business semantics. Generate SDKs from canonical schemas. |
-| `cirnet-project` | `ecosystem` | `cirnet-project-manager` owns EngineeringProject and document lifecycle | Project commands, logical tree, lifecycle revision and artifact references | Applications → Project Manager → Format-Project | Producers own raw artifacts and their access. Server persistence and authorization remain with the current service owner. |
+| `cirnet-project` | `ecosystem` | Target EngineeringProject owner, revisions and ACLs after cutover | Project API, immutable revisions, artifact references and collaboration | Applications → Project via contracts; use Project Manager for local lifecycle | Keep current server authority until verified cutover; local library is not server authority. |
 | `cirnet-format-project` | `ecosystem` | Portable project serialization | Manifest, document codecs, resource graph, transactions, recovery, package integrity and migration | Project Manager and standalone format consumers → Format-Project | Validate bounded paths, sizes and integrity. Keep Format-Project independent of Project Manager and domain engines. |
 | `cirnet-database` | `ecosystem` | Data infrastructure operations | Provisioning, migration runner, retention, tested recovery procedures | Database → Remote, LMS, Project and other data owners | Domains retain business schemas and migrations. Secure backups and recovery. |
 | `cirnet-lms` | `ecosystem` | Authoritative academic lifecycle | Courses, enrollment, assignments, submissions, rubrics, gradebook APIs and events | Project and Remote supply references → LMS → Learn and instructors | Scope records and disclosure by class and tenant. Remote retains Lab controls and captures. |
@@ -79,11 +77,13 @@ and `.github` for GitHub organization configuration and
 automation metadata. Product APIs and physical approvals remain with their
 product owners.
 
-The future `cirnet-cad` repository owns the parametric CAD model, editable
-geometry, CAD codec and the SolidCraft interoperability boundary. Project
-assembly references models for placement. Project Format 1.0 carries CAD
-as opaque native assets. CAD domain codecs are supplied by their owner
-through an adapter.
+### Implementation and transition boundaries
+
+`cirnet-project-manager` (revision [f8185d6](https://github.com/cirnetlab/cirnet-project-manager/blob/f8185d6cc02cea9835f2b033092de50ac82f0adf/docs/en/architecture/ownership-v0.1.md)) owns the local EngineeringProject view and document lifecycle; Format owns codecs/manifests and storage transactions; the current service retains server authority. Do not duplicate ACLs or transfer authority outside approved cutover.
+
+`cirnet-cad` is the target owner of parametric models, geometry, codecs and the SolidCraft adapter. [Project Format 1.1](https://github.com/cirnetlab/cirnet-format-project/blob/d552c3ae276c97552b46e25bd5e107316987dd8f/docs/en/architecture/cad-container-v1.0.md) supports registered `.circad` documents; `.cir3d` owns placement/assembly referencing models; retain legacy opaque assets and promote only compatibly and with approval. Container storage does not establish CAD Engine or domain-codec implementation.
+
+For `cirnet-simulator`, use Lab-First §7.2 and pinned worker evidence only for authorized parity, compatibility and rollback; NHSPICE is the target owner. Do not create competing simulation ownership or delete the old repo before the gates and authorization.
 
 For CAD model authoring and asset preflight, use the shared
 [CAD engineering rule](../rules/cad-engineering.md). Interface owns its

@@ -1,25 +1,27 @@
 # CIRNET FPGA — Hardware, RTL, and Engineering Education Architecture
 
 > **Architecture name:** CIRNET FPGA Architecture (no version suffix in the architecture name).  
-> **Organization:** [`cirnetlab`](https://github.com/orgs/cirnetlab/repositories) · **Owning repository:** [`cirnet-fpga`](https://github.com/cirnetlab/cirnet-fpga).  
+> **Organization:** [`cirnetlab`](https://github.com/orgs/cirnetlab/repositories) · **Owning repository:** [`cirnet-embedded-hardware`](https://github.com/cirnetlab/cirnet-embedded-hardware) (historical architecture identifier: `cirnet-fpga`).  
 > **Document language:** English · **File:** `cirnetlab-FPGA-architecture-en.md`.  
 > **Ecosystem architecture:** `cirnetlab-architecture-en.md` (**CIRNET — STEM & Engineering Learning Ecosystem**).  
-> **Domain-specific electronics specification:** `cirnet-architecture-lab-first.md` (**CIRNET Lab-First**).  
+> **Domain-specific electronics specification:** [CIRNET Lab-First](tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md).  
 > **Source review date:** 2026-11-15. **Status:** target architecture, NOT a certification that the hardware or RTL has passed acceptance testing.
+
+> **2026-12-03 update:** align ecosystem integration boundaries with DEC-007; retain technical FPGA requirements and historical evidence. Not runtime or HIL acceptance.
 
 ## Purpose and scope
 
-This specification brings the earlier FPGA architecture into the **CIRNET** ecosystem: FPGA is an engineering capability that learners can study, simulate, program, test, and measure through CIRNET Studio/IDE/Blocks/Lab/Learn/Silicon. At the same time, the **FPGA controlling the physical laboratory** must continue to honor every electrical and safety invariant established in CIRNET Lab-First. These two FPGA applications share artifact/provenance models but **do not share authority over physical electrical operations**.
+This specification brings the earlier FPGA architecture into the **CIRNET** ecosystem: FPGA is an engineering capability that learners can study, simulate, program, test, and measure through CIRNET Lab/IDE/Blocks/Learn/Silicon. At the same time, the **FPGA controlling the physical laboratory** must continue to honor every electrical and safety invariant established in CIRNET Lab-First. These two FPGA applications share artifact/provenance models but **do not share authority over physical electrical operations**.
 
 **Document boundary:** FPGA fabric architecture, peripherals connected directly to the FPGA, protected I/O, routing/scanning, instruments, capture/memory/transport, RTL verification, and interfaces to other repositories. This document does not redefine educational business backends, public APIs, grading rubrics, or user permissions.
 
 ### Current implementation context that must be respected
 
-- On `master`, `cirnet-fpga` currently contains a **Lab-First RTL scaffold**, including `fpga/experiment-controller/rtl/top.v`, `fpga/instrument/rtl/top.v`, testbenches under `fpga/simulation/`, verification tooling, lockfiles, and EN/VI documentation. Its README describes a **0.2.2 source scaffold candidate**; it does **not** claim board-ready firmware.
+- At the 2026-11-15 baseline, `cirnet-fpga` on `master` contained a **Lab-First RTL scaffold**, including `fpga/experiment-controller/rtl/top.v`, `fpga/instrument/rtl/top.v`, testbenches under `fpga/simulation/`, verification tooling, lockfiles, and EN/VI documentation. Its README describes a **0.2.2 source scaffold candidate**; it does **not** claim board-ready firmware.
 - `cirnet-hardware` owns the **Rust HardwareStation, private transport, Stop, station lifecycle, and worker supervision**; `cirnet-remote` owns authorization, scheduler/leases, experiments, and system-release selection.
 - `cirnet-contracts` owns canonical schemas/RPC/ICD/SDK. **External plan names must not be changed unilaterally inside RTL**; `FpgaExecutionImage` in this document is merely a **proposed FPGA-internal structure**.
 - EP4CE6, EP4CE10, 64 MiB SDR SDRAM, Logic Analyzer, 2-channel Oscilloscope, and 2-channel Function Generator are **targets/candidates**, not demonstrated capabilities. Real firmware/bitstream artifacts require evidence for the exact board revision, timing, pins, electrical protection, and Hardware-in-the-Loop (HIL) validation.
-- Python is allowed for **testing, benchmarking, and parity verification** within CIRNET infrastructure; production services use Rust, the default circuit simulation engine uses C++, the Web uses TypeScript, and FPGA RTL uses Verilog/SystemVerilog. **Learner-authored programming languages** belong to a separate IDE/Toolchains scope with appropriate sandboxing and target selection.
+- Python is allowed for **testing, benchmarking, and parity verification** within CIRNET infrastructure; production services use Rust, the target electronics simulation engine is native NHSPICE ngspice/XSPICE; pinned C++ workers remain transition/rollback only under Lab-First §7.2, the Web uses TypeScript, and FPGA RTL uses Verilog/SystemVerilog. **Learner-authored programming languages** belong to a separate IDE/Toolchains scope with appropriate sandboxing and target selection.
 
 ### Inviolable rules
 
@@ -1293,7 +1295,7 @@ JTAG/configuration/bench overrides must not unintentionally bypass protection. T
 
 | Role | Purpose | Primary owner | Authority and requirements |
 |---|---|---|---|
-| **Lab Control FPGA** | Scanning, protected routing, clock/trigger, measurements, instruments, and safety interlocks | `cirnet-fpga` (RTL) + `cirnet-hardware` (host/driver) | Approved bitstreams only, programming by authorized operators, proven board-specific fail-safe behavior |
+| **Lab Control FPGA** | Scanning, protected routing, clock/trigger, measurements, instruments, and safety interlocks | `cirnet-embedded-hardware` (RTL) + `cirnet-hardware` (host/driver) | Approved bitstreams only, programming by authorized operators, proven board-specific fail-safe behavior |
 | **Learner FPGA Target** | Students write HDL, build, simulate, flash, and debug on an educational board | `cirnet-ide`, `cirnet-toolchains`, `cirnet-devices`; `cirnet-silicon` owns the EDA learning workflow | Artifacts are untrusted by default; require sandboxing, board isolation, and distinct programming permissions |
 
 **Never permit** learner-generated bitstreams to overwrite the Lab Control FPGA connected to students' protected electrical fabric. Even when both devices use the same FPGA family, they must be **separate devices or a separately proven trust/isolation boundary** with verified interlocks. Distinguish artifact namespaces, toolchain profiles, execution policies, and release channels.
@@ -1302,7 +1304,7 @@ JTAG/configuration/bench overrides must not unintentionally bypass protection. T
 
 ```text
 CIRNET Learn / LMS: HDL assignment + rubric + permitted target
-  -> CIRNET Studio / IDE: Verilog/SystemVerilog source + project revision
+  -> CIRNET IDE (standalone or integrated into Lab): Verilog/SystemVerilog source + project revision
   -> cirnet-toolchains: pinned synthesis/simulation/fitter/timing toolchain
   -> cirnet-devices: exact FPGA board/part/package/pin/clock profile
   -> CIRNET Silicon: RTL / verification / synthesis / timing analysis
@@ -1314,16 +1316,16 @@ CIRNET Learn / LMS: HDL assignment + rubric + permitted target
 
 - **RTL simulation PASS** does not equal correct operation on an FPGA board, and correct board operation does not equal **physical electrical safety**.
 - CIRNET Blocks may provide HDL-oriented blocks **if** it has typed IR, semantics, and source maps; string-concatenated RTL generation cannot bypass syntax/timing validation.
-- `cirnet-ai` may suggest/explain, but must not independently authorize bitstream programming, energization, evidence deletion, or grade confirmation.
+- `cirnet-ai` assists through MCP tool adapters and authorized domain APIs; it must not independently authorize bitstream programming, energization, evidence deletion, or grade confirmation. Package installation or an MCP call does not replace permissions or interlocks.
 
 ## 34.3 FPGA Lab Control runtime flow
 
 ```text
-CIRNET Interface / Studio (viewer, not hardware authority)
+CIRNET Lab (cirnet-interface; viewer, not hardware authority)
   -> cirnet-remote (Rust): identity, authorization, lease, experiment
   -> cirnet-contracts: selected version + schema/protocol identity
   -> cirnet-hardware (Rust): plan validation, transport, safe stop
-  -> cirnet-fpga RTL: permit/route/scan/trigger/capture under hard interlock
+  -> cirnet-embedded-hardware RTL: permit/route/scan/trigger/capture under hard interlock
   -> protected external electronics + actual student DUT
   -> real observations + capture quality + checksum
   -> Hardware -> Remote -> authorized UI/LMS/Analyze consumers
@@ -1341,12 +1343,11 @@ Applications such as Lab, Analyze, Silicon, Robotics, and IoT may **read** wavef
 
 | Repository | FPGA-related ownership | Prohibited responsibility |
 |---|---|---|
-| `cirnet-fpga` | RTL, FPGA module logic, target-specific SDC/QSF, testbenches, source/bitstream provenance, and board-specific timing evidence | No Auth, Scheduler, Projects, Grading, REST, or circuit simulation engine |
+| `cirnet-embedded-hardware` | RTL, FPGA module logic, target-specific SDC/QSF, testbenches, source/bitstream provenance, and board-specific timing evidence | No Auth, Scheduler, Projects, Grading, REST, or circuit simulation engine |
 | `cirnet-hardware` | Rust HardwareStation, protected transport/driver, station safe-state, worker supervision, applied-image acknowledgment | Cannot redefine canonical schemas or replace hard electrical protection |
 | `cirnet-remote` | Experiment admission, auth delegation, durable leases/quarantine, provenance lock, capture/API | Cannot write FPGA/MUX registers from public request handlers |
 | `cirnet-contracts` | Canonical types, FPGA protocol mapping, RPC, hardware capabilities, capture envelope | Does not implement RTL or certify electrical limits |
-| `cirnet-interface` | Browser circuit/lab editor, capability UI, authorized waveform display | Cannot declare a circuit SAFE or create real routes |
-| `cirnet-studio` | Engineering workspace integrating editors and result views | Does not fork `cirnet-interface` or create a duplicate FPGA driver |
+| `cirnet-interface` | Primary Lab workbench, circuit editor, versioned domain panels, capability UI and authorized waveforms | Cannot declare a circuit SAFE or create real routes |
 | `cirnet-ide` | HDL editor, LSP, build/debug UI | Does not invent compilers or a programmable bridge bypass |
 | `cirnet-toolchains` | Pinned HDL simulators, synthesis, fitting, timing analysis, reproducible builds | Cannot authorize electrical safety or program an unapproved board |
 | `cirnet-devices` | BoardProfile, part/package/pins/clocks/flash/debug adapters, validation metadata | Does not own shared Lab leases or grades |
@@ -1455,7 +1456,7 @@ Do not run Python test scripts inside the production FPGA control path. Python i
 | FPGA-ADR-017 | Waveform provenance includes rate/skew/uncertainty/partial/loss/calibration |
 | FPGA-ADR-018 | Capability requires verified board evidence; planned RTL/scaffolds are insufficient |
 | FPGA-ADR-019 | Lab Control FPGA and Learner FPGA Target must be isolated in trust, permissions, and physical I/O |
-| FPGA-ADR-020 | C++ is the default circuit simulator; Rust owns services/Hardware, RTL owns FPGA, Python is a platform verification lane |
+| FPGA-ADR-020 | Native NHSPICE ngspice/XSPICE is the target electronics simulator under DEC-007; the old C++ worker is transition-only under Lab-First §7.2. Rust owns services/Hardware, RTL owns FPGA, Python is a platform verification lane |
 | FPGA-ADR-021 | Toolchains/Devices/Silicon/Project/LMS consume versioned artifacts without duplicating ownership |
 
 ---
@@ -1477,7 +1478,7 @@ Keep these items `OPEN/NOT_RUN/UNAVAILABLE` until supported by the appropriate e
 ## 39.2 Source material
 
 - **User-provided source:** historical FPGA hardware design [F0], including six planes, 22 boundary checks, 22 verification properties, nine closure gates, SDRAM/pin calculations, and hardware safety. Sound technical principles were retained; obsolete organization branding and outdated source assumptions were removed.
-- **Current architecture:** `cirnetlab-architecture-en.md` (Ecosystem), `cirnet-architecture-lab-first.md` (Lab-First).
+- **Current architecture:** [Ecosystem](tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-en.md), [Lab-First](tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md). The pre-update FPGA source remains traceable at revision `66f7d0dcd57d6e3dc08f7df38e1cefd4df54c337`.
 - **Repository source observations (2026-11-15):** `cirnetlab/cirnet-fpga` branch `master`, and the READMEs of `cirnet-hardware`, `cirnet-contracts`, and `cirnet-simulator`; observing source is not HIL validation.
 - **Hardware references [H1]–[H5]:** tables/links below inform component selection/review and do not prove a final BOM or board specification.
 

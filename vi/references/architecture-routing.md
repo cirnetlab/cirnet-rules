@@ -3,9 +3,7 @@
 Bảng tra cứu dựa trên [Kiến trúc Ecosystem §4](../../docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-vi.md).
 Dùng bảng để tìm repo sở hữu, rồi xác minh hợp đồng đang dùng, artifact được
 chọn và khả năng sẵn có từ checkout đó. Bảng ghi quyền sở hữu và luồng tích hợp
-mục tiêu. Khóa trong bảng theo snapshot Ecosystem được ghim. Khóa lịch sử
-`cirnet-project` dẫn tới
-[repository Project Manager chính thức](https://github.com/cirnetlab/cirnet-project-manager).
+mục tiêu. Khóa trong bảng theo snapshot Ecosystem được ghim. `cirnet-project` là owner EngineeringProject đích theo Ecosystem; `cirnet-project-manager` là thư viện Rust local riêng biệt. Không coi hai repo là alias hay chuyển thẩm quyền server khi chưa có cutover.
 Kiểm tra phần đã triển khai trong
 [bằng chứng sản phẩm](../docs/toolkit-verification.md#tuân-thủ-kiến-trúc).
 
@@ -28,7 +26,7 @@ khi tác vụ vượt một trong các ranh giới đó. Mũi tên chỉ chiều
 | `cirnet-models-library` | `ecosystem` | Thư viện model kỹ thuật | Catalog, model, license, revision và provenance | Model package → Lab/CAD/NHSPICE và consumer tương thích | Không công bố capability chưa nghiệm thu. |
 | `cirnet-ide` | `ecosystem` | UI sửa mã và làm việc với thiết bị | Trình sửa, UI LSP/debug, terminal, serial monitor, lệnh có kiểu | Blocks hoặc Project → IDE → Toolchains và Devices | Gọi môi trường build đã ghim và adapter thiết bị được phép. Toolchains sở hữu thiết lập compiler. |
 | `cirnet-blocks` | `ecosystem` | Lập trình kéo thả ghép nối khối | Editor, AST/IR, kiểm tra kiểu, xuất mã tùy chọn, ánh xạ lỗi | Blocks ↔ Project/IDE/Toolchains qua API | Không tự cấp quyền flash hay thực thi đặc quyền. |
-| `cirnet-analyze` | `ecosystem` | Trải nghiệm phân tích | Notebook, đồ thị, job tái lập và phép đo dẫn xuất | Remote, Simulator hoặc IoT cùng Numerics → Analyze → Project | Giữ nguyên bằng chứng thô, đơn vị và nguồn gốc. Numerics sở hữu nhân tính toán dùng chung. |
+| `cirnet-analyze` | `ecosystem` | Trải nghiệm phân tích | Notebook, đồ thị, job tái lập và phép đo dẫn xuất | Remote, NHSPICE (hoặc worker chuyển tiếp đã chọn) hoặc IoT cùng Numerics → Analyze → Project | Giữ nguyên bằng chứng thô, đơn vị và nguồn gốc. Numerics sở hữu nhân tính toán dùng chung. |
 | `cirnet-learn` | `ecosystem` | Trải nghiệm học tập | UI bài học, phản hồi và tiến độ | LMS → Learn, cùng liên kết đến Project và Lab | LMS sở hữu sổ điểm, rubric và quyết định học vụ. Giới hạn nội dung được phép tiết lộ. |
 | `cirnet-desktop` | `ecosystem` | Quản lý ứng dụng/package/cập nhật | Manifest, dependency, chữ ký/hash, staging, rollback, bridge native có giới hạn | Desktop cài/mở Lab và ứng dụng; Extensions cung cấp contract package | Không tự cấp quyền native/physical, không nhân đôi engine. |
 | `cirnet-app` | `ecosystem` | Trải nghiệm di động và máy tính bảng | Client di động, thông báo, cache offline giới hạn | LMS, Project và IoT → App | Xác minh khả năng di động. Thao tác thiết bị và an toàn thuộc bên sở hữu. |
@@ -39,7 +37,7 @@ khi tác vụ vượt một trong các ranh giới đó. Mũi tên chỉ chiều
 | --- | --- | --- | --- | --- | --- |
 | `cirnet-platform` | `ecosystem` | Định danh dùng chung và tenant | API IAM và tenant, phiên OIDC, claim theo phạm vi, ngữ cảnh audit | Platform → Project, LMS, Remote và các miền khác sau chuyển giao đã kiểm thử | Miền sở hữu cấp quyền cho tài nguyên, lease, điểm và thao tác vật lý. |
 | `cirnet-contracts` | `ecosystem`, `lab-first` | Hợp đồng liên repo chuẩn | Schema có phiên bản, DTO, mô tả API/RPC/NCAP, SDK Rust/TS, fixture tuân thủ | Bên sở hữu miền → Contracts → Interface, Remote, Hardware và bên tiêu thụ đã ghim | Ngữ nghĩa nghiệp vụ thuộc chủ miền. Sinh SDK từ schema chuẩn. |
-| `cirnet-project` | `ecosystem` | `cirnet-project-manager` sở hữu vòng đời EngineeringProject và tài liệu | Lệnh dự án, cây logic, tham chiếu revision vòng đời và artifact | Ứng dụng → Project Manager → Format-Project | Bên tạo sở hữu artifact thô và quyền truy cập. Lưu trữ và cấp quyền máy chủ vẫn thuộc bên sở hữu dịch vụ hiện hành. |
+| `cirnet-project` | `ecosystem` | Owner EngineeringProject đích, revision và ACL sau cutover | API dự án, revision bất biến, tham chiếu artifact và collaboration | Ứng dụng → Project theo contract; dùng Project Manager cho vòng đời local | Giữ thẩm quyền server hiện hành đến khi chuyển giao đã kiểm thử; không đồng nhất thư viện local với quyền server. |
 | `cirnet-format-project` | `ecosystem` | Tuần tự hóa dự án để trao đổi | Manifest, codec tài liệu, đồ thị tài nguyên, giao dịch, phục hồi, toàn vẹn gói và chuyển đổi | Project Manager và các bên dùng định dạng độc lập → Format-Project | Kiểm tra giới hạn đường dẫn, kích thước và toàn vẹn. Giữ Format-Project độc lập với Project Manager và engine chuyên ngành. |
 | `cirnet-database` | `ecosystem` | Vận hành hạ tầng dữ liệu | Cấp phát, trình chạy di trú, lưu giữ, quy trình khôi phục đã kiểm thử | Database → Remote, LMS, Project và các miền dữ liệu khác | Miền giữ schema và migration nghiệp vụ. Bảo vệ bản sao lưu và khôi phục. |
 | `cirnet-lms` | `ecosystem` | Vòng đời học vụ có thẩm quyền | Khóa học, ghi danh, bài tập, bài nộp, rubric, API và sự kiện sổ điểm | Project và Remote cung cấp tham chiếu → LMS → Learn và giảng viên | Giới hạn bản ghi và tiết lộ theo lớp và tenant. Remote giữ điều khiển Lab và bản ghi đo. |
@@ -78,10 +76,13 @@ phối agent và kiến trúc chuẩn, `about-cirnetlab` về lưu trữ độc 
 `.github` về cấu hình tổ chức GitHub và metadata tự động hóa. Chủ sở
 hữu sản phẩm giữ API sản phẩm và quyền phê duyệt thao tác vật lý.
 
-Repository `cirnet-cad` tương lai sở hữu mô hình CAD tham số, hình học có
-thể chỉnh sửa, codec CAD và ranh giới tương tác SolidCraft. Bản lắp ráp dự
-án tham chiếu đến mô hình để bố trí. Project Format 1.0 mang CAD dưới dạng
-tài nguyên native opaque. Bên sở hữu cung cấp codec CAD qua adapter.
+### Ranh giới triển khai và chuyển tiếp
+
+`cirnet-project-manager` (revision [f8185d6](https://github.com/cirnetlab/cirnet-project-manager/blob/f8185d6cc02cea9835f2b033092de50ac82f0adf/docs/en/architecture/ownership-v0.1.md)) sở hữu EngineeringProject view và vòng đời tài liệu local; Format sở hữu codec/manifest và giao dịch lưu trữ; service hiện hành vẫn có thẩm quyền server. Không nhân đôi ACL hay chuyển quyền ngoài cutover đã duyệt.
+
+`cirnet-cad` sở hữu đích model tham số, geometry, codec và adapter SolidCraft. [Project Format 1.1](https://github.com/cirnetlab/cirnet-format-project/blob/d552c3ae276c97552b46e25bd5e107316987dd8f/docs/en/architecture/cad-container-v1.0.md) hỗ trợ đăng ký tài liệu `.circad`; `.cir3d` sở hữu bố trí/assembly tham chiếu model; giữ legacy opaque assets, chỉ chuyển đổi khi tương thích và được duyệt. Khả năng lưu container không chứng minh CAD Engine hay codec chủ miền đã hoàn tất.
+
+Đối với `cirnet-simulator`, dùng Lab-First §7.2 và bằng chứng worker đã pin chỉ cho parity, tương thích và rollback được phép; NHSPICE là owner đích. Không thêm owner mô phỏng cạnh tranh hay xóa repo cũ khi chưa đủ cổng và quyền.
 
 Để dựng mô hình CAD và kiểm tra tài sản trước khi tích hợp, dùng
 [Rule kỹ thuật CAD dùng chung](../rules/cad-engineering.md). Interface sở hữu
@@ -90,4 +91,4 @@ hợp đồng tài sản Three.js và quyết định nghiệm thu sản phẩm.
 cho việc chọn đối tượng, chỉnh sửa và lưu trạng thái trong workbench tương tác.
 
 <!-- source: en/references/architecture-routing.md -->
-<!-- source-sha256: a5f57f573bd4e3d074a5a322105b37eb639e65d03bc39e2339615d67a94d2d2f -->
+<!-- source-sha256: 57b885808860be3946edf305961584deea86fe515e009e0049ded42e4339a608 -->

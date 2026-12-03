@@ -106,7 +106,7 @@ cần rà soát mục đích và chủ sở hữu.
 
 Tại baseline lịch sử, sáu bản chụp khớp các blob Git gốc ở
 `c00b282dd606dd887e460449fb80da9c4aa4c5c6`. Ngày 2026-12-03, DEC-007 cập nhật
-bốn bản chuẩn Ecosystem/Lab-First EN/VI; cặp FPGA vẫn giữ nguồn lịch sử.
+bốn bản chuẩn Ecosystem/Lab-First EN/VI; lần rà soát tiếp theo đồng bộ ranh giới tích hợp trong cặp FPGA, giữ nguyên phần kỹ thuật và lịch sử nguồn.
 [Manifest nguồn](../../docs/architecture-sources.tsv) ghi provenance và SHA-256
 hiện hành. Xem [chính sách kiến trúc](../policies/architecture.md) và
 [định tuyến repository](../references/architecture-routing.md) cho ownership đích.
@@ -239,4 +239,4 @@ và [quy trình kiểm chứng](distribution.md#bằng-chứng-kiểm-chứng).
 
 
 <!-- source: en/docs/toolkit-verification.md -->
-<!-- source-sha256: 9551e5be9166da294cde2260dff45f297d76bb388f43d0ff0e58fba527f83e13 -->
+<!-- source-sha256: d4fc22b6deb8f72e3e282f06d2b0a2d66d70ac1afe42a1b5fe32da21c61e8b9e -->

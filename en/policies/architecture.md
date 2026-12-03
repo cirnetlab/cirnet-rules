@@ -28,6 +28,9 @@ report actual results and limits.
 ## Development priority
 
 The approved target retains the eight principles in Ecosystem §2.2.
+
+Apply DEC-007 within scope: Lab is the primary workbench; Desktop manages package installation/update/rollback; Extensions owns package/host contracts; reuse versioned engines and panels through EngineeringProject. AI/MCP calls authorized owner APIs only. Do not duplicate engines, server authority or safety mechanisms; see Ecosystem §§2.2, 5 and 12.4.
+
 `LAB_FIRST_PRIMARY` is the default. Prioritize `cirnet-interface`, `cirnet-remote`, `cirnet-contracts`, `cirnet-hardware`, `cirnet-nhspice` and `cirnet-embedded-hardware` (the historical FPGA architecture identifier is cirnet-fpga).
 First prove the real path Web → Rust Remote → Rust Hardware → selected native simulation worker → Web. NHSPICE is the target owner with ngspice/XSPICE and a thin supervised worker/adapter. Existing pinned C++ worker sets remain valid only within their verified scope; retain old source, fixtures and rollback until the migration gates in Lab-First §7.2 pass. Never assume that a target document changes runtime or permits deletion.
 Use Rust for Backend, Contracts runtime and Hardware, native C/C++ integration for ngspice/XSPICE, TypeScript for Web and Verilog/SystemVerilog for FPGA. Use Python for testing, benchmarks and isolated historical verification.
@@ -68,6 +71,8 @@ verified pinned artifact for offline context. `about-cirnetlab` is an independen
 archive with its own provenance.
 
 ## Canonical sources and specialist variants
+
+The FPGA pair in the current manifest is the applicable FPGA authority. Pinned FPGA links in approved documents remain historical evidence; use the current FPGA pair for DEC-007 integration boundaries, without changing hardware or HIL requirements.
 
 The EN/VI Ecosystem and Lab-First pairs under `docs/tai-lieu-kien-tuc-he-thong/`
 are canonical for this toolkit. See the [source revision and checksums](../../docs/architecture-sources.tsv).

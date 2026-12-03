@@ -27,6 +27,9 @@ kết quả thực tế và giới hạn.
 ## Ưu tiên phát triển
 
 Kiến trúc đích giữ tám nguyên tắc trong Ecosystem §2.2.
+
+Áp dụng DEC-007 theo phạm vi: Lab là workbench chính; Desktop quản lý cài/cập nhật/rollback package; Extensions sở hữu contract package/host; dùng engine và panel có version qua EngineeringProject. AI/MCP chỉ gọi API được cấp quyền của chủ miền. Không nhân bản engine, quyền server hay cơ chế an toàn; xem Ecosystem §2.2, §5 và §12.4.
+
 `LAB_FIRST_PRIMARY` là mặc định. Ưu tiên `cirnet-interface`, `cirnet-remote`, `cirnet-contracts`, `cirnet-hardware`, `cirnet-nhspice` và `cirnet-embedded-hardware` (định danh FPGA lịch sử là cirnet-fpga).
 Trước hết chứng minh luồng thật Web → Rust Remote → Rust Hardware → worker mô phỏng native đã chọn → Web. NHSPICE là owner đích với ngspice/XSPICE và worker/adapter mỏng được giám sát. Bộ worker C++ cũ đã pin chỉ có giá trị trong phạm vi đã kiểm chứng; giữ source, fixture và rollback đến khi qua cổng migration Lab-First §7.2. Không suy tài liệu đích làm đổi runtime hoặc cho phép xóa repo.
 Dùng Rust cho Backend, runtime Contracts và Hardware, tích hợp C/C++ native cho ngspice/XSPICE, TypeScript cho Web, Verilog/SystemVerilog cho FPGA. Python dùng kiểm thử, benchmark và xác minh lịch sử tách biệt.
@@ -68,6 +71,8 @@ Khi ngoại tuyến, dùng checkout Rules đã duyệt hoặc artifact đã ghim
 
 ## Nguồn chuẩn và các bản chuyên biệt
 
+Cặp FPGA trong manifest hiện hành là nguồn FPGA áp dụng. Các link pin FPGA ở tài liệu đã được duyệt vẫn là bằng chứng lịch sử; dùng cặp FPGA hiện hành cho ranh giới tích hợp theo DEC-007, không thay đổi yêu cầu phần cứng hoặc HIL.
+
 Hai cặp EN/VI của Ecosystem và Lab-First trong `docs/tai-lieu-kien-tuc-he-thong/`
 là nguồn chuẩn của toolkit. Xem [revision nguồn và mã kiểm tra](../../docs/architecture-sources.tsv).
 Giữ bốn bản EN/VI trùng tên trong
@@ -85,4 +90,4 @@ Phân biệt các quyết định trên với trạng thái triển khai đã qu
 cứu ban đầu và xác minh trạng thái hiện tại từ checkout repo sở hữu và bộ đã chọn.
 
 <!-- source: en/policies/architecture.md -->
-<!-- source-sha256: b59cf2f7990fe7657602d63c0f123c7b12fbc37dfbfb8000680de4a508b0a443 -->
+<!-- source-sha256: 3c60cdb7f45615b396f94cddadc3072e186853d8bd031830a939f545666db571 -->

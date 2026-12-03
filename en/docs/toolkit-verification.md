@@ -106,8 +106,7 @@ review of purpose and ownership.
 
 At the historical baseline, six snapshots matched the original Git blobs at
 `c00b282dd606dd887e460449fb80da9c4aa4c5c6`. On 2026-12-03, DEC-007 revised
-the four canonical Ecosystem/Lab-First EN/VI documents; the FPGA pair retains
-its historical source. The [source manifest](../../docs/architecture-sources.tsv)
+the four canonical Ecosystem/Lab-First EN/VI documents; the follow-up review aligns the FPGA integration boundaries while retaining its technical body and source history. The [source manifest](../../docs/architecture-sources.tsv)
 records current provenance and SHA-256. See [architecture policy](../policies/architecture.md)
 and [repository routing](../references/architecture-routing.md) for target ownership.
 
