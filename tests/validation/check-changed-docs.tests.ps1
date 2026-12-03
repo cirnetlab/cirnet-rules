@@ -163,3 +163,7 @@ finally {
     }
     if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
 }
+
+# The CI shell forwards $LASTEXITCODE. The failure fixtures leave it nonzero
+# after their assertions pass, so return success after all checks and cleanup.
+exit 0
