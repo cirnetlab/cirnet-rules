@@ -122,6 +122,12 @@ dẫn ngoài phạm vi quét. Base thiếu hoặc không dùng được sẽ ph�
 quét thông thường. Khi chạy cục bộ, truyền SHA đầy đủ qua `-Base` hoặc dùng
 `--new-file` trực tiếp cho tệp ngoài diff commit.
 
+Mỗi lệnh Git có thời hạn thực thi mặc định 30 giây. Dùng
+`-GitTimeoutSeconds` (1–300) để điều chỉnh. Đầu ra Git giới hạn 64 MiB trên
+stdout và 1 MiB trên stderr, với thời hạn riêng để thu thập và dọn dẹp.
+Lỗi thực thi Git, hết thời hạn hoặc đầu ra không đầy đủ khiến lượt kiểm tra
+tổng thể thất bại. Lượt quét tài liệu thông thường vẫn chạy.
+
 ## Kết nối với Agent sau này
 
 Codex, Claude Code hoặc Antigravity có thể chạy lệnh rõ ràng khi task bảo trì
@@ -135,4 +141,4 @@ entrypoint của common-rules. Kiểm tra sản phẩm và bộ cấp phát outp
 Xem [chính sách tài liệu](../policies/documentation.md) về nghĩa vụ cập nhật.
 
 <!-- source: en/hooks/README.md -->
-<!-- source-sha256: 46ac7662434eff473e331f456eef631179111a3d072e61a8f00667f70cfa6d98 -->
+<!-- source-sha256: e4907ec943a49584cfb48c015478e2ff0adac593a05cb954816575e869cf297a -->

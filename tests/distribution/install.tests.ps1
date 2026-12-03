@@ -10,6 +10,8 @@ Import-Module (Join-Path $repo 'scripts/shared/Bundle.psm1')
 $testRoot = Resolve-CirnetPath -Root ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))) -Relative 'toolkit-tests'
 $session = Resolve-CirnetPath -Root $testRoot -Relative ('installer-' + [guid]::NewGuid().ToString('N'))
 $defaults = 'cirnet-implementation', 'cirnet-debugging', 'cirnet-verification'
+$script:assertionCount = 0
+$script:platformSkips = 0
 
 function Write-Fixture([string]$Path, [string]$Text) {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
@@ -39,12 +41,13 @@ function New-Bundle([string]$Version, [string]$Baseline = "# CIRNET $Version`n")
 
 function Assert-Equal($Actual, $Expected, [string]$Message) {
     if ($Actual -cne $Expected) { throw "$Message`nExpected: $Expected`nActual: $Actual" }
+    $script:assertionCount++
 }
 
 function Assert-Fails([scriptblock]$Action, [string]$Pattern) {
     try { & $Action | Out-Null }
     catch {
-        if ($_ -match $Pattern) { return }
+        if ($_ -match $Pattern) { $script:assertionCount++; return }
         throw "Expected failure matching '$Pattern', got '$_'."
     }
     throw "Expected failure matching '$Pattern'."
@@ -62,6 +65,274 @@ function Get-Snapshot([string]$Root) {
 
 function Get-Backups([string]$Root, [string]$Agent) {
     Get-ChildItem -LiteralPath (Join-Path $Root ".cirnet-toolkit/$($Agent.ToLowerInvariant())/backups") -Recurse -File -Filter receipt.json
+}
+
+function Set-FixtureReceipt([string]$Path, [string]$Contents) {
+    [IO.File]::WriteAllText($Path, $Contents)
+    $digest = Join-Path (Split-Path $Path) 'receipt.sha256'
+    [IO.File]::WriteAllText($digest, (Get-CirnetHash -Path $Path))
+}
+
+function Start-TransactionWorker($Arguments, [int]$PauseAfter = -1, [switch]$Fail) {
+    $config = Join-Path $session ('worker-' + [guid]::NewGuid().ToString('N') + '.json')
+    $ready = "$config.ready"
+    $release = "$config.release"
+    Write-Fixture $config (@{
+        Arguments = $Arguments; PauseAfter = $PauseAfter; Ready = $ready; Release = $release; Fail = [bool]$Fail
+        Module = Join-Path $repo 'scripts/distribution/InstallSupport.psm1'
+    } | ConvertTo-Json -Depth 6)
+    $workerScript = Join-Path $session 'worker.ps1'
+    if (-not [IO.File]::Exists($workerScript)) {
+        Write-Fixture $workerScript @'
+param([string]$Config)
+$ErrorActionPreference = 'Stop'
+$data = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json -AsHashtable
+if ($data.PauseAfter -ge 0) {
+    $module = Import-Module $data.Module -PassThru
+    & $module {
+        param($Options)
+        $script:fixtureOptions = $Options
+        $script:fixtureApplied = 0
+        $script:fixturePaused = $false
+        $script:fixtureSetChange = (Get-Item Function:Set-Change).ScriptBlock
+        $script:fixtureClearMarkers = (Get-Item Function:Clear-TransactionMarkers -ErrorAction SilentlyContinue).ScriptBlock
+        function script:Wait-FixtureBoundary {
+            if (-not $script:fixturePaused -and $script:fixtureApplied -eq $script:fixtureOptions.PauseAfter) {
+                $script:fixturePaused = $true
+                [IO.File]::WriteAllText($script:fixtureOptions.Ready, [string]$PID)
+                $limit = [Diagnostics.Stopwatch]::StartNew()
+                while (-not [IO.File]::Exists($script:fixtureOptions.Release)) {
+                    if ($limit.Elapsed.TotalSeconds -ge 30) { throw 'Timed out at fixture boundary.' }
+                    Start-Sleep -Milliseconds 25
+                }
+                if ($script:fixtureOptions.Fail) { throw 'Injected write failure.' }
+            }
+        }
+        function script:Set-Change($Entry) {
+            Wait-FixtureBoundary
+            & $script:fixtureSetChange $Entry
+            $script:fixtureApplied++
+        }
+        if ($script:fixtureClearMarkers) {
+            function script:Clear-TransactionMarkers($Entries, $Marker) {
+                Wait-FixtureBoundary
+                & $script:fixtureClearMarkers $Entries $Marker
+            }
+        }
+    } $data
+}
+$arguments = $data.Arguments
+$scriptPath = $arguments.Script
+$arguments.Remove('Script')
+& $scriptPath @arguments
+'@
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = (Get-Process -Id $PID).Path
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $workerScript, $config)) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    [pscustomobject]@{
+        Process = $process; Ready = $ready; Release = $release
+        Stdout = $process.StandardOutput.ReadToEndAsync(); Stderr = $process.StandardError.ReadToEndAsync()
+    }
+}
+
+function Complete-TransactionWorker($Worker, [switch]$Terminate) {
+    if ($Terminate -and -not $Worker.Process.HasExited) { $Worker.Process.Kill() }
+    if (-not $Worker.Process.WaitForExit(15000)) {
+        $Worker.Process.Kill()
+        throw 'Installer fixture process exceeded 15 seconds.'
+    }
+    [pscustomobject]@{
+        ExitCode = $Worker.Process.ExitCode
+        Output = $Worker.Stdout.GetAwaiter().GetResult() + $Worker.Stderr.GetAwaiter().GetResult()
+    }
+}
+
+function Wait-TransactionBoundary($Worker) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not [IO.File]::Exists($Worker.Ready)) {
+        if ($Worker.Process.HasExited) { throw "Worker exited before its transaction boundary: $((Complete-TransactionWorker $Worker).Output)" }
+        if ($timer.Elapsed.TotalSeconds -ge 10) { throw 'Installer fixture never reached its transaction boundary.' }
+        Start-Sleep -Milliseconds 25
+    }
+}
+
+function Get-DestinationHashes([string]$Root) {
+    if (-not [IO.Directory]::Exists($Root)) { return '' }
+    (Get-ChildItem -LiteralPath $Root -Recurse -Force -File | Sort-Object FullName | ForEach-Object {
+        $relative = [IO.Path]::GetRelativePath($Root, $_.FullName).Replace('\', '/')
+        if ($relative -notmatch '^\.cirnet-toolkit/[^/]+/backups/' -and $_.Name -notmatch '^\.cirnet-(?:pending-.+\.json|.+\.(stage|undo))$') {
+            "$relative $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+        }
+    }) -join "`n"
+}
+
+function Test-InterruptedInstall([int]$PauseAfter, [switch]$WithConflicts, [switch]$WithoutBaseline) {
+    $root = Join-Path $session "recovery-$PauseAfter"
+    $client = Join-Path $root '.codex'
+    $userFile = Join-Path $client 'AGENTS.md'
+    if (-not $WithoutBaseline) {
+        Write-Fixture $userFile "# Personal baseline`r`nPreserve my bytes."
+        if ($PauseAfter -gt 1) { & $install -Source $bundle -Agent Codex -HomeRoot $root -Apply | Out-Null }
+    }
+    $before = Get-DestinationHashes $root
+    $worker = Start-TransactionWorker @{ Script = $install; Source = $next; Agent = 'Codex'; HomeRoot = $root; Apply = $true } $PauseAfter
+    try {
+        Wait-TransactionBoundary $worker
+        $receipt = (Get-Backups $root 'Codex' | Where-Object {
+            (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).version -eq '0.5.0'
+        }).FullName
+        Assert-Equal ([IO.File]::Exists($receipt)) $true 'Recovery requires a published receipt before the first write.'
+        $mixed = Get-DestinationHashes $root
+        Assert-Equal ($mixed -cne $before) ($PauseAfter -gt 0) 'Worker did not reach the requested destination state.'
+        $null = Complete-TransactionWorker $worker -Terminate
+    } finally {
+        if (-not $worker.Process.HasExited) { $null = Complete-TransactionWorker $worker -Terminate }
+        $worker.Process.Dispose()
+    }
+
+    if ($WithConflicts) {
+        $receiptText = [IO.File]::ReadAllText($receipt)
+        [IO.File]::WriteAllText($receipt, $receiptText + ' ')
+        $snapshot = Get-Snapshot $root
+        Assert-Fails { & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -RecoverInterrupted } 'integrity|receipt hash'
+        Assert-Equal (Get-Snapshot $root) $snapshot 'Corrupt receipt changed destinations or recovery files.'
+        [IO.File]::WriteAllText($receipt, $receiptText)
+
+        $backup = Get-ChildItem -LiteralPath (Split-Path $receipt) -Filter 'file-*.bin' | Select-Object -First 1
+        $bytes = [IO.File]::ReadAllBytes($backup.FullName)
+        [IO.File]::AppendAllText($backup.FullName, 'corrupt')
+        $snapshot = Get-Snapshot $root
+        Assert-Fails { & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -RecoverInterrupted } 'backup|hash'
+        Assert-Equal (Get-Snapshot $root) $snapshot 'Corrupt backup changed destinations or recovery files.'
+        [IO.File]::WriteAllBytes($backup.FullName, $bytes)
+
+        $otherClient = Join-Path $session 'foreign codex root'
+        $snapshot = Get-Snapshot $root
+        Assert-Fails { & $restore -Backup $receipt -Agent Codex -HomeRoot $root -CodexHome $otherClient -Apply -RecoverInterrupted } 'root mismatch'
+        Assert-Equal (Get-Snapshot $root) $snapshot 'Foreign receipt changed destinations or recovery files.'
+        Assert-Equal (Test-Path -LiteralPath $otherClient) $false 'Foreign receipt created a client directory.'
+
+        $afterBaseline = [IO.File]::ReadAllBytes($userFile)
+        [IO.File]::AppendAllText($userFile, "`nUnrelated external edit.")
+        $snapshot = Get-Snapshot $root
+        Assert-Fails { & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -RecoverInterrupted } 'conflict|external'
+        Assert-Equal (Get-Snapshot $root) $snapshot 'Recovery overwrote a later external edit.'
+        [IO.File]::Delete($userFile)
+        $snapshot = Get-Snapshot $root
+        Assert-Fails { & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -RecoverInterrupted } 'conflict|external'
+        Assert-Equal (Get-Snapshot $root) $snapshot 'Recovery accepted a missing previously existing baseline.'
+        [IO.File]::WriteAllBytes($userFile, $afterBaseline)
+
+        $worker = Start-TransactionWorker @{
+            Script = $restore; Backup = $receipt; Agent = 'Codex'; HomeRoot = $root
+            Apply = $true; RecoverInterrupted = $true
+        } 1
+        try {
+            Wait-TransactionBoundary $worker
+            Assert-Equal ((Get-DestinationHashes $root) -cne $before) $true 'The second interruption fixture should still have mixed destinations.'
+            $null = Complete-TransactionWorker $worker -Terminate
+        } finally {
+            if (-not $worker.Process.HasExited) { $null = Complete-TransactionWorker $worker -Terminate }
+            $worker.Process.Dispose()
+        }
+    }
+
+    $snapshot = Get-Snapshot $root
+    & $restore -Backup $receipt -Agent Codex -HomeRoot $root -RecoverInterrupted | Out-Null
+    & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -WhatIf -RecoverInterrupted | Out-Null
+    Assert-Equal (Get-Snapshot $root) $snapshot 'Recovery preview or WhatIf changed files.'
+    & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -RecoverInterrupted | Out-Null
+    Assert-Equal (Get-DestinationHashes $root) $before 'Recovery did not reproduce the pre-install bytes and ownership.'
+    $artifacts = @(Get-ChildItem -LiteralPath $root -Force -Recurse -File | Where-Object Name -match '^\.cirnet-(?:pending-.+\.json|.+\.(stage|undo))$')
+    Assert-Equal $artifacts.Count 0 'Recovery left transaction artifacts whose bytes matched the recorded transaction.'
+    $snapshot = Get-Snapshot $root
+    & $restore -Backup $receipt -Agent Codex -HomeRoot $root -Apply -RecoverInterrupted | Out-Null
+    Assert-Equal (Get-Snapshot $root) $snapshot 'Repeated recovery was not a no-op.'
+}
+
+function Test-TransactionContention([switch]$WithRestore, [switch]$SharedClient) {
+    $root = Join-Path $session "contention-$WithRestore-$SharedClient"
+    $firstHome = Join-Path $root 'first'
+    $secondHome = if ($SharedClient) { Join-Path $root 'second' } else { $firstHome }
+    $client = Join-Path $root 'shared client'
+    $baseline = Join-Path $client 'AGENTS.md'
+    $firstArgs = @{ Agent = 'Codex'; HomeRoot = $firstHome; CodexHome = $client; Apply = $true }
+    $secondArgs = @{ Agent = 'Codex'; HomeRoot = $secondHome; CodexHome = $client; Apply = $true }
+    if ($WithRestore) {
+        & $install -Source $bundle @secondArgs | Out-Null
+        $existingReceipt = (Get-Backups $secondHome 'Codex').FullName
+        $contenderArgs = @{ Script = $restore; Backup = $existingReceipt }
+    } else {
+        Write-Fixture $baseline "# Personal baseline`n"
+        $contenderArgs = @{ Script = $install; Source = $bundle }
+    }
+    $first = Start-TransactionWorker ($firstArgs + @{ Script = $install; Source = $next }) 1
+    $contender = $null
+    try {
+        Wait-TransactionBoundary $first
+        $snapshot = Get-Snapshot $root
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $contender = Start-TransactionWorker ($secondArgs + $contenderArgs + @{ LockTimeoutSeconds = 1 })
+        $result = Complete-TransactionWorker $contender
+        Assert-Equal ($result.ExitCode -ne 0 -and $result.Output -match 'timed out.+transaction|transaction.+timed out') $true "Contender did not report bounded transaction contention. $($result.Output)"
+        Assert-Equal ($timer.Elapsed.TotalSeconds -lt 8) $true 'Lock timeout exceeded its test budget.'
+        Assert-Equal (Get-Snapshot $root) $snapshot 'A contending transaction changed files or receipts while the writer held the lock.'
+        if ($WithRestore) {
+            Write-Fixture $first.Release 'continue'
+            $completed = Complete-TransactionWorker $first
+            Assert-Equal $completed.ExitCode 0 "Holding installer did not complete: $($completed.Output)"
+            Assert-Fails { & $restore -Backup $existingReceipt @secondArgs } 'conflict|changed'
+            $latest = (Get-Backups $firstHome 'Codex' | Where-Object FullName -CNE $existingReceipt).FullName
+            & $restore -Backup $latest @firstArgs | Out-Null
+            & $verify -Source $bundle -Agent Codex -HomeRoot $secondHome -CodexHome $client | Out-Null
+        } else {
+            $null = Complete-TransactionWorker $first -Terminate
+            $receipt = (Get-Backups $firstHome 'Codex').FullName
+            $snapshot = Get-Snapshot $root
+            Assert-Fails { & $install -Source $bundle @secondArgs -LockTimeoutSeconds 1 } 'pending CIRNET transaction'
+            Assert-Equal (Get-Snapshot $root) $snapshot 'A later install superseded an interrupted transaction.'
+            & $restore -Backup $receipt @firstArgs -RecoverInterrupted -LockTimeoutSeconds 1 | Out-Null
+            & $install -Source $bundle @secondArgs -LockTimeoutSeconds 1 | Out-Null
+            & $verify -Source $bundle -Agent Codex -HomeRoot $secondHome -CodexHome $client | Out-Null
+        }
+    } finally {
+        foreach ($worker in @($contender, $first)) {
+            if (-not $worker) { continue }
+            if (-not $worker.Process.HasExited) { $null = Complete-TransactionWorker $worker -Terminate }
+            $worker.Process.Dispose()
+        }
+    }
+}
+
+function Test-WriteBoundary([switch]$ExternalEdit) {
+    $root = Join-Path $session "write-boundary-$ExternalEdit"
+    $baseline = Join-Path $root '.codex/AGENTS.md'
+    $parameters = @{ Agent = 'Codex'; HomeRoot = $root; Apply = $true }
+    & $install -Source $bundle @parameters | Out-Null
+    $before = Get-DestinationHashes $root
+    $pauseAfter = if ($ExternalEdit) { 0 } else { 3 }
+    $worker = Start-TransactionWorker ($parameters + @{ Script = $install; Source = $next }) $pauseAfter -Fail:(-not $ExternalEdit)
+    try {
+        Wait-TransactionBoundary $worker
+        if ($ExternalEdit) {
+            [IO.File]::AppendAllText($baseline, "`n# External change after revalidation.`n")
+            $before = Get-DestinationHashes $root
+        }
+        Write-Fixture $worker.Release 'continue'
+        $result = Complete-TransactionWorker $worker
+        $expected = if ($ExternalEdit) { 'conflict|external' } else { 'Target changes rolled back \(3 files\)' }
+        Assert-Equal ($result.ExitCode -ne 0 -and $result.Output -match $expected) $true "The expected transaction write failure did not occur: $($result.Output)"
+    } finally {
+        if (-not $worker.Process.HasExited) { $null = Complete-TransactionWorker $worker -Terminate }
+        $worker.Process.Dispose()
+    }
+    Assert-Equal (Get-DestinationHashes $root) $before 'The transaction changed bytes that were supposed to survive a failed write.'
+    if (-not $ExternalEdit) { & $install -Source $bundle @parameters | Out-Null }
 }
 
 try {
@@ -115,17 +386,26 @@ try {
     $receipt = $savedReceipt | ConvertFrom-Json -AsHashtable
     # Change a destination outside the selected root in the receipt.
     $receipt.files[$receipt.files.Count - 1].relative = '../sibling.txt'
-    [IO.File]::WriteAllText($update, ($receipt | ConvertTo-Json -Depth 8))
+    Set-FixtureReceipt $update ($receipt | ConvertTo-Json -Depth 8)
     $after = Get-Snapshot $session
     Assert-Fails { & $restore -Backup $update @params -Apply } 'Invalid backup destination'
     Assert-Equal (Get-Snapshot $session) $after 'A path in an untrusted receipt caused a write.'
     $receipt = $savedReceipt | ConvertFrom-Json -AsHashtable
     $receipt.files = @($receipt.files | Where-Object relative -CNE '.agents/skills/cirnet-extra/references/note.md')
-    [IO.File]::WriteAllText($update, ($receipt | ConvertTo-Json -Depth 8))
+    foreach ($record in $receipt.files) {
+        if ($record.after_backup -and $record.relative -ceq '.cirnet-toolkit/codex/state.json') {
+            $record.after_backup = "after-$([array]::IndexOf($receipt.files, $record)).bin"
+        }
+    }
+    $stateCopy = Join-Path (Split-Path $update) $receipt.files[-1].after_backup
+    $originalStateCopy = Join-Path (Split-Path $update) ("after-$($receipt.files.Count).bin")
+    [IO.File]::Copy($originalStateCopy, $stateCopy)
+    Set-FixtureReceipt $update ($receipt | ConvertTo-Json -Depth 8)
     $after = Get-Snapshot $session
     Assert-Fails { & $restore -Backup $update @params -Apply } 'omits a file whose ownership would change'
     Assert-Equal (Get-Snapshot $session) $after 'An incomplete receipt caused a write.'
-    [IO.File]::WriteAllText($update, $savedReceipt)
+    Set-FixtureReceipt $update $savedReceipt
+    [IO.File]::Delete($stateCopy)
     $after = Get-Snapshot $session
     & $restore -Backup $update @params -Apply -WhatIf | Out-Null
     Assert-Equal (Get-Snapshot $session) $after 'Restore WhatIf changed files.'
@@ -134,7 +414,14 @@ try {
     Assert-Equal (Test-Path -LiteralPath (Join-Path $fakeHome '.agents/skills/cirnet-extra/SKILL.md')) $false 'Update restore left the opt-in skill installed.'
 
     $backupDir = Split-Path $initialReceipt
-    $oldFile = Get-ChildItem -LiteralPath $backupDir -File | Where-Object Name -ne 'receipt.json' | Select-Object -First 1
+    $legacyReceipt = Get-Content -LiteralPath $initialReceipt -Raw | ConvertFrom-Json -AsHashtable
+    $legacyReceipt.format = 1
+    $legacyReceipt.Remove('id')
+    foreach ($record in $legacyReceipt.files) { $record.Remove('after_backup') }
+    [IO.File]::WriteAllText($initialReceipt, ($legacyReceipt | ConvertTo-Json -Depth 8))
+    [IO.File]::Delete((Join-Path $backupDir 'receipt.sha256'))
+    Assert-Fails { & $restore -Backup $initialReceipt @params -RecoverInterrupted -Apply } 'format 2'
+    $oldFile = Get-ChildItem -LiteralPath $backupDir -File -Filter 'file-*.bin' | Select-Object -First 1
     $oldBytes = [IO.File]::ReadAllBytes($oldFile.FullName)
     [IO.File]::AppendAllText($oldFile.FullName, 'corrupt')
     $after = Get-Snapshot $session
@@ -194,7 +481,7 @@ try {
     $link = Join-Path $linkHome '.gemini'
     $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
     try { New-Item -ItemType $linkType -Path $link -Target $outside | Out-Null }
-    catch { Write-Host "NOT_RUN $linkType destination fixture: $_" }
+    catch { $script:platformSkips++; Write-Host "NOT_RUN $linkType destination fixture: $_" }
     if ([IO.Directory]::Exists($link)) {
         try {
             $after = Get-Snapshot $outside
@@ -216,9 +503,27 @@ try {
         finally { $lock.Dispose() }
         Assert-Equal (Get-Snapshot (Join-Path $antigravity '.gemini')) $before 'Rollback did not restore client data and timestamps.'
         & $verify -Source $bundle -Agent Antigravity -HomeRoot $antigravity | Out-Null
-    } else { Write-Host 'NOT_RUN Windows file-lock rollback fixture' }
+    } else { $script:platformSkips++; Write-Host 'NOT_RUN Windows file-lock rollback fixture' }
 
-    Write-Host 'PASS exercised installer fixtures (client loading not exercised)'
+    $transactionCases = [ordered]@{
+        'recovery before first write' = { Test-InterruptedInstall 0 }
+        'recovery after a new baseline replaces personal bytes' = { Test-InterruptedInstall 1 }
+        'recovery after partial update with conflict and integrity checks' = { Test-InterruptedInstall 3 -WithConflicts }
+        'recovery removes newly created destinations' = { Test-InterruptedInstall 4 -WithoutBaseline }
+        'recovery after ownership was written but markers remain' = { Test-InterruptedInstall 8 }
+        'install versus install in one home' = { Test-TransactionContention }
+        'install versus install in distinct homes sharing Codex' = { Test-TransactionContention -SharedClient }
+        'install versus restore in one home' = { Test-TransactionContention -WithRestore }
+        'install versus restore in distinct homes sharing Codex' = { Test-TransactionContention -WithRestore -SharedClient }
+        'application failure rolls back previous writes' = { Test-WriteBoundary }
+        'external edit after final pre-write hash does not get overwritten' = { Test-WriteBoundary -ExternalEdit }
+    }
+    $failed = @(foreach ($case in $transactionCases.GetEnumerator()) {
+        try { & $case.Value; Write-Host "PASS $($case.Key)" }
+        catch { "$($case.Key): $_" }
+    })
+    if ($failed.Count) { throw ($failed -join "`n") }
+    Write-Host "PASS $script:assertionCount assertions across fixture checks including $($transactionCases.Count) transaction scenarios. Platform skips $script:platformSkips. Client loading not exercised."
 } finally {
     if (Test-Path -LiteralPath $session) {
         $expected = Resolve-CirnetPath -Root ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))) -Relative 'toolkit-tests'

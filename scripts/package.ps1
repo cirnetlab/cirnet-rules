@@ -16,9 +16,43 @@ Import-Module (Join-Path $PSScriptRoot 'shared/Bundle.psm1') -Force
 if ($Verify) { return Read-CirnetBundle -Source $Source }
 
 function Invoke-SourceGit([string[]]$GitArgs) {
-    $result = & git --no-optional-locks --no-replace-objects --no-lazy-fetch -c core.fsmonitor=false -c core.quotepath=false -C $root @GitArgs
-    if ($LASTEXITCODE -ne 0) { throw "Git could not read the package source ($($GitArgs[0]))." }
-    $result
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = (Get-Command git -CommandType Application | Select-Object -First 1).Path
+    $info.WorkingDirectory = $root
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
+    # Older Git releases do not recognize --no-lazy-fetch. Deny transports on
+    # every version and opt out of lazy fetching where Git supports it.
+    $info.Environment['GIT_NO_LAZY_FETCH'] = '1'
+    $info.Environment['GIT_ALLOW_PROTOCOL'] = ''
+    $info.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    foreach ($arg in @('--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false',
+            '-c', 'core.quotepath=false') + $GitArgs) {
+        $info.ArgumentList.Add($arg)
+    }
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        if (-not $process.WaitForExit(30000) -or
+            -not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 5000)) {
+            throw "Git package source read timed out ($($GitArgs[0]))."
+        }
+        if ($process.ExitCode -ne 0) {
+            throw "Git could not read the package source ($($GitArgs[0]), exit $($process.ExitCode))."
+        }
+        $text = [IO.StringReader]::new($stdout.GetAwaiter().GetResult())
+        try {
+            while ($null -ne ($line = $text.ReadLine())) { $line }
+        }
+        finally { $text.Dispose() }
+    }
+    finally {
+        try { if (-not $process.HasExited) { $process.Kill($true) } }
+        finally { $process.Dispose() }
+    }
 }
 
 function Get-ReleaseBlobId([byte[]]$Bytes) {

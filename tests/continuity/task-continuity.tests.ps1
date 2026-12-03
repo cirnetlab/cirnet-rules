@@ -150,9 +150,15 @@ Review the process evidence after any change.
     $lock = [IO.File]::Open((Join-Path $store '.lock'), 'Open', 'ReadWrite', 'None')
     try {
         Assert-Rejected { & $manager save @codex } 'checkpoint is busy'
+        Assert-Rejected { & $manager storage @codex } 'checkpoint is busy'
         Assert-True ((& $manager status @codex).CheckpointId -ceq $firstId) 'An incomplete or competing save displaced the confirmed checkpoint.'
     }
     finally { $lock.Dispose() }
+    $storage = & $manager storage @codex
+    $snapshotBytes = (Get-ChildItem -LiteralPath $snapshots -File -Recurse | Measure-Object -Property Length -Sum).Sum
+    Assert-True ($storage.SnapshotCount -eq 2 -and $storage.IncompleteSnapshotCount -eq 1 -and
+        $storage.SnapshotBytes -eq $snapshotBytes -and $storage.CurrentCheckpointId -ceq $firstId -and
+        $null -eq $storage.PreviousCheckpointId) 'Storage usage omitted retained data or followed an unpublished checkpoint.'
 
     $savedProgress = Join-Path $saved.CheckpointDirectory 'progress.md'
     $originalProgress = [IO.File]::ReadAllBytes($savedProgress)
@@ -196,6 +202,18 @@ Review the process evidence after any change.
     Assert-True ($audit.priorCheckpointId -ceq $firstId -and $audit.sections -ccontains 'Decisions & Blockers' -and
         [IO.File]::ReadAllText($savedProgress) -ceq $resumed.Progress -and $updated.CheckpointId -cne $firstId) 'Progress reconciliation lost its prior decision.'
     Assert-True ($updatedStatus.CheckpointId -ceq $updated.CheckpointId -and [IO.File]::ReadAllText($previous) -ceq $firstPointer) 'Successful publication did not rotate the confirmed pointers.'
+    $inventoryBefore = Get-ChildItem -LiteralPath $store -File -Recurse -Force | Get-FileHash
+    $noChange = & $manager save @codex
+    $storage = & $manager storage @codex
+    $inventoryAfter = Get-ChildItem -LiteralPath $store -File -Recurse -Force | Get-FileHash
+    Assert-True ($storage.CurrentCheckpointId -ceq $updated.CheckpointId -and $storage.PreviousCheckpointId -ceq $firstId -and
+        $noChange.CheckpointId -ceq $updated.CheckpointId -and $storage.SnapshotCount -eq 4 -and
+        -not (Compare-Object $inventoryBefore $inventoryAfter -Property Path, Hash)) 'Storage inspection or an unchanged save changed pointers or retained bytes.'
+    try {
+        [IO.File]::AppendAllText($savedProgress, 'changed recovery payload')
+        Assert-Rejected { & $manager storage @codex } 'Checkpoint hash mismatch'
+    }
+    finally { [IO.File]::WriteAllBytes($savedProgress, $originalProgress) }
     if ($IsWindows) {
         $currentPointer = [IO.File]::ReadAllText($current)
         $reader = [IO.File]::Open($current, 'Open', 'Read', 'Read')
@@ -211,6 +229,7 @@ Review the process evidence after any change.
     $currentBytes = [IO.File]::ReadAllBytes($current)
     try {
         [IO.File]::WriteAllText($current, '{')
+        Assert-Rejected { & $manager storage @codex } 'Invalid continuity JSON'
         Assert-Rejected { & $manager resume @codex -ConfirmScope } 'Invalid continuity JSON'
         $prior = & $manager resume @codex -ConfirmScope -RecoverPrevious
         Assert-True ($prior.CheckpointId -ceq $firstId -and $prior.ContextRecovered -and
@@ -469,6 +488,11 @@ $childCommand = '[IO.File]::WriteAllText(".local/handoff-started", [string]$PID)
     Write-Fixture "primary/$artifact" $artifactText
     $closed = & $manager close @codex -ConfirmScope -ConfirmAcceptance
     Assert-True ($closed.Lifecycle -ceq 'closed') 'Fresh evidence and per-criterion reviews did not allow closure.'
+    $protectedBefore = Get-ChildItem -LiteralPath $store -File -Recurse -Force | Get-FileHash
+    $closedStorage = & $manager storage @codex
+    $protectedAfter = Get-ChildItem -LiteralPath $store -File -Recurse -Force | Get-FileHash
+    Assert-True ($closedStorage.Lifecycle -ceq 'closed' -and $closedStorage.CurrentCheckpointId -ceq $closed.CheckpointId -and
+        -not (Compare-Object $protectedBefore $protectedAfter -Property Path, Hash)) 'Storage inspection excluded a closed task or changed its verification history.'
     $closedStatus = & $manager verify @codex
     Assert-True ($LASTEXITCODE -eq 0 -and $closedStatus.CompletionStatus -ceq 'PASS') 'Current closure evidence was not reported.'
     $closedBootstrap = & $manager bootstrap @codex -ConfirmScope

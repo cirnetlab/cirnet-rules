@@ -50,7 +50,9 @@ discovery, read its English definition in the approved checkout under
 [organization standard](../rules/repository-organization.md) and
 [documentation policy](../policies/documentation.md). Package verification
 and isolated installation checks establish file availability and provenance.
-A native client observation is separate evidence. See [setup](setup.md).
+The Windows and Ubuntu checks verify the package manifest, payload hashes and
+round trips through isolated Codex, Claude Code and Antigravity file layouts.
+For evidence of actual client discovery, follow [setup](setup.md).
 
 ## Task Continuity
 
@@ -310,6 +312,22 @@ even when `Ready` is true.
 The tool does not independently verify client runtime identity or account
 authorization. Confirm both through the authorized session.
 
+### Inspect local checkpoint storage
+
+Run `& $manager storage @task` to inspect one task on its original worktree.
+The command uses the task lock and checks the published pointers. It reports
+snapshot counts and logical bytes, including a separate count of directories
+missing required payload files. A busy task needs to finish its current
+operation before storage can be inspected. Use the normal integrity and
+resume checks to validate a snapshot.
+
+For a quiescent task, an owner-approved archive can preserve a copy of the
+whole task directory, the current and previous pointers, and any separate
+verification or artifact evidence referenced by the task. Keep the original
+store in place. Pin the copy with a SHA-256 inventory and try normal and
+previous read-only recovery against an isolated copy. Each changed save can
+add another snapshot. Storage inspection leaves the history in place.
+
 ### Review and close
 
 For an authorized human review, prepare `$reviewFile` as a JSON object with
@@ -367,6 +385,13 @@ checks. Inspect dependencies, side effects, command identity, working directory
 and output allocation before execution. The following tools run from an
 approved `cirnet-rules` checkout and produce local summaries. Owner commands
 still run through their own workflow or the existing Task Continuity runner.
+
+Controlled measurement on Windows and Ubuntu supervises the launched
+process and its descendants. The execution timeout and output collection
+are bounded. Timeout, cancellation or unconfirmed cleanup results in an
+interrupted observation. If containment cannot start, the result is
+`BLOCKED`. A claim still requires its original verifier output and reviewed
+evidence.
 
 ### Preview owner checks
 
@@ -653,6 +678,26 @@ after apply, review the conflict and recover from the backup manually. Updates a
 restores operate across multiple files. A failing write reports any rollback
 problem so you can inspect the named files. Receipts and empty directories may
 remain after a successful restore.
+
+If installation or restore was interrupted, use the same receipt and original
+agent, home and Codex home. Preview recovery, then apply it.
+
+```powershell
+./scripts/restore.ps1 -Backup $receipt -Agent $agent -RecoverInterrupted
+./scripts/restore.ps1 -Backup $receipt -Agent $agent -RecoverInterrupted -Apply
+```
+
+Recovery verifies the receipt and saved bytes, classifies each destination
+against its recorded before and after hashes, and restores the pre-install
+state. An unexpected edit stops recovery for review. Repeating recovery on
+the restored state makes no changes. A pending transaction can block a second
+home that shares the same destination. Keep the receipt and resolve that
+transaction before applying another one. A single bounded lock serializes
+install, restore and recovery applies inside the local runtime namespace,
+even across disjoint homes. Set `-LockTimeoutSeconds` to change the default
+10-second lock wait. Recovery requires an integrity-checked format 2 receipt.
+Ordinary restore still accepts format 1 receipts when all destinations match
+the recorded post-install state. Refer a mixed legacy receipt to the owner.
 
 Read the [changelog](../../CHANGELOG.md) for changes and [setup](setup.md) for client
 destinations. Select a stable reviewed revision for regular use and retain a

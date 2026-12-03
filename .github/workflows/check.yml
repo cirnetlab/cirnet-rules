@@ -25,6 +25,9 @@ jobs:
       - name: Test Task Continuity discovery and bootstrap
         shell: pwsh
         run: ./tests/continuity/bootstrap.tests.ps1
+      - name: Test Git snapshot integrity and race detection
+        shell: pwsh
+        run: ./tests/continuity/snapshot.tests.ps1
       - run: node --test ./tests/benchmark/source.test.mjs ./tests/benchmark/rtl.test.mjs
       - name: Test verification preview and retry decisions
         run: node --test ./tests/verification/preview-owner-checks.test.mjs ./tests/verification/retry-policy.test.mjs
@@ -42,6 +45,9 @@ jobs:
       - name: Test claim and process status reporting
         shell: pwsh
         run: ./tests/verification/report-claim.tests.ps1
+      - name: Test bounded controlled process execution
+        shell: pwsh
+        run: ./tests/verification/controlled-process.tests.ps1
       - name: Test RTL trace evidence collection
         shell: pwsh
         run: ./tests/benchmark/rtl.tests.ps1
@@ -55,11 +61,16 @@ jobs:
         shell: pwsh
         run: ./tests/validation/check-changed-docs.tests.ps1
       - run: cargo clippy --offline --locked --all-targets -- -D warnings
-      - if: runner.os == 'Windows'
+      - name: Test bundle integrity and installed layouts
+        shell: pwsh
+        run: ./tests/distribution/package.Tests.ps1
+      - name: Test installation and restoration
+        shell: pwsh
+        run: ./tests/distribution/install.tests.ps1
+      - name: Test benchmark roles and follow-up on Windows
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./tests/distribution/package.Tests.ps1
-          ./tests/distribution/install.tests.ps1
           ./tests/benchmark/role.tests.ps1
           ./tests/benchmark/followup.tests.ps1
       - name: Test unified fixture checks on Ubuntu

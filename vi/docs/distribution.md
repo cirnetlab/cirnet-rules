@@ -44,8 +44,10 @@ không khám phá được Skill liên quan, đọc định nghĩa tiếng Anh t
 `en/skills/` của checkout đã được duyệt. Giữ quyền đọc checkout để tra
 [chuẩn tổ chức repo](../rules/repository-organization.md) và
 [chính sách tài liệu](../policies/documentation.md). Xác minh gói và kiểm tra
-cài đặt cô lập chứng minh tệp sẵn có và có nguồn gốc xác định. Quan sát
-client native là bằng chứng riêng. Xem [thiết lập](setup.md).
+cài đặt cô lập chứng minh tệp sẵn có và có nguồn gốc xác định. Các lượt kiểm
+tra trên Windows và Ubuntu đối chiếu manifest, hash payload và chu trình cài
+đặt rồi khôi phục trên layout tệp cô lập của Codex, Claude Code và Antigravity.
+Để kiểm tra client thực sự phát hiện nội dung đã cài, xem [thiết lập](setup.md).
 
 ## Task Continuity
 
@@ -295,6 +297,21 @@ có thể chưa hoàn tất ngay cả khi `Ready` là true. `CompletionStatus` c
 Công cụ không xác minh độc lập danh tính client đang chạy hay quyền của tài
 khoản. Xác nhận cả hai trong phiên được cấp quyền.
 
+### Kiểm tra dung lượng checkpoint cục bộ
+
+Chạy `& $manager storage @task` để kiểm tra một tác vụ trên worktree gốc.
+Lệnh dùng khóa của tác vụ và kiểm tra các con trỏ đã công bố. Kết quả gồm
+số snapshot, số byte lô-gic và số thư mục thiếu tệp payload bắt buộc.
+Đợi thao tác đang chạy của tác vụ hoàn tất trước khi kiểm tra dung lượng.
+Dùng các lệnh kiểm tra tính toàn vẹn và resume thông thường để xác minh snapshot.
+
+Với tác vụ đang rảnh, chủ sở hữu có thể phê duyệt việc lưu bản sao toàn bộ
+thư mục tác vụ, các con trỏ hiện tại và trước đó, cùng bằng chứng kiểm chứng
+hoặc artifact bên ngoài được tác vụ tham chiếu. Giữ nguyên kho gốc. Ghim bản
+sao bằng danh mục SHA-256 rồi thử khôi phục chỉ đọc từ con trỏ hiện tại và
+trước đó trên bản sao cô lập. Mỗi lần lưu có thay đổi có thể thêm một snapshot.
+Lệnh kiểm tra dung lượng giữ nguyên lịch sử.
+
 ### Rà soát và đóng công việc
 
 Để ghi lượt rà soát của người có thẩm quyền, chuẩn bị `$reviewFile` là
@@ -354,6 +371,13 @@ buộc. Xem phụ thuộc, tác dụng phụ, định danh lệnh, thư mục l�
 cấp phát đầu ra trước khi chạy. Các công cụ dưới đây chạy từ checkout
 `cirnet-rules` đã duyệt và tạo bản tóm tắt cục bộ. Lệnh của chủ sở hữu vẫn
 chạy theo quy trình của họ hoặc qua runner Task Continuity hiện có.
+
+Trên Windows và Ubuntu, phép đo có kiểm soát giám sát tiến trình được khởi
+chạy cùng các tiến trình con. Thời hạn thực thi và thu thập đầu ra đều có
+giới hạn. Hết thời hạn, hủy hoặc chưa xác nhận dọn dẹp sẽ ghi nhận phép đo
+bị gián đoạn. Nếu không thể khởi tạo cơ chế giám sát, kết quả là `BLOCKED`.
+Tuyên bố kiểm chứng vẫn cần đầu ra gốc của trình xác minh và bằng chứng
+đã được rà soát.
 
 ### Xem trước phép kiểm của chủ sở hữu
 
@@ -646,9 +670,29 @@ review xung đột và khôi phục thủ công từ backup. Update và restore 
 nhiều file. Lỗi ghi sẽ báo vấn đề rollback để bạn kiểm tra file được nêu.
 Receipt và thư mục rỗng có thể còn lại sau khi restore thành công.
 
+Nếu quá trình cài đặt hoặc khôi phục bị gián đoạn, dùng cùng receipt, agent,
+home và Codex home ban đầu. Xem trước rồi mới áp dụng phục hồi.
+
+```powershell
+./scripts/restore.ps1 -Backup $receipt -Agent $agent -RecoverInterrupted
+./scripts/restore.ps1 -Backup $receipt -Agent $agent -RecoverInterrupted -Apply
+```
+
+Lệnh kiểm tra receipt và các byte đã sao lưu, đối chiếu từng đích với hash
+trước và sau cài đặt, rồi phục hồi trạng thái trước khi cài. Nếu phát hiện
+chỉnh sửa ngoài dự kiến, lệnh dừng để rà soát. Chạy lại sau khi đã phục hồi
+sẽ không ghi thêm thay đổi. Giao dịch đang chờ có thể chặn một home khác dùng
+chung đích. Hãy giữ receipt và xử lý giao dịch đó trước lần apply tiếp theo.
+Một khóa tuần tự hóa các lần apply cài đặt, restore và phục hồi trong cùng
+namespace runtime cục bộ, kể cả giữa các home độc lập. Dùng
+`-LockTimeoutSeconds` để thay đổi thời hạn chờ khóa mặc định 10 giây. Phục hồi
+cần receipt định dạng 2 đã được kiểm tra tính toàn vẹn. Restore thông thường
+vẫn nhận receipt định dạng 1 khi tất cả đích khớp với trạng thái sau cài đặt
+đã ghi. Chuyển receipt cũ có trạng thái pha trộn cho chủ sở hữu rà soát.
+
 Đọc [changelog](../../CHANGELOG.md) để xem thay đổi và [thiết lập](setup.md) để xem
 đích client. Chọn revision ổn định đã review để dùng thường xuyên và giữ bundle
 đã thử trước đó để phục hồi.
 
 <!-- source: en/docs/distribution.md -->
-<!-- source-sha256: b12d95a7bcf6f3686a50761754de7e5cf0c57a60ec47367a10618efca89aa7ce -->
+<!-- source-sha256: aeb5e767d97b3fe6d19afadee693d7ba6e811ce57ba418b70acf68864fa408d3 -->

@@ -7,15 +7,21 @@ if (-not (Test-Path -LiteralPath $module -PathType Leaf)) {
     throw 'Cannot verify a standalone bundle because scripts/shared/Bundle.psm1 is missing.'
 }
 Import-Module $module -Force
+$script:passed = 0
+$script:skipped = 0
 
 function Assert-BundleTest($Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
+    $script:passed++
 }
 
 function Assert-BundleRejected([scriptblock]$Action, [string]$Expected) {
     try { & $Action | Out-Null }
     catch {
-        if ($_.Exception.Message -match $Expected) { return }
+        if ($_.Exception.Message -match $Expected) {
+            $script:passed++
+            return
+        }
         throw
     }
     throw "Expected rejection matching '$Expected'."
@@ -144,7 +150,10 @@ Read [Checklist][check].
         if ($IsWindows) { New-Item -ItemType Junction -Path $link -Target $outside | Out-Null }
         else { New-Item -ItemType SymbolicLink -Path $link -Target $outside | Out-Null }
     }
-    catch { Write-Host "NOT_RUN: reparse fixture unavailable ($($_.Exception.Message))" }
+    catch {
+        $script:skipped++
+        Write-Host "NOT_RUN: reparse fixture unavailable ($($_.Exception.Message))"
+    }
     if (Test-Path -LiteralPath $link) {
         try {
             Assert-BundleRejected { Resolve-CirnetPath -Root $fixture -Relative 'skills/cirnet-verification/escape/new.md' } 'reparse|symbolic'
@@ -276,8 +285,39 @@ Read [Checklist][check].
     Assert-BundleTest ($receipts.Count -eq 1) 'Expected a single fake-home receipt.'
     & $restore -Backup $receipts[0].FullName @destination -Apply | Out-Null
     Assert-BundleTest (-not (Test-Path -LiteralPath $installed)) 'Restore left the packaged examples installed.'
+
+    $adapters = @(
+        @{ Agent = 'Claude'; Baseline = '.claude/CLAUDE.md'; Skills = '.claude/skills'; Common = '.claude/cirnet/AGENTS.md' }
+        @{ Agent = 'Antigravity'; Baseline = '.gemini/AGENTS.md'; Skills = '.gemini/config/skills'; Common = $null }
+    )
+    foreach ($adapter in $adapters) {
+        $adapterHome = Join-Path $session ("fake " + $adapter.Agent + ' home')
+        $baseline = Join-Path $adapterHome $adapter.Baseline
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($baseline))
+        $personal = [Text.UTF8Encoding]::new($true).GetPreamble() +
+            [Text.Encoding]::UTF8.GetBytes("# Personal rule`r`n")
+        [IO.File]::WriteAllBytes($baseline, $personal)
+        $baselineHash = Get-CirnetHash $baseline
+        $params = @{ Agent = $adapter.Agent; HomeRoot = $adapterHome }
+        $skill = 'cirnet-implementation'
+        $installedReference = Join-Path $adapterHome (Join-Path $adapter.Skills "$skill/references/engineering-examples.md")
+        & $install -Source $extracted @params -Skills $skill -Apply | Out-Null
+        & $verify -Source $extracted @params -Skills $skill | Out-Null
+        Assert-BundleTest ((Get-CirnetHash $installedReference) -ceq (Get-CirnetHash $sourceExample)) "Installed $($adapter.Agent) resource differs from the bundle."
+        if ($adapter.Common) {
+            Assert-BundleTest ((Get-CirnetHash (Join-Path $adapterHome $adapter.Common)) -ceq
+                (Get-CirnetHash (Join-Path $extracted 'AGENTS.md'))) 'Claude import target differs from the extracted baseline.'
+        }
+        $backupRoot = Join-Path $adapterHome ".cirnet-toolkit/$($adapter.Agent.ToLowerInvariant())/backups"
+        $receipt = @(Get-ChildItem -LiteralPath $backupRoot -Filter receipt.json -File -Recurse)
+        Assert-BundleTest ($receipt.Count -eq 1) "Expected one $($adapter.Agent) receipt."
+        & $restore -Backup $receipt[0].FullName @params -Apply | Out-Null
+        Assert-BundleTest ((Get-CirnetHash $baseline) -ceq $baselineHash) "Restore changed $($adapter.Agent) personal bytes."
+        Assert-BundleTest (-not (Test-Path -LiteralPath $installedReference)) "Restore left a packaged $($adapter.Agent) skill resource installed."
+    }
+
     Assert-BundleRejected { & $package -Output $output @selection -Apply } 'exists'
-    Write-Host 'PASS: package preview, allowlist, provenance, extracted resource, fake install and restore'
+    Write-Host "PASS: $script:passed package assertions; $script:skipped fixture skips. Installed layout verified for Codex, Claude and Antigravity. Client loading was not tested."
 }
 finally {
     $fullSession = Resolve-CirnetRoot -Path $session

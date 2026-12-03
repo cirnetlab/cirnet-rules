@@ -5,17 +5,30 @@ param(
     [Parameter(Mandatory)][ValidateSet('Codex', 'Claude', 'Antigravity')][string]$Agent,
     [string]$HomeRoot,
     [string]$CodexHome,
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$RecoverInterrupted,
+    [ValidateRange(1, 300)][int]$LockTimeoutSeconds = 10
 )
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'distribution/InstallSupport.psm1')
-$layout = Get-CirnetInstallLayout -Agent $Agent -HomeRoot $HomeRoot -CodexHome $CodexHome
-$plan = Get-CirnetRestorePlan -Layout $layout -Backup $Backup
-Show-CirnetInstallPlan -Plan $plan -Action 'restore'
-if ($Apply -and $PSCmdlet.ShouldProcess($layout.Home, "Restore CIRNET for $Agent")) {
-    Invoke-CirnetChanges -Layout $layout -Changes $plan.Entries
-    Write-Host "Restored files recorded in $Backup"
-} else {
-    Write-Host 'Preview complete. No files changed.'
+$guard = $null
+try {
+    if ($Apply -and -not $WhatIfPreference) { $guard = Enter-CirnetInstallGuard -TimeoutSeconds $LockTimeoutSeconds }
+    $layout = Get-CirnetInstallLayout -Agent $Agent -HomeRoot $HomeRoot -CodexHome $CodexHome
+    $plan = Get-CirnetRestorePlan -Layout $layout -Backup $Backup -RecoverInterrupted:$RecoverInterrupted
+    $action = if ($RecoverInterrupted) { 'recover interrupted transaction' } else { 'restore' }
+    Show-CirnetInstallPlan -Plan $plan -Action $action
+    if ($Apply -and $PSCmdlet.ShouldProcess($layout.Home, "$action CIRNET for $Agent")) {
+        Save-CirnetRestore -Plan $plan -RecoverInterrupted:$RecoverInterrupted
+        if ($RecoverInterrupted) { Write-Host "Verified pre-install file contents for $Backup" }
+        else { Write-Host "Restored files recorded in $Backup" }
+    } else {
+        Write-Host 'Preview complete. No files changed.'
+    }
+} finally {
+    if ($guard) {
+        $guard.ReleaseMutex()
+        $guard.Dispose()
+    }
 }

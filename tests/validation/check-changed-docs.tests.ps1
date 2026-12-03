@@ -29,12 +29,60 @@ function Invoke-FixtureGit([string[]]$GitArgs) {
     $result
 }
 
-function Invoke-Bridge([string]$Base, [int]$ExpectedCode) {
-    $output = (& $bridge -Root $fixture -Base $Base 3>&1 | Out-String)
+function Invoke-Bridge([string]$Base, [int]$ExpectedCode, [int]$GitTimeoutSeconds) {
+    $timeout = if ($GitTimeoutSeconds) { @{ GitTimeoutSeconds = $GitTimeoutSeconds } } else { @{} }
+    $output = (& $bridge -Root $fixture -Base $Base @timeout 3>&1 | Out-String)
     if ($LASTEXITCODE -ne $ExpectedCode) {
         throw "Expected checker exit $ExpectedCode, got $LASTEXITCODE.`n$output"
     }
     $output
+}
+
+function Assert-GitLifetime([string]$Base) {
+    $bin = Join-Path $fixture '.git/lifetime-bin'
+    New-Item -ItemType Directory -Path $bin | Out-Null
+    $executable = if ($IsWindows) { 'git.exe' } else { 'git' }
+    & rustc --edition=2021 -o (Join-Path $bin $executable) (Join-Path $PSScriptRoot 'git-lifetime-fixture.rs')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compile the controlled Git fixture.' }
+    $oldPath = $env:PATH
+    $oldGit = $env:CIRNET_FIXTURE_GIT_REAL
+    $oldMode = $env:CIRNET_FIXTURE_GIT_MODE
+    $oldPid = $env:CIRNET_FIXTURE_GIT_PID
+    try {
+        $env:CIRNET_FIXTURE_GIT_REAL = (Get-Command git -CommandType Application | Select-Object -First 1).Path
+        $env:PATH = "$bin$([IO.Path]::PathSeparator)$oldPath"
+        foreach ($case in @(
+            @{ Mode = 'nonzero'; Timeout = 0; Reason = 'exit 17' },
+            @{ Mode = 'timeout'; Timeout = 1; Reason = 'TimedOut' },
+            @{ Mode = 'inherited-streams'; Timeout = 2; Reason = 'DescendantsOutlivedParent' }
+        )) {
+            $env:CIRNET_FIXTURE_GIT_MODE = $case.Mode
+            $env:CIRNET_FIXTURE_GIT_PID = Join-Path $bin "$($case.Mode).pid"
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $review = Invoke-Bridge -Base $Base -ExpectedCode 1 -GitTimeoutSeconds $case.Timeout
+            if ($review -notmatch "new-file review failed:.*$($case.Reason)" -or
+                $review -notmatch 'PASS: bilingual documentation checks' -or $review -match 'NEW_DOCUMENT_REVIEW') {
+                throw "Git failure did not fail new-file review and retain regular checking ($($case.Mode)).`n$review"
+            }
+            if ($case.Timeout -and $clock.ElapsedMilliseconds -gt 18000) {
+                throw "Git fixture exceeded bounded return ($($case.Mode))."
+            }
+            if ($case.Timeout) {
+                $child = Get-Process -Id ([int][IO.File]::ReadAllText($env:CIRNET_FIXTURE_GIT_PID)) -ErrorAction SilentlyContinue
+                if ($null -ne $child) {
+                    try { if (-not $child.WaitForExit(500)) { throw "An owned Git fixture was still running ($($case.Mode))." } }
+                    finally { $child.Dispose() }
+                }
+            }
+            Write-Host "PASS Git $($case.Mode) ($($clock.ElapsedMilliseconds) ms)"
+        }
+    }
+    finally {
+        $env:PATH = $oldPath
+        $env:CIRNET_FIXTURE_GIT_REAL = $oldGit
+        $env:CIRNET_FIXTURE_GIT_MODE = $oldMode
+        $env:CIRNET_FIXTURE_GIT_PID = $oldPid
+    }
 }
 
 try {
@@ -106,6 +154,7 @@ try {
     $after = Invoke-FixtureGit @('status', '--porcelain=v1', '--untracked-files=all')
     if (($before -join "`n") -cne ($after -join "`n")) { throw 'The bridge changed fixture files or its index.' }
     Write-Host 'PASS: read-only changed Markdown selection and checker exit propagation'
+    Assert-GitLifetime $base
 }
 finally {
     $resolved = Resolve-CirnetRoot -Path $fixture

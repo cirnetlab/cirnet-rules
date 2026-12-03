@@ -1,0 +1,121 @@
+#requires -Version 7.0
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$module = Join-Path $PSScriptRoot '../../scripts/continuity/Repository.psm1'
+Import-Module $module
+$module = (Get-Module Repository).Path
+$temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+$root = Join-Path $temp ('continuity-snapshot-test-' + [guid]::NewGuid().ToString('N'))
+
+function Invoke-FixtureGit([string[]]$GitArgs) {
+    $result = & git -C $root -c core.autocrlf=false -c core.hooksPath=absent-hooks @GitArgs
+    if ($LASTEXITCODE -ne 0) { throw "Fixture Git failed: $($GitArgs[0])" }
+    $result
+}
+
+function Assert-True([bool]$Condition, [string]$Message) {
+    if (-not $Condition) { throw $Message }
+}
+
+function Write-SameSizeFixtureEdit([string]$Path, [string]$Text) {
+    $modified = [IO.File]::GetLastWriteTimeUtc($Path)
+    $length = [IO.FileInfo]::new($Path).Length
+    [IO.File]::WriteAllText($Path, $Text)
+    [IO.File]::SetLastWriteTimeUtc($Path, $modified)
+    Assert-True ([IO.FileInfo]::new($Path).Length -eq $length -and
+        [IO.File]::GetLastWriteTimeUtc($Path) -eq $modified) 'Fixture edit changed its timestamp or size.'
+}
+
+function Assert-CaptureRace([string]$Command, [int]$Invocation, [scriptblock]$Change, [string]$Expected, [switch]$Audit) {
+    $state = @{ Calls = 0; Changed = $false }
+    $inject = {
+        $state.Calls++
+        if ($state.Calls -eq $Invocation) {
+            & $Change
+            $state.Changed = $true
+        }
+    }.GetNewClosure()
+    $breakpoint = Set-PSBreakpoint -Script $module -Command $Command -Action $inject
+    try {
+        try { $null = Get-ContinuityGitSnapshot $repository -IncludeIgnored:$Audit }
+        catch {
+            if ($state.Changed -and $_.Exception.Message -like "*$Expected*") { return }
+            throw
+        }
+        throw "Snapshot capture accepted the $Command race (calls: $($state.Calls), fixture changed: $($state.Changed))."
+    }
+    finally { Remove-PSBreakpoint -Breakpoint $breakpoint }
+}
+
+try {
+    [void][IO.Directory]::CreateDirectory($root)
+    Invoke-FixtureGit @('init', '--quiet', '--template=', '-b', 'main')
+    $tracked = Join-Path $root 'tracked.txt'
+    $untracked = Join-Path $root 'Mixed note [1].txt'
+    $ignored = Join-Path $root 'ignored.txt'
+    [IO.File]::WriteAllText($tracked, 'old')
+    [IO.File]::WriteAllText((Join-Path $root '.gitignore'), '/ignored.txt')
+    Invoke-FixtureGit @('add', '--all')
+    $tree = Invoke-FixtureGit @('write-tree')
+    $author = @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid')
+    $head = Invoke-FixtureGit ($author + @('commit-tree', $tree, '-m', 'base'))
+    Invoke-FixtureGit @('update-ref', 'HEAD', $head)
+    [IO.File]::WriteAllText($untracked, 'old')
+    [IO.File]::WriteAllText($ignored, 'old')
+    $repository = Get-ContinuityRepository $root
+
+    $first = Get-ContinuityGitSnapshot $repository
+    Assert-True ((Get-ContinuityGitFingerprint $first) -ceq
+        (Get-ContinuityGitFingerprint (Get-ContinuityGitSnapshot $repository))) 'An unchanged worktree produced a different fingerprint.'
+    Write-SameSizeFixtureEdit $tracked 'new'
+    Write-SameSizeFixtureEdit $untracked 'new'
+    $changed = Get-ContinuityGitSnapshot $repository
+    $drift = Compare-ContinuityGit $first $changed
+    Assert-True (-not $drift.Matches -and $drift.Changes.Files['tracked.txt'] -ceq 'modified' -and
+        $drift.Changes.Files['Mixed note [1].txt'] -ceq 'modified') 'Same-size, timestamp-preserved tracked or untracked drift was missed.'
+    Write-Host 'PASS: Stable snapshots and tracked/untracked content drift'
+
+    # Stage the changed blob without relying on Git's stat cache for the timestamp-preserved edit.
+    $blob = Invoke-FixtureGit @('hash-object', '-w', '--', 'tracked.txt')
+    Invoke-FixtureGit @('update-index', '--cacheinfo', "100644,$blob,tracked.txt")
+    $staged = Get-ContinuityGitSnapshot $repository
+    Assert-True ($changed.indexSha256 -cne $staged.indexSha256 -and
+        $changed.entriesSha256 -cne $staged.entriesSha256 -and $staged.staged -ccontains 'tracked.txt') 'Staging drift was missed.'
+    $next = Invoke-FixtureGit ($author + @('commit-tree', $tree, '-p', $head, '-m', 'next'))
+    Invoke-FixtureGit @('update-ref', 'HEAD', $next, $head)
+    $moved = Get-ContinuityGitSnapshot $repository
+    Assert-True ($staged.head -ceq $head -and $moved.head -ceq $next -and $staged.indexSha256 -ceq $moved.indexSha256) 'HEAD-only drift was missed.'
+    Write-Host 'PASS: Index and HEAD drift'
+
+    $auditBefore = Get-ContinuityGitSnapshot $repository -IncludeIgnored
+    Write-SameSizeFixtureEdit $ignored 'new'
+    Invoke-FixtureGit @('config', '--local', 'cirnet.fixture', 'new')
+    $auditAfter = Get-ContinuityGitSnapshot $repository -IncludeIgnored
+    $auditDrift = Compare-ContinuityGit $auditBefore $auditAfter
+    Assert-True (-not $auditDrift.Matches -and $auditDrift.Changes.Files['ignored.txt'] -ceq 'modified' -and
+        $auditDrift.Changes.Fields -ccontains 'gitMetadataSha256') 'Audited ignored bytes or Git metadata drift was missed.'
+    Write-Host 'PASS: Ignored contents and Git metadata drift'
+
+    $editUntracked = { [IO.File]::WriteAllText($untracked, 'race') }.GetNewClosure()
+    Assert-CaptureRace Read-GitSnapshot 2 $editUntracked 'state changed during capture'
+    $localConfig = Join-Path $repository.gitDirectory 'config'
+    $changedConfig = [IO.File]::ReadAllText($localConfig) + [char]10 + '[cirnet]' + [char]10 + 'race = changed' + [char]10
+    $editConfig = { [IO.File]::WriteAllText($localConfig, $changedConfig) }.GetNewClosure()
+    Assert-CaptureRace Read-GitSnapshot 2 $editConfig 'state changed during capture' -Audit
+    $addedFile = Join-Path $root 'new inventory.txt'
+    $addUntracked = { [IO.File]::WriteAllText($addedFile, 'new') }.GetNewClosure()
+    Assert-CaptureRace Assert-NoGitFilters 1 $addUntracked 'inventory changed during Git capture'
+    $renamed = Join-Path $root ('new inven' + [char]0x00ad + 'tory.txt')
+    $renameUntracked = { [IO.File]::Move($addedFile, $renamed) }.GetNewClosure()
+    Assert-CaptureRace Read-GitSnapshot 2 $renameUntracked 'state changed during capture'
+    Write-Host 'PASS: Content, metadata and inventory capture races'
+}
+finally {
+    $resolved = [IO.Path]::GetFullPath($root)
+    if ([IO.Path]::GetDirectoryName($resolved) -cne $temp -or
+        [IO.Path]::GetFileName($resolved) -cnotmatch '^continuity-snapshot-test-[a-f0-9]{32}$') {
+        throw 'Unexpected fixture cleanup path.'
+    }
+    if ([IO.Directory]::Exists($resolved)) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+}

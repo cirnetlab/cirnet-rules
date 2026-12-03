@@ -74,14 +74,35 @@ function Get-BytesHash([AllowNull()][byte[]]$Bytes) {
     finally { $sha256.Dispose() }
 }
 
-function ConvertFrom-FileJson([byte[]]$Bytes, [string]$Path) {
+function ConvertFrom-FileJson([byte[]]$Bytes, [string]$Path, [int[]]$Formats = @(1)) {
     try {
         $data = $script:Utf8.GetString($Bytes) | ConvertFrom-Json -AsHashtable
-        if ($data -isnot [Collections.IDictionary] -or $data['format'] -isnot [long] -or $data['format'] -ne 1) {
+        if ($data -isnot [Collections.IDictionary] -or $data['format'] -isnot [long] -or $data['format'] -notin $Formats) {
             throw 'Invalid format.'
         }
         return $data
     } catch { throw "Invalid CIRNET metadata at ${Path}: $_" }
+}
+
+function Enter-CirnetInstallGuard {
+    param([int]$TimeoutSeconds)
+
+    # Use one OS-owned mutex for install layouts, including nested or shared roots.
+    # A process can die before its finally block. The OS then releases the mutex.
+    $name = 'CIRNET.Toolkit.InstallRestore.v1'
+    if ($IsWindows) { $name = 'Global\' + $name }
+    $mutex = [Threading.Mutex]::new($false, $name)
+    try {
+        try { $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds($TimeoutSeconds)) }
+        catch [Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) {
+            throw "Timed out after $TimeoutSeconds seconds waiting for the CIRNET install transaction guard. Retry after the other operation finishes."
+        }
+        return $mutex
+    } catch {
+        $mutex.Dispose()
+        throw
+    }
 }
 
 function ConvertTo-FileJson($Data) {
@@ -175,7 +196,7 @@ function New-Change([string]$Scope, [string]$Relative, [string]$Path, [byte[]]$B
     [pscustomobject]@{
         Scope = $Scope; Relative = $Relative; Path = $Path; Before = $Before; After = $After
         BeforeHash = Get-BytesHash $Before; AfterHash = Get-BytesHash $After
-        Stage = $null; Undo = $null
+        Stage = $null; Undo = $null; ReceiptIndex = -1
     }
 }
 
@@ -220,7 +241,7 @@ function Test-ContainedPath([string]$Root, [string]$Path) {
 }
 
 function Get-CirnetInstallPlan {
-    param([string]$Source, $Layout, [AllowEmptyCollection()][string[]]$Skills)
+    param([string]$Source, $Layout, [AllowEmptyCollection()][string[]]$Skills, [switch]$CheckPending)
 
     $bundle = Read-CirnetBundle -Source $Source
     if ($null -eq $Skills) { $Skills = $script:DefaultSkills }
@@ -233,10 +254,11 @@ function Get-CirnetInstallPlan {
     }
     Write-ScopeWarnings $Layout $Skills
     $statePath = Get-TargetPath $Layout 'home' $Layout.State
+    $baseline = Get-TargetPath $Layout $Layout.BaselineScope $Layout.Baseline
+    if ($CheckPending) { Assert-TransactionMarkers @($statePath, $baseline) }
     $stateBytes = Read-FileBytes $statePath
     $owned = Read-Ownership $Layout $stateBytes $statePath
     $entries = [Collections.Generic.List[object]]::new()
-    $baseline = Get-TargetPath $Layout $Layout.BaselineScope $Layout.Baseline
     $sourcePath = Resolve-CirnetPath -Root $bundle.Root -Relative 'AGENTS.md'
     $commonBytes = Read-FileBytes $sourcePath
     $commonHash = ($bundle.Manifest.files | Where-Object path -CEQ 'AGENTS.md').sha256
@@ -260,10 +282,13 @@ function Get-CirnetInstallPlan {
     foreach ($name in $Skills) {
         $relative = "$($Layout.Skills)/$name"
         $skillPath = Get-TargetPath $Layout 'home' $relative
+        if ($CheckPending) { Assert-TransactionMarkers @((Get-TargetPath $Layout 'home' "$relative/SKILL.md")) }
         if ([IO.File]::Exists($skillPath)) { throw "Conflict: expected a skill directory at $skillPath." }
-        if ([IO.Directory]::Exists($skillPath) -and -not $owned.ContainsKey("$relative/SKILL.md") -and
-            @(Get-ChildItem -LiteralPath $skillPath -Force).Count -gt 0) {
-            throw "Conflict: existing skill directory has no CIRNET ownership record: $skillPath"
+        if ([IO.Directory]::Exists($skillPath) -and -not $owned.ContainsKey("$relative/SKILL.md")) {
+            $unowned = Get-ChildItem -LiteralPath $skillPath -Force -Recurse | Where-Object {
+                -not $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+            } | Select-Object -First 1
+            if ($unowned) { throw "Conflict: existing skill directory has no CIRNET ownership record: $skillPath" }
         }
     }
     foreach ($file in $bundle.Manifest.files) {
@@ -329,41 +354,113 @@ function Save-CirnetInstall {
     param($Plan, [object[]]$Changes)
 
     $layout = $Plan.Layout
+    Assert-TransactionMarkers @($Plan.Entries.Path)
+    if ($Changes.Count -eq 0) { return }
     foreach ($entry in $Plan.Entries) { Assert-Unchanged $layout $entry }
     $id = [guid]::NewGuid().ToString('N')
     $backup = Get-TargetPath $layout 'home' "$($layout.Backups)/$id"
     $receipt = Get-TargetPath $layout 'home' "$($layout.Backups)/$id/receipt.json"
-    Write-Host "Backup receipt $receipt"
-    try { Invoke-CirnetChanges -Layout $layout -Changes $Changes -BeforeWrite { Write-InstallBackup $Plan $Changes $backup $receipt } }
-    catch { throw "Install failed. Backup receipt destination was '$receipt'. $_" }
+    $marker = $null
+    try {
+        $receiptHash = Write-InstallBackup $Plan $Changes $backup $receipt $id
+        Write-Host "Backup receipt $receipt"
+        $marker = New-TransactionMarker $receipt $receiptHash
+        Invoke-CirnetChanges -Layout $layout -Changes $Changes -StageId $id -BeforeWrite {
+            Write-TransactionMarkers $Changes $marker
+        }
+        Clear-TransactionMarkers $Changes $marker
+    } catch {
+        $cause = $_
+        if ($null -ne $marker) {
+            try {
+                foreach ($entry in $Changes) { Assert-Unchanged $layout $entry }
+                Clear-TransactionMarkers $Changes $marker
+            } catch { Write-Warning "Pending transaction data retained for '$receipt': $_" }
+        }
+        throw "Install failed. Backup receipt destination was '$receipt'. $cause"
+    }
     Write-Host 'Installed selected CIRNET rules and skills.'
 }
 
-function Write-InstallBackup($Plan, [object[]]$Changes, [string]$Backup, [string]$Receipt) {
+function Write-InstallBackup($Plan, [object[]]$Changes, [string]$Backup, [string]$Receipt, [string]$Id) {
     $layout = $Plan.Layout
     [void][IO.Directory]::CreateDirectory((Resolve-CirnetRoot -Path $Backup))
+    $baseline = Get-TargetPath $layout $layout.BaselineScope $layout.Baseline
     $records = @(for ($index = 0; $index -lt $Changes.Count; $index++) {
         $entry = $Changes[$index]
-        $oldFile = $null
-        if ($null -ne $entry.Before) {
-            $oldFile = "file-$index.bin"
-            $oldPath = Resolve-CirnetPath -Root $backup -Relative $oldFile
-            Write-NewFile $oldPath $entry.Before
-            if ((Get-CirnetHash -Path $oldPath) -cne $entry.BeforeHash) { throw "Backup hash mismatch at $oldPath." }
+        $oldFile = if ($null -ne $entry.Before) { Write-BackupCopy $Backup "file-$index.bin" $entry.Before $entry.BeforeHash }
+        $afterFile = if ($entry.Path -ceq $baseline -or
+            ($entry.Scope -ceq 'home' -and $entry.Relative -ceq $layout.State)) {
+            Write-BackupCopy $Backup "after-$index.bin" $entry.After $entry.AfterHash
         }
         [ordered]@{
             scope = $entry.Scope; relative = $entry.Relative; before = $entry.BeforeHash
-            after = $entry.AfterHash; backup = $oldFile
+            after = $entry.AfterHash; backup = $oldFile; after_backup = $afterFile
         }
     })
     $data = [ordered]@{
-        format = 1; agent = $layout.Agent; home = $layout.Home; client = $layout.Client
+        format = 2; id = $Id; agent = $layout.Agent; home = $layout.Home; client = $layout.Client
         version = $Plan.Manifest.version; revision = $Plan.Manifest.revision; dirty = $Plan.Manifest.dirty; files = $records
     }
     $receiptBytes = ConvertTo-FileJson $data
-    Write-NewFile (Resolve-CirnetRoot -Path $Receipt) $receiptBytes
-    if ((Get-CirnetHash -Path $receipt) -cne (Get-BytesHash $receiptBytes)) {
-        throw "Backup receipt hash mismatch at $receipt."
+    $hash = Get-BytesHash $receiptBytes
+    $null = Write-BackupCopy $Backup 'receipt.next' $receiptBytes $hash
+    $digest = $script:Utf8.GetBytes($hash)
+    $null = Write-BackupCopy $Backup 'receipt.sha256' $digest (Get-BytesHash $digest)
+    [IO.File]::Move((Resolve-CirnetPath -Root $backup -Relative 'receipt.next'), (Resolve-CirnetRoot -Path $Receipt))
+    return $hash
+}
+
+function Write-BackupCopy([string]$Backup, [string]$Name, [byte[]]$Bytes, [string]$Hash) {
+    $path = Resolve-CirnetPath -Root $Backup -Relative $Name
+    Write-NewFile $path $Bytes
+    if ((Get-CirnetHash -Path $path) -cne $Hash) { throw "Backup hash mismatch at $path." }
+    return $Name
+}
+
+function Get-TransactionMarker([string]$Target) {
+    $name = [IO.Path]::GetFileName($target).ToUpperInvariant()
+    $key = Get-BytesHash ($script:Utf8.GetBytes($name))
+    Resolve-CirnetPath -Root ([IO.Path]::GetDirectoryName($target)) -Relative ".cirnet-pending-$key.json"
+}
+
+function New-TransactionMarker([string]$Receipt, [string]$Hash) {
+    ConvertTo-FileJson ([ordered]@{ format = 1; receipt = $Receipt; hash = $Hash })
+}
+
+function Assert-TransactionMarkers([string[]]$Targets, [byte[]]$Allowed) {
+    $allowedHash = Get-BytesHash $Allowed
+    foreach ($target in $Targets) {
+        $path = Get-TransactionMarker $target
+        $bytes = Read-FileBytes $path
+        if ($null -eq $bytes -or (Get-BytesHash $bytes) -ceq $allowedHash) { continue }
+        $record = ConvertFrom-FileJson $bytes $path
+        throw "Pending CIRNET transaction at '$path'. Resolve receipt '$($record['receipt'])' before changing '$target'."
+    }
+}
+
+function Write-TransactionMarkers([object[]]$Entries, [byte[]]$Marker) {
+    foreach ($entry in $Entries) {
+        $path = Get-TransactionMarker $entry.Path
+        if (-not [IO.File]::Exists($path)) {
+            $name = '.cirnet-' + [guid]::NewGuid().ToString('N') + '.next'
+            $stage = Resolve-CirnetPath -Root ([IO.Path]::GetDirectoryName($path)) -Relative $name
+            $hash = Get-BytesHash $Marker
+            try {
+                Write-NewFile $stage $Marker
+                if ((Get-CirnetHash -Path $stage) -cne $hash) { throw "Pending marker staging hash mismatch at $stage." }
+                [IO.File]::Move($stage, $path)
+            } finally { Clear-KnownArtifact (Resolve-CirnetRoot -Path $stage) $hash }
+        }
+        Assert-TransactionMarkers @($entry.Path) $Marker
+    }
+}
+
+function Clear-TransactionMarkers([object[]]$Entries, [byte[]]$Marker) {
+    $hash = Get-BytesHash $Marker
+    foreach ($entry in $Entries) {
+        $path = Get-TransactionMarker $entry.Path
+        if ((Get-BytesHash (Read-FileBytes $path)) -ceq $hash) { [IO.File]::Delete($path) }
     }
 }
 
@@ -372,16 +469,31 @@ function Test-OptionalHash($Value) {
 }
 
 function Get-CirnetRestorePlan {
-    param($Layout, [string]$Backup)
+    param($Layout, [string]$Backup, [switch]$RecoverInterrupted)
 
     $receipt = Resolve-CirnetRoot -Path $Backup
     $relativeReceipt = [IO.Path]::GetRelativePath($Layout.Home, $receipt).Replace('\', '/')
-    if ($relativeReceipt -cnotmatch ('^' + [regex]::Escape($Layout.Backups) + '/[0-9a-f]{32}/receipt\.json\z')) {
+    if ($relativeReceipt -cnotmatch ('^' + [regex]::Escape($Layout.Backups) + '/([0-9a-f]{32})/receipt\.json\z')) {
         throw "Backup must be a receipt inside $($Layout.Home)/$($Layout.Backups)."
     }
+    $id = $Matches[1]
     $receiptBytes = Read-FileBytes $receipt
     if ($null -eq $receiptBytes) { throw "Backup receipt missing at $receipt." }
-    $data = ConvertFrom-FileJson $receiptBytes $receipt
+    $data = ConvertFrom-FileJson $receiptBytes $receipt @(1, 2)
+    $backupRoot = [IO.Path]::GetDirectoryName($receipt)
+    $digestPath = Resolve-CirnetPath -Root $backupRoot -Relative 'receipt.sha256'
+    $marker = $null
+    if ($data['format'] -eq 2) {
+        $digest = Read-FileBytes $digestPath
+        $hash = Get-BytesHash $receiptBytes
+        $digestHash = Get-BytesHash ($script:Utf8.GetBytes($hash))
+        if ($data['id'] -isnot [string] -or $data['id'] -cne $id -or (Get-BytesHash $digest) -cne $digestHash) {
+            throw "Backup receipt integrity check failed at $receipt."
+        }
+        $marker = New-TransactionMarker $receipt $hash
+    } elseif ($RecoverInterrupted -or [IO.File]::Exists($digestPath)) {
+        throw "Interrupted recovery requires an integrity-checked format 2 backup receipt at $receipt."
+    }
     if ($data['agent'] -isnot [string] -or $data['agent'] -cne $Layout.Agent -or
         $data['home'] -isnot [string] -or $data['home'] -cne $Layout.Home -or
         $data['client'] -isnot [string] -or $data['client'] -cne $Layout.Client -or
@@ -393,7 +505,8 @@ function Get-CirnetRestorePlan {
     $entries = [Collections.Generic.List[object]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $backupFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $backupRoot = [IO.Path]::GetDirectoryName($receipt)
+    $installedState = $null
+    $stateEntryRecorded = $false
     for ($index = 0; $index -lt $data['files'].Count; $index++) {
         $record = $data['files'][$index]
         if ($record -isnot [Collections.IDictionary] -or $record['scope'] -isnot [string] -or $record['relative'] -isnot [string] -or
@@ -410,7 +523,10 @@ function Get-CirnetRestorePlan {
         $target = Get-TargetPath $Layout $scope $relative
         if (-not $seen.Add($target)) { throw "Duplicate backup destination $target." }
         $current = Read-FileBytes $target
-        if ((Get-BytesHash $current) -cne $record['after']) { throw "Restore conflict: file changed since installation: $target" }
+        $currentHash = Get-BytesHash $current
+        if ($currentHash -cne $record['after'] -and (-not $RecoverInterrupted -or $currentHash -cne $record['before'])) {
+            throw "Restore conflict: file matches neither an allowed state nor the required installation hash: $target"
+        }
         $previous = $null
         if ($null -ne $record['before']) {
             if ($record['backup'] -isnot [string] -or $record['backup'] -cnotmatch '^file-[0-9]+\.bin\z' -or
@@ -421,38 +537,111 @@ function Get-CirnetRestorePlan {
             $previous = Read-FileBytes $file
             if ((Get-BytesHash $previous) -cne $record['before']) { throw "Missing or corrupt backup at $file." }
         } elseif ($null -ne $record['backup']) { throw "Unexpected backup file name in record $index at $receipt." }
+        $installed = $current
+        if ($data['format'] -eq 2) {
+            if ($baseline -or $state) {
+                if ($record['after_backup'] -cne "after-$index.bin") { throw "Invalid intended-state copy in record $index at $receipt." }
+                $installedPath = Resolve-CirnetPath -Root $backupRoot -Relative $record['after_backup']
+                $installed = Read-FileBytes $installedPath
+                if ((Get-BytesHash $installed) -cne $record['after']) { throw "Missing or corrupt intended-state backup at $installedPath." }
+            } elseif ($null -ne $record['after_backup']) { throw "Unexpected intended-state copy in record $index at $receipt." }
+        }
         if ($baseline) {
-            $currentBlock = Get-ManagedBlock $current $target
+            $installedBlock = Get-ManagedBlock $installed $target
             $previousBlock = Get-ManagedBlock $previous $target
-            $expected = Format-ManagedBlock $previousBlock $currentBlock.Body
-            if (-not $currentBlock.Present -or (Get-BytesHash $expected) -cne $record['after']) {
+            $expected = Format-ManagedBlock $previousBlock $installedBlock.Body
+            if (-not $installedBlock.Present -or (Get-BytesHash $expected) -cne $record['after']) {
                 throw "Invalid backup: restore would change bytes outside the managed block in $target."
             }
         }
-        $entries.Add((New-Change $scope $relative $target $current $previous))
+        if ($state) {
+            $stateEntryRecorded = $true
+            $installedState = $installed
+            $previousState = $previous
+        }
+        $entry = New-Change $scope $relative $target $current $previous
+        $entry.ReceiptIndex = $index
+        $entry | Add-Member -NotePropertyMembers @{ InstallHash = $record['after']; PreviousHash = $record['before'] }
+        $entries.Add($entry)
     }
     $statePath = Get-TargetPath $Layout 'home' $Layout.State
-    $stateEntry = $entries | Where-Object Path -CEQ $statePath
-    $stateBefore = Read-FileBytes $statePath
-    $stateAfter = $stateBefore
-    if ($stateEntry) { $stateAfter = $stateEntry.After }
-    $ownedBefore = Read-Ownership $Layout $stateBefore $statePath
-    $ownedAfter = Read-Ownership $Layout $stateAfter $statePath
+    if (-not $stateEntryRecorded) {
+        $installedState = Read-FileBytes $statePath
+        $previousState = $installedState
+    }
+    $installedOwnership = Read-Ownership $Layout $installedState $statePath
+    $previousOwnership = Read-Ownership $Layout $previousState $statePath
     $changes = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $entries) {
         if ($entry.Scope -cne 'home' -or -not (Test-OwnedRelative $Layout $entry.Relative)) { continue }
-        if (-not $ownedBefore.ContainsKey($entry.Relative) -or $ownedBefore[$entry.Relative] -cne $entry.BeforeHash -or
-            $ownedAfter[$entry.Relative] -cne $entry.AfterHash) {
+        if ($installedOwnership[$entry.Relative] -cne $entry.InstallHash -or
+            ($null -ne $entry.PreviousHash -and $previousOwnership[$entry.Relative] -cne $entry.PreviousHash)) {
             throw "Backup conflicts with ownership records for $($entry.Path)."
         }
         $changes.Add($entry.Relative, $entry)
     }
-    foreach ($relative in (@($ownedBefore.Keys) + @($ownedAfter.Keys) | Sort-Object -Unique)) {
-        if ($ownedBefore[$relative] -cne $ownedAfter[$relative] -and -not $changes.ContainsKey($relative)) {
+    foreach ($relative in (@($installedOwnership.Keys) + @($previousOwnership.Keys) | Sort-Object -Unique)) {
+        if ($installedOwnership[$relative] -cne $previousOwnership[$relative] -and -not $changes.ContainsKey($relative)) {
             throw "Backup omits a file whose ownership would change: $relative"
         }
     }
-    [pscustomobject]@{ Layout = $Layout; Entries = $entries }
+    [pscustomobject]@{ Layout = $Layout; Entries = $entries; Id = $id; Marker = $marker }
+}
+
+function Save-CirnetRestore {
+    param($Plan, [switch]$RecoverInterrupted)
+
+    $layout = $Plan.Layout
+    $marker = $Plan.Marker
+    if ($RecoverInterrupted) { Assert-TransactionMarkers @($Plan.Entries.Path) $marker }
+    else { Assert-TransactionMarkers @($Plan.Entries.Path) }
+    foreach ($entry in $Plan.Entries) { Assert-Unchanged $layout $entry }
+    $changes = @($Plan.Entries | Where-Object { $_.BeforeHash -cne $_.AfterHash })
+    if ($RecoverInterrupted) {
+        Clear-ReceiptArtifacts $Plan $Plan.Id -Install
+        Clear-ReceiptArtifacts $Plan "$($Plan.Id)-restore"
+    }
+    if ($changes.Count -gt 0) {
+        try {
+            if ($null -ne $marker) {
+                Invoke-CirnetChanges -Layout $layout -Changes $changes -StageId "$($Plan.Id)-restore" -BeforeWrite {
+                    Write-TransactionMarkers $changes $marker
+                }
+            } else { Invoke-CirnetChanges -Layout $layout -Changes $changes }
+        } catch {
+            $cause = $_
+            if (-not $RecoverInterrupted -and $null -ne $marker) {
+                try {
+                    foreach ($entry in $changes) { Assert-Unchanged $layout $entry }
+                    Clear-TransactionMarkers $Plan.Entries $marker
+                } catch { Write-Warning "Pending restore transaction data retained: $_" }
+            }
+            throw $cause
+        }
+    }
+    if ($null -ne $marker) { Clear-TransactionMarkers $Plan.Entries $marker }
+}
+
+function Clear-ReceiptArtifacts($Plan, [string]$StageId, [switch]$Install) {
+    foreach ($entry in $Plan.Entries) {
+        $paths = Get-StagingPaths $entry "$StageId-$($entry.ReceiptIndex)"
+        if ($Install) {
+            Clear-KnownArtifact $paths.Stage $entry.InstallHash
+            Clear-KnownArtifact $paths.Undo $entry.PreviousHash
+        } else {
+            $stageHash = $entry.PreviousHash
+            if ($null -eq $stageHash) { $stageHash = Get-BytesHash ([byte[]]::new(0)) }
+            Clear-KnownArtifact $paths.Stage $stageHash
+            Clear-KnownArtifact $paths.Undo $entry.InstallHash
+        }
+    }
+}
+
+function Clear-KnownArtifact([string]$Path, $Hash) {
+    $actual = Get-BytesHash (Read-FileBytes $Path)
+    if ($null -eq $actual) { return }
+    if ($actual -ceq $Hash) { [IO.File]::Delete($Path) }
+    else { Write-Warning "Temporary transaction file has unexpected bytes and was retained: $Path" }
 }
 
 function Write-NewFile([string]$Path, [byte[]]$Bytes) {
@@ -461,7 +650,15 @@ function Write-NewFile([string]$Path, [byte[]]$Bytes) {
     finally { $stream.Dispose() }
 }
 
-function Initialize-Change($Layout, $Entry, $CreatedDirectories) {
+function Get-StagingPaths($Entry, [string]$Token) {
+    $parent = [IO.Path]::GetDirectoryName($Entry.Path)
+    [pscustomobject]@{
+        Undo = Resolve-CirnetPath -Root $parent -Relative ".cirnet-$Token.undo"
+        Stage = Resolve-CirnetPath -Root $parent -Relative ".cirnet-$Token.stage"
+    }
+}
+
+function Initialize-Change($Layout, $Entry, $CreatedDirectories, [string]$Token) {
     Assert-Unchanged $Layout $Entry
     $parent = [IO.Path]::GetDirectoryName($Entry.Path)
     $missing = [Collections.Generic.Stack[string]]::new()
@@ -477,12 +674,15 @@ function Initialize-Change($Layout, $Entry, $CreatedDirectories) {
         $file = [IO.File]::Open($Entry.Path, 'Open', 'ReadWrite', 'ReadWrite, Delete')
         $file.Dispose()
     }
-    $token = [guid]::NewGuid().ToString('N')
-    $Entry.Undo = Resolve-CirnetPath -Root $parent -Relative ".cirnet-$token.undo"
-    $Entry.Stage = Resolve-CirnetPath -Root $parent -Relative ".cirnet-$token.stage"
+    $paths = Get-StagingPaths $Entry $Token
+    if ([IO.File]::Exists($paths.Undo) -or [IO.Directory]::Exists($paths.Undo)) {
+        throw "Rollback destination already exists at $($paths.Undo)."
+    }
     $bytes = $Entry.After
     if ($null -eq $bytes) { $bytes = [byte[]]::new(0) }
-    Write-NewFile $Entry.Stage $bytes
+    Write-NewFile $paths.Stage $bytes
+    $Entry.Stage = $paths.Stage
+    $Entry.Undo = $paths.Undo
     if ((Get-CirnetHash -Path $Entry.Stage) -cne (Get-BytesHash $bytes)) { throw "Staging hash mismatch at $($Entry.Stage)." }
 }
 
@@ -490,6 +690,22 @@ function Set-Change($Entry) {
     if ($null -eq $Entry.After) { [IO.File]::Move($Entry.Path, $Entry.Undo) }
     elseif ($null -eq $Entry.Before) { [IO.File]::Move($Entry.Stage, $Entry.Path) }
     else { [IO.File]::Replace($Entry.Stage, $Entry.Path, $Entry.Undo, $false) }
+}
+
+function Assert-ReplacedBytes($Layout, $Entry) {
+    if ($null -eq $Entry.Before) { return }
+    $undo = Resolve-CirnetRoot -Path $Entry.Undo
+    $hash = Get-BytesHash (Read-FileBytes $undo)
+    if ($hash -ceq $Entry.BeforeHash) { return }
+
+    # The move can race an editor between the last hash read and the write.
+    # The rollback copy identifies the actual bytes displaced by the write.
+    $path = Get-TargetPath $Layout $Entry.Scope $Entry.Relative
+    if ($null -ne $hash -and (Get-BytesHash (Read-FileBytes $path)) -ceq $Entry.AfterHash) {
+        [IO.File]::Move($undo, $path, ($null -ne $Entry.After))
+        throw "Conflict: destination changed during the write; external bytes were restored at $path."
+    }
+    throw "Conflict: could not confirm which bytes were replaced at '$path'. Inspect rollback copy '$undo'."
 }
 
 function Undo-Change($Layout, $Entry) {
@@ -504,18 +720,32 @@ function Undo-Change($Layout, $Entry) {
 }
 
 function Invoke-CirnetChanges {
-    param($Layout, [object[]]$Changes, [scriptblock]$BeforeWrite)
+    param($Layout, [object[]]$Changes, [scriptblock]$BeforeWrite, [string]$StageId)
 
     $applied = [Collections.Generic.Stack[object]]::new()
     $directories = [Collections.Generic.List[string]]::new()
     $preserve = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     try {
-        foreach ($entry in $Changes) { Initialize-Change $Layout $entry $directories }
+        for ($index = 0; $index -lt $Changes.Count; $index++) {
+            $entry = $Changes[$index]
+            $token = [guid]::NewGuid().ToString('N')
+            if ($StageId) {
+                $recordIndex = if ($entry.ReceiptIndex -ge 0) { $entry.ReceiptIndex } else { $index }
+                $token = "$StageId-$recordIndex"
+            }
+            Initialize-Change $Layout $entry $directories $token
+        }
         if ($BeforeWrite) { & $BeforeWrite }
         foreach ($entry in $Changes) {
             Assert-Unchanged $Layout $entry
             [void](Resolve-CirnetRoot -Path $entry.Stage)
             [void](Resolve-CirnetRoot -Path $entry.Undo)
+            $stageHash = $entry.AfterHash
+            if ($null -eq $stageHash) { $stageHash = Get-BytesHash ([byte[]]::new(0)) }
+            if ((Get-CirnetHash -Path $entry.Stage) -cne $stageHash -or
+                [IO.File]::Exists($entry.Undo) -or [IO.Directory]::Exists($entry.Undo)) {
+                throw "Conflict: transaction staging or rollback path changed: $($entry.Path)"
+            }
             try { Set-Change $entry }
             catch {
                 # A failed filesystem replacement can still leave a partially changed destination.
@@ -523,7 +753,14 @@ function Invoke-CirnetChanges {
                 if ($current -cne $entry.BeforeHash) { $applied.Push($entry) }
                 throw
             }
+            Assert-ReplacedBytes $Layout $entry
             $applied.Push($entry)
+        }
+        foreach ($entry in $Changes) {
+            $path = Get-TargetPath $Layout $entry.Scope $entry.Relative
+            if ((Get-BytesHash (Read-FileBytes $path)) -cne $entry.AfterHash) {
+                throw "Conflict: destination changed during application: $path"
+            }
         }
     } catch {
         $cause = $_
@@ -537,10 +774,17 @@ function Invoke-CirnetChanges {
         throw "Write failed ($cause). Target changes rolled back ($($applied.Count) files)."
     } finally {
         foreach ($entry in $Changes) {
-            foreach ($temporary in @($entry.Stage, $entry.Undo)) {
-                if (-not $temporary -or $preserve.Contains($temporary)) { continue }
-                try { [IO.File]::Delete((Resolve-CirnetRoot -Path $temporary)) }
-                catch { Write-Warning "Could not remove temporary file: $temporary. $_" }
+            try {
+                if ($entry.Stage) {
+                    $stageHash = $entry.AfterHash
+                    if ($null -eq $stageHash) { $stageHash = Get-BytesHash ([byte[]]::new(0)) }
+                    Clear-KnownArtifact (Resolve-CirnetRoot -Path $entry.Stage) $stageHash
+                }
+                if ($entry.Undo -and -not $preserve.Contains($entry.Undo)) {
+                    Clear-KnownArtifact (Resolve-CirnetRoot -Path $entry.Undo) $entry.BeforeHash
+                }
+            } catch {
+                Write-Warning "Could not remove temporary transaction files for $($entry.Path). $_"
             }
         }
         for ($i = $directories.Count - 1; $i -ge 0; $i--) {
@@ -554,4 +798,4 @@ function Invoke-CirnetChanges {
     }
 }
 
-Export-ModuleMember -Function Get-CirnetInstallLayout, Get-CirnetInstallPlan, Show-CirnetInstallPlan, Save-CirnetInstall, Get-CirnetRestorePlan, Invoke-CirnetChanges
+Export-ModuleMember -Function Enter-CirnetInstallGuard, Get-CirnetInstallLayout, Get-CirnetInstallPlan, Show-CirnetInstallPlan, Save-CirnetInstall, Get-CirnetRestorePlan, Save-CirnetRestore

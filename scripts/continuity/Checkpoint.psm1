@@ -423,7 +423,7 @@ function Get-ContinuityStore($Repository, [string]$CheckpointRoot, [string]$Task
     Resolve-CirnetPath -Root (Get-ContinuityStorageRoot $Repository $CheckpointRoot) -Relative $TaskId
 }
 
-function Enter-ContinuityLock([string]$Store, [switch]$Create) {
+function Enter-ContinuityLock([string]$Store, [switch]$Create, [switch]$ReadOnly) {
     $lock = Resolve-CirnetPath -Root $Store -Relative '.lock'
     if (-not [IO.Directory]::Exists($Store)) {
         if (-not $Create) { throw 'No local checkpoint exists for this task.' }
@@ -433,7 +433,8 @@ function Enter-ContinuityLock([string]$Store, [switch]$Create) {
         throw 'The task directory contains unrelated files. Choose a different task ID or CheckpointRoot.'
     }
     $mode = if ($Create) { [IO.FileMode]::OpenOrCreate } else { [IO.FileMode]::Open }
-    try { [IO.File]::Open($lock, $mode, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    $access = if ($ReadOnly) { [IO.FileAccess]::Read } else { [IO.FileAccess]::ReadWrite }
+    try { [IO.File]::Open($lock, $mode, $access, [IO.FileShare]::None) }
     catch [IO.IOException] { throw 'The checkpoint is busy or its lock is unavailable.' }
 }
 
@@ -475,6 +476,50 @@ function Read-ContinuityCheckpoint([string]$Store, [string]$TaskId, [switch]$Pre
     if ($null -ne $RemainingBytes) { $budget.RemainingBytes = $RemainingBytes }
     $pointer = ConvertFrom-ContinuityJson (Read-ContinuityBytes $current 4096) -UniqueProperties
     Read-CheckpointPayload $Store $pointer $TaskId @budget
+}
+
+function Get-ContinuityStorageUsage([string]$Store, $Current) {
+    # The caller holds the task lock and has validated the current checkpoint.
+    $previousPath = Resolve-CirnetPath -Root $Store -Relative 'previous.json'
+    $previousId = $null
+    if ([IO.File]::Exists($previousPath) -or [IO.Directory]::Exists($previousPath)) {
+        $previous = Read-ContinuityCheckpoint $Store $Current.State.taskId -Previous
+        if ($previous.State.taskKey -cne $Current.State.taskKey) { throw 'Previous checkpoint has a different task identity.' }
+        $previousId = $previous.State.checkpointId
+    }
+
+    $snapshots = [IO.DirectoryInfo]::new((Resolve-CirnetPath -Root $Store -Relative 'snapshots'))
+    $snapshotNames = $payloadNames + 'manifest.json'
+    $count = 0
+    $incomplete = 0
+    $bytes = [long]0
+    foreach ($directory in $snapshots.EnumerateFileSystemInfos()) {
+        if ($directory.Name -cnotmatch $guidPattern) { continue }
+        $attributes = [IO.File]::GetAttributes($directory.FullName)
+        if ($directory -isnot [IO.DirectoryInfo] -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'An expected checkpoint snapshot is not a regular directory.'
+        }
+        $files = 0
+        foreach ($file in $directory.EnumerateFileSystemInfos()) {
+            if ($file.Name -cnotin $snapshotNames) { continue }
+            if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'An expected checkpoint payload is not a regular file.'
+            }
+            $bytes += $file.Length
+            $files++
+        }
+        $count++
+        if ($files -lt $snapshotNames.Count) { $incomplete++ }
+    }
+    [pscustomobject]@{
+        TaskId = $Current.State.taskId
+        Lifecycle = $Current.State.lifecycle
+        CurrentCheckpointId = $Current.State.checkpointId
+        PreviousCheckpointId = $previousId
+        SnapshotCount = $count
+        SnapshotBytes = $bytes
+        IncompleteSnapshotCount = $incomplete
+    }
 }
 
 function Save-ContinuityCheckpoint([string]$Store, $State, [string]$Task, [string]$Progress) {
@@ -529,4 +574,4 @@ Export-ModuleMember -Function Assert-ContinuityId, Assert-ContinuityReferences, 
     Assert-ContinuityCriteria, Assert-ContinuityEnvironmentName, Get-ContinuityReviewBasis, Get-ContinuityCompletedBasis,
     Read-ContinuityBytes, Read-ContinuityInput, ConvertFrom-ContinuityJson, ConvertTo-ContinuityBytes,
     Get-ContinuityInputPath, Write-ContinuityNewFile, Get-ContinuityStorageRoot, Get-ContinuityStore, Enter-ContinuityLock,
-    Read-ContinuityCheckpoint, Save-ContinuityCheckpoint
+    Read-ContinuityCheckpoint, Save-ContinuityCheckpoint, Get-ContinuityStorageUsage

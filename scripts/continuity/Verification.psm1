@@ -2,6 +2,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../shared/Bundle.psm1')
+Import-Module (Join-Path $PSScriptRoot '../shared/ControlledProcess.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Repository.psm1')
 Import-Module (Join-Path $PSScriptRoot 'Checkpoint.psm1')
 
@@ -389,25 +390,6 @@ function New-ContinuityMeasurement($Repository, [string]$Store, $State, [string]
     $measurement
 }
 
-function Read-ClaimStdout($Stream, $Clock, [int]$Deadline) {
-    $buffer = [byte[]]::new(1MB + 1)
-    $length = 0
-    while ($length -lt $buffer.Length) {
-        $remaining = $Deadline - $Clock.ElapsedMilliseconds
-        if ($remaining -le 0) { return }
-        $read = $Stream.ReadAsync($buffer, $length, $buffer.Length - $length)
-        if (!$read.Wait([int]$remaining)) { return }
-        if ($read.Result -eq 0) {
-            if ($length) {
-                [Array]::Resize([ref]$buffer, $length)
-                return ,$buffer
-            }
-            return
-        }
-        $length += $read.Result
-    }
-}
-
 function Save-ClaimStdout($Repository, [string]$Relative, [byte[]]$Bytes) {
     $claim = ConvertFrom-ContinuityJson $Bytes -UniqueProperties
     Assert-Record $claim @('schemaVersion','status','reason','scope','revision','mode','recordStatus','executionVerified',
@@ -433,44 +415,32 @@ function Invoke-ContinuityMeasurement($Repository, $Measurement, [int]$TimeoutSe
         }
     }
     foreach ($arg in $Measurement.arguments) { $info.ArgumentList.Add($arg) }
-    try { $process = [Diagnostics.Process]::Start($info) }
-    catch {
-        $Measurement.phase = 'blocked'
-        $Measurement.result = 'BLOCKED'
-        $Measurement.cause = 'process-start-failed'
-        $Measurement.finishedAtUnixMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        return
-    }
-    try {
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $milliseconds = $TimeoutSeconds * 1000
-        if ($ClaimOutputPath) {
-            try { $bytes = Read-ClaimStdout $process.StandardOutput.BaseStream $clock $milliseconds }
-            catch { $bytes = $null }
-            $process.StandardOutput.Dispose()
-        }
-        if ($process.WaitForExit([int][Math]::Max(0, $milliseconds - $clock.ElapsedMilliseconds))) {
-            $Measurement.exitCode = $process.ExitCode
+    $observation = Invoke-CirnetControlledProcess -Info $info -TimeoutSeconds $TimeoutSeconds -StdoutLimit 1MB
+    switch ($observation.State) {
+        'Finished' {
+            $Measurement.exitCode = [int]$observation.ExitCode
             $Measurement.phase = 'finished'
             $Measurement.result = if ($Measurement.exitCode -eq 0) { 'PASS' } else { 'FAIL' }
-            if ($ClaimOutputPath -and $bytes -and $Measurement.exitCode -in 0..3) {
-                try { $Measurement.stdoutSha256 = Save-ClaimStdout $Repository $ClaimOutputPath $bytes }
+            if ($ClaimOutputPath -and $observation.Stdout -and $Measurement.exitCode -in 0..3) {
+                try { $Measurement.stdoutSha256 = Save-ClaimStdout $Repository $ClaimOutputPath $observation.Stdout }
                 catch { } # Missing or rejected stdout is unbound. Preserve the real process observation.
             }
         }
-        else {
-            $Measurement.phase = 'interrupted'
-            $Measurement.cause = 'timeout'
+        'StartFailed' {
+            $Measurement.phase = 'blocked'
+            $Measurement.result = 'BLOCKED'
+            $Measurement.cause = 'process-start-failed'
         }
-    }
-    finally {
-        try {
-            if (-not $process.HasExited) {
-                $process.Kill($true)
-                if (-not $process.WaitForExit(5000)) { throw 'The controlled process could not be confirmed stopped.' }
+        default {
+            $Measurement.phase = 'interrupted'
+            $Measurement.cause = switch ($observation.State) {
+                'TimedOut' { 'timeout' }
+                'DescendantsOutlivedParent' { 'process-descendants-outlived-parent' }
+                'Cancelled' { 'process-cancelled' }
+                'OutputIncomplete' { 'process-output-incomplete' }
+                default { 'process-cleanup-unconfirmed' }
             }
         }
-        finally { $process.Dispose() }
     }
     $Measurement.finishedAtUnixMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 }

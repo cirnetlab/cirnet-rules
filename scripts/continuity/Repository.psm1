@@ -293,6 +293,7 @@ function Read-GitSnapshot($Repository, [switch]$IncludeIgnored) {
         }
     )
     $untracked = @(Get-GitRecords (Invoke-ContinuityGit $root @('ls-files', '--others', '--exclude-standard', '-z', '--')))
+    $untrackedPaths = [Collections.Generic.HashSet[string]]::new([string[]]$untracked, [StringComparer]::Ordinal)
     Assert-NoGitFilters $root $tracked $untracked
     $status = @(Get-GitRecords (Invoke-ContinuityGit $root @('status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames', '--ignore-submodules=all')))
     $paths = [Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
@@ -303,7 +304,7 @@ function Read-GitSnapshot($Repository, [switch]$IncludeIgnored) {
         if ($entry.Length -lt 4 -or $entry[2] -cne ' ') { throw 'Git returned an invalid status entry.' }
         $path = $entry.Substring(3)
         if ($entry.StartsWith('?? ')) {
-            if ($path -cnotin $untracked) { throw 'Worktree inventory changed during Git capture.' }
+            if (-not $untrackedPaths.Contains($path)) { throw 'Worktree inventory changed during Git capture.' }
             continue
         }
         [void]$paths.Add($path)
@@ -351,7 +352,11 @@ function Get-ContinuityGitFingerprint($Snapshot) {
 function Get-ContinuityGitSnapshot($Repository, [switch]$IncludeIgnored) {
     $first = Read-GitSnapshot $Repository -IncludeIgnored:$IncludeIgnored
     $second = Read-GitSnapshot $Repository -IncludeIgnored:$IncludeIgnored
-    if ((Get-ContinuityGitFingerprint $first) -cne (Get-ContinuityGitFingerprint $second)) {
+    # Both captures have deterministic field and path order and independently hash all relevant bytes.
+    # Compare the complete representations. Persisted fingerprints still use canonical hashes.
+    $firstJson = ConvertTo-Json -InputObject $first -Depth 20 -Compress
+    $secondJson = ConvertTo-Json -InputObject $second -Depth 20 -Compress
+    if (-not [string]::Equals($firstJson, $secondJson, [StringComparison]::Ordinal)) {
         throw 'Git or worktree state changed during capture. Retry after it is stable.'
     }
     $second

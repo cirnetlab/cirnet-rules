@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('save', 'status', 'verify', 'resume', 'review', 'close', 'export', 'run', 'discover', 'bootstrap', 'bind')][string]$Action,
+    [ValidateSet('save', 'status', 'storage', 'verify', 'resume', 'review', 'close', 'export', 'run', 'discover', 'bootstrap', 'bind')][string]$Action,
     [string]$Repository = (Get-Location).ProviderPath,
     [ValidateNotNullOrEmpty()][string]$CheckpointRoot,
     [string]$TaskId,
@@ -74,7 +74,7 @@ if ($HandoffFile) {
     if ($Action -ceq 'resume' -and -not $ConfirmScope) { throw 'Confirm current read access with -ConfirmScope.' }
     return Read-ContinuityHandoff $HandoffFile $ExpectedSha256 $AgentFamily
 }
-if ($Action -cnotin @('status', 'verify') -and -not $AgentFamily) { throw 'Supply -AgentFamily.' }
+if ($Action -cnotin @('status', 'storage', 'verify') -and -not $AgentFamily) { throw 'Supply -AgentFamily.' }
 $initializeBinding = $Action -ceq 'save' -and $SessionKey
 if (($Action -cin @('resume', 'review', 'close', 'export', 'run', 'discover', 'bootstrap', 'bind') -or
         $initializeBinding -or $AcceptGitDrift -or $AcceptanceFile -or $ConfirmStopped) -and -not $ConfirmScope) {
@@ -280,7 +280,7 @@ if ($Action -cin @('status', 'verify', 'resume', 'bootstrap')) {
     exit 0
 }
 
-$lock = Enter-ContinuityLock $store -Create:($Action -ceq 'save')
+$lock = Enter-ContinuityLock $store -Create:($Action -ceq 'save') -ReadOnly:($Action -ceq 'storage')
 try {
     $checkpoint = $null
     if ($Action -ceq 'save' -and -not [IO.File]::Exists((Join-Path $store 'current.json')) -and
@@ -292,9 +292,11 @@ try {
         Assert-AgentFamily $checkpoint
         Assert-OriginalWorktree $checkpoint
         if ($ExpectedCheckpointId -and $ExpectedCheckpointId -cne $checkpoint.State.checkpointId) {
+            if ($Action -ceq 'storage') { throw 'The checkpoint changed since review. Refresh status before inspecting storage.' }
             throw 'The checkpoint changed since review. Refresh status before writing.'
         }
     }
+    if ($Action -ceq 'storage') { return Get-ContinuityStorageUsage $store $checkpoint }
     if ($null -ne $checkpoint -and $checkpoint.State.lifecycle -ceq 'closed' -and $Action -cne 'export') {
         throw 'The task is already closed. Use status or verify to inspect its evidence.'
     }

@@ -122,6 +122,12 @@ A missing or unusable base produces a warning and the ordinary scan. Locally,
 pass a full commit SHA with `-Base` or use explicit `--new-file` for files
 outside the committed diff.
 
+Each Git call has a 30-second execution limit by default. Use
+`-GitTimeoutSeconds` (1–300) to adjust it. Git output is limited to 64 MiB on
+stdout and 1 MiB on stderr, with bounded collection and cleanup. A Git
+execution error, timeout or incomplete output leaves the overall check
+failed. The regular documentation scan still runs.
+
 ## Connect to an agent later
 
 The command can be run explicitly by Codex, Claude Code or Antigravity when the
