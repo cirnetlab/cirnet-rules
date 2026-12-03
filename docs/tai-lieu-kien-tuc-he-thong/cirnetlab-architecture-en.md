@@ -3,10 +3,10 @@
 > **Document:** `cirnetlab-architecture-en.md` · **Language:** English  
 > **Scope:** Organization-wide target architecture for [`cirnetlab`](https://github.com/orgs/cirnetlab/repositories).  
 > **Architecture name:** **CIRNET — STEM & Engineering Learning Ecosystem**, without a version suffix.  
-> **Related documents:** [Lab-First Architecture](cirnet-architecture-lab-first-en.md) · [FPGA Architecture](../cirnetlab-FPGA-architecture-en.md) · [Tiếng Việt](cirnetlab-architecture-vi.md)  
+> **Related documents:** [Lab-First Architecture](cirnet-architecture-lab-first-en.md) · [FPGA Architecture](https://github.com/cirnetlab/cirnet-rules/blob/d0ef3678fb946fc240c2422bdd8ae989a7cdbaa4/docs/cirnetlab-FPGA-architecture-en.md) · [Tiếng Việt](cirnetlab-architecture-vi.md)  
 > **Evidence snapshot:** GitHub repository inventory and supplied architecture reviewed on **2026-11-15**.  
-> **Status:** **PROPOSED TARGET ARCHITECTURE**; not an implementation, performance, production, electrical-safety or semiconductor sign-off certificate.  
-> **Organization structure:** 33 existing repositories: 30 product/engineering/tool repositories, `cirnet-rules`, and two documentation/organization repositories. **No development phases are prescribed by this document.**
+> **Status:** owner-approved TARGET ARCHITECTURE, 2026-12-03; not implementation, production or safety qualification.
+> **Inventory:** 2026-11-15 historical snapshot; §4 defines selected target owners, not an exhaustive live repository count. No development phases are prescribed.
 
 ---
 
@@ -46,17 +46,17 @@ An existing GitHub repository is not evidence of an implementation. A `master` b
 
 | CIRNET experience | User purpose | Primary UI repository | Consumed domains |
 |---|---|---|---|
-| **CIRNET Studio** | Multi-domain engineering workspace, tools, models, project navigation | `cirnet-studio` | Project, Interface, IDE, Analyze, Platform |
-| **CIRNET Lab** | Virtual/physical circuit design, electronics, instruments, measured behavior | `cirnet-interface` | Remote, Hardware, Simulator, FPGA, Contracts |
+| **CIRNET Lab** | Primary workbench, Project Explorer, 2D/3D rendering, schematic, simulation, instruments, virtual/physical Lab | `cirnet-interface` | Project, Graphics, Schematic, Remote, Hardware, NHSPICE, FPGA, Contracts |
+| **CIRNET CAD** | Mechanical design, joints, geometry and physical properties | `cirnet-cad` | Project, Graphics, Lab, Robotics |
 | **CIRNET IDE** | Source editing, LSP, debugging, build, firmware upload, serial monitoring | `cirnet-ide` | Toolchains, Devices, Projects, CLI |
-| **CIRNET Blocks** | Typed block-based programming and generated source | `cirnet-blocks` | IDE, Toolchains, Devices, Contracts |
+| **CIRNET Blocks** | Drag-and-drop block-based coding, editor and block AST/IR; optional code export | `cirnet-blocks` | IDE, Toolchains, Devices, Contracts |
 | **CIRNET Analyze** | Scientific notebooks, plots, signal processing, numerical experiments | `cirnet-analyze` | Numerics, Project, Contracts |
 | **CIRNET Learn** | Learning paths, coursework, submissions, feedback | `cirnet-learn` | LMS, Platform, Projects, authorized Lab |
-| **CIRNET Desktop** | Privileged local integrations and desktop delivery | `cirnet-desktop` | Authorized UI components and native adapters |
+| **CIRNET Desktop** | Application/Package/Update manager and scoped native host | `cirnet-desktop` | Applications, packages, Extensions, native bridge |
 | **CIRNET App** | Mobile/tablet study, projects, observation and notifications | `cirnet-app` | Platform, LMS, Project and authorized telemetry |
-| **CIRNET Robotics** | Robot modeling, control and experimentation | Studio/IDE/Analyze | Robotics, Numerics, Devices, Toolchains |
-| **CIRNET IoT** | Device fleet, telemetry, networked embedded experiments | Studio/App/Analyze | IoT, Devices, Platform, Projects |
-| **CIRNET Silicon** | Digital logic, RTL, FPGA/ASIC education and tool integration | Studio/IDE/Analyze | Silicon, FPGA, Toolchains, Devices |
+| **CIRNET Robotics** | Robot modeling, control and experimentation | Lab/IDE/Analyze | Robotics, Numerics, Devices, Toolchains |
+| **CIRNET IoT** | Device fleet, telemetry, networked embedded experiments | Lab/App/Analyze | IoT, Devices, Platform, Projects |
+| **CIRNET Silicon** | Digital logic, RTL, FPGA/ASIC education and tool integration | Lab/IDE/Analyze | Silicon, FPGA, Toolchains, Devices |
 | **CIRNET AI Assistance** | Advisory explanations and productivity support | Authorized application surfaces | AI, Contracts, Platform policies |
 | **Public website** | Product information and approved demonstrations | `cirnet_web` | Public-only content |
 
@@ -68,7 +68,7 @@ A **product experience is not necessarily a separate deployed service**. Applica
 
 ```text
 ┌──────────────────────── CLIENT EXPERIENCE ───────────────────────────┐
-│ Web: Studio · Lab Interface · IDE · Blocks · Analyze · Learn        │
+│ Web: Lab Interface · IDE · Blocks · Analyze · Learn        │
 │ Desktop: trusted native shell + approved file/USB/serial bridges     │
 │ Mobile/Tablet: adapted UX, scoped capabilities and offline cache    │
 │ Public website: cirnet_web (public content only)                     │
@@ -89,7 +89,7 @@ A **product experience is not necessarily a separate deployed service**. Applica
 ┌─────────────▼──────────────────────────┐  ┌────────▼──────────────────┐
 │ ENGINEERING AND DEVELOPER ENGINES      │  │ LAB AND EDGE              │
 │ Toolchains: compiler/SDK/build jobs    │  │ Hardware: Rust station    │
-│ Devices: target profiles and adapters  │  │ Simulator: default C++    │
+│ Devices: target profiles and adapters  │  │ NHSPICE: native worker    │
 │ Numerics: numeric kernels              │  │ FPGA: RTL, protected IO   │
 │ Robotics / Silicon: domain workflows   │  │ Instruments + physical DUT│
 │ Extensions / Integrations: adapters    │  │ Safety: independent gates │
@@ -115,9 +115,28 @@ The central diagram describes **domain boundaries**, not a mandatory distributed
 
 ---
 
+### 2.2 Lab-centered modular distribution and integration
+
+The approved target (2026-12-03, DEC-005/006/007 in cirnet-context) follows **Lab-First, Project-Centric, Package-Driven, Engine Reuse, Native-First, Contract-Driven, AI-Integrated and Safety-by-Design**. Compatibility, security, reproducibility and independent versioning remain mandatory.
+
+CIRNET Desktop is the application/package/update manager and scoped native host, not a monolithic technical suite. CIRNET Lab (cirnet-interface) is the primary engineering and experiment workbench with Project Explorer, 2D/3D rendering, schematic, simulation, virtual/physical experiment and instrument panels. CAD, IDE, Blocks, Analyze, Learn/LMS and other domain applications may be installed and opened independently or composed into Lab through supported panels, editors and typed APIs. CAD owns mechanical design/geometry, IDE owns source editing/build/debug UX, Blocks owns drag-and-drop block-based coding (code export is optional), Analyze owns scientific analysis UX. No application copies another owner's engine.
+
+| Distribution unit | Target content |
+| --- | --- |
+| Lab base package | Workbench, Project Explorer, Graphics 2D/3D, Schematic, standard models, one NHSPICE Digital/Analog/Mixed-Signal electronics simulation package and supported virtual instruments |
+| On-demand packages | Embedded/robotics co-simulation, advanced models, physical station integration, device/toolchain SDKs, optional AI/MCP and advanced instruments |
+| Shared engine packages | Versioned native or platform-appropriate Graphics 2D/3D, geometry, schematic, simulation, numerical and storage components; reuse only compatible versions |
+| Domain applications | CAD, IDE, Blocks, Analyze, Learn/LMS, App and further approved domains; not separate applications for each Lab rendering/schematic/solver feature |
+
+Package manifests declare stable package ID, version, platform/architecture, dependencies, API/ABI compatibility, capabilities, permissions, licenses, origin, signature and SHA-256. Resolve dependencies before activating, keep incompatible versions side by side, stage/verify updates atomically and support offline installation and rollback. Keep old projects readable, never silently replace a selected engine or invalidate historical evidence. Missing packages disable affected capability, not the whole project. Start with trusted first-party packages; third-party marketplace is deferred. Desktop owns install/update/rollback; Extensions owns manifest and extension host contracts; domain owners publish their artifacts. Package presence is not proof of capability or permission.
+
+Three integration levels: (1) revisioned data/artifacts, (2) reusable versioned UI components/panels through Extension APIs, (3) independent applications opening the same EngineeringProject with authorized project/revision context. Project is the single lifecycle/ACL authority after cutover; each domain owns its data and writes. Exchange typed references and events with schema/version, units, coordinate frame, content hash and provenance. Invalidate derived results when input revisions change; do not rewrite immutable captures. Co-simulation connects electrical, mechanical and firmware domains through explicit signal/clock/time-step, synchronization, error and convergence contracts. NHSPICE does not replace mechanical or MCU engines.
+
+CIRNET targets primary, secondary, university and professional STEM education: select age-appropriate packages and learning content rather than fork core engines. Lab remains the first delivery priority; project/package foundation enables small parallel IDE, Blocks, CAD, Analyze, LMS and AI integrations without delaying real Virtual Digital acceptance.
+
 ## 3. Existing repository inventory and classification
 
-On 2026-11-15 the accessible GitHub inventory contained **33 repositories**. This specification assigns responsibility to the **30 application, platform and engineering/tool repositories** below. The other three are:
+On 2026-11-15 the accessible GitHub inventory contained 33 repositories. That is historical, not a current inventory; §4 lists selected target owners. The organization/rules roles below are separate from product runtime.
 
 | Repository | Organizational role | Runtime status |
 |---|---|---|
@@ -125,7 +144,7 @@ On 2026-11-15 the accessible GitHub inventory contained **33 repositories**. Thi
 | `about-cirnetlab` | Organization profile, brand and approved high-level documentation; possible canonical architecture host after approval | Not a product runtime |
 | `.github` | GitHub organization/profile/configuration/automation metadata | Not a CIRNET product runtime |
 
-The repositories `cirnet-platform`, `cirnet-toolchains`, `cirnet-devices`, `cirnet-numerics`, `cirnet-integrations`, `cirnet-extensions`, `cirnet-robotics`, `cirnet-iot`, `cirnet-silicon`, and `cirnet-ai` **already exist**. At the checked revision their files were limited to README and LICENSE: the responsibilities here are **future owners, not deployed features**. Several other recent repos, including Studio, Learn, Analyze, Project, Format-Project, LMS and Database, are also repository placeholders.
+The repositories `cirnet-platform`, `cirnet-toolchains`, `cirnet-devices`, `cirnet-numerics`, `cirnet-integrations`, `cirnet-extensions`, `cirnet-robotics`, `cirnet-iot`, `cirnet-silicon`, and `cirnet-ai` **already exist**. At the checked revision their files were limited to README and LICENSE: the responsibilities here are **future owners, not deployed features**. Several other recent repos, including Learn, Analyze, Project, Format-Project, LMS and Database, are also repository placeholders.
 
 The user reports local clones under `E:\ALL_PROJECTS\LUAN_VAN_TOT_NGHIEP\REPO`. This is a **workspace root with independent clones**, not a unified Git repository or a filesystem we have inspected remotely. Local HEADs may differ from GitHub.
 
@@ -135,18 +154,22 @@ The user reports local clones under `E:\ALL_PROJECTS\LUAN_VAN_TOT_NGHIEP\REPO`. 
 
 Every repository has one primary bounded context. **Outputs are target interfaces/artifacts**, not automatic implementation claims.
 
-### 4.1 Applications and user experiences — 9 repositories
+### 4.1 Applications and user experiences
 
 | Repository | Exclusive responsibility | Published output / clients | Must not own |
 |---|---|---|---|
 | [`cirnet_web`](https://github.com/cirnetlab/cirnet_web) | Public site, approved content, demos clearly marked as demos | Static website, public content and SEO | Private learner records, Lab control, secrets, instructor answers |
-| [`cirnet-interface`](https://github.com/cirnetlab/cirnet-interface) | CircuitGraph editor, 3D breadboard/Three.js Lab UI and instrument panels | Reusable Lab editor/workbench, typed Lab client | Electrical-safety authority, 3D-coordinate inferred connectivity, direct FPGA writes |
-| [`cirnet-studio`](https://github.com/cirnetlab/cirnet-studio) | Cross-domain workspace, project explorer, navigation and application composition | Workspace shell and shared UI composition | Copies of Circuit Editor, IDE engine, numerical kernels or LMS domain logic |
+| [`cirnet-interface`](https://github.com/cirnetlab/cirnet-interface) | Primary Lab workbench, Project Explorer, integrated Graphics 2D/3D, schematic and owner panels | Typed Lab client and integrated workbench | Electrical safety authority, render-inferred connectivity or direct FPGA writes |
+| [`cirnet-cad`](https://github.com/cirnetlab/cirnet-cad) | Mechanical design and geometry kernel integration | Revisioned CAD models, joints, mass and dimensions | Circuit/firmware ownership or independent motion safety |
+| [`cirnet-graphics-2d`](https://github.com/cirnetlab/cirnet-graphics-2d) | Reusable 2D graphics/rendering | Versioned rendering library and fixtures | Electrical connectivity or CAD geometry authority |
+| [`cirnet-graphics-3d`](https://github.com/cirnetlab/cirnet-graphics-3d) | Reusable 3D graphics/rendering | Versioned scene/rendering library and fixtures | Electrical connectivity or mechanical design authority |
+| [`cirnet-schematic`](https://github.com/cirnetlab/cirnet-schematic) | Reusable schematic editor/graph presentation | Versioned schematic components and typed interfaces | Independent electrical-safety authority or duplicated circuit semantics |
+| [`cirnet-models-library`](https://github.com/cirnetlab/cirnet-models-library) | Versioned component and engineering models | Catalog, model artifacts, licensing and provenance | Runtime authorization or unverified model capability claims |
 | [`cirnet-ide`](https://github.com/cirnetlab/cirnet-ide) | Editor, LSP/debug UI, terminal, build/flash controls, serial monitor | IDE interfaces and typed editor commands | Compiler/SDK installation authority, unrestricted USB privilege, own board compiler forks |
-| [`cirnet-blocks`](https://github.com/cirnetlab/cirnet-blocks) | Visual typed language, block AST/IR, code generation and diagnostics maps | Block IR and source export with test fixtures | Raw flashing or privileged execution of generated code |
+| [`cirnet-blocks`](https://github.com/cirnetlab/cirnet-blocks) | Drag-and-drop block editor and typed block language, AST/IR, optional code export and diagnostics maps | Block IR and source export with test fixtures | Raw flashing or privileged execution of generated code |
 | [`cirnet-analyze`](https://github.com/cirnetlab/cirnet-analyze) | Numerical-analysis experience, notebooks, charts, signal visualization | Analysis documents, reproducible jobs and plots | Canonical numeric kernels, alteration of raw measurement history |
 | [`cirnet-learn`](https://github.com/cirnetlab/cirnet-learn) | Student/instructor learning UX, coursework, feedback and progress | LMS client surfaces | Authoritative browser-side grading, enrollment/gradebook database |
-| [`cirnet-desktop`](https://github.com/cirnetlab/cirnet-desktop) | Native desktop shell, scoped OS file/USB/serial bridge, update/offline integration | Signed app and privileged native bridge | Cloned Lab/Studio/IDE business engines; arbitrary renderer-to-native calls |
+| [`cirnet-desktop`](https://github.com/cirnetlab/cirnet-desktop) | Application/Package/Update Manager and scoped native bridge | Signed installer/packages, dependency resolution, rollback and bridge API | Cloned domain engines or arbitrary native calls |
 | [`cirnet-app`](https://github.com/cirnetlab/cirnet-app) | Mobile/tablet UX, learning/projects/device observation, scoped offline cache | Mobile client and permitted notifications | Universal FPGA/compiler/flash promises; hardware safety authority |
 
 ### 4.2 Platform, shared data and education — 6 repositories
@@ -160,17 +183,16 @@ Every repository has one primary bounded context. **Outputs are target interface
 | [`cirnet-database`](https://github.com/cirnetlab/cirnet-database) | DB topology/provisioning, migration conventions/coordination, backup/restore and retention tooling | Infrastructure code, runner, tested recovery procedures | Single ownership of all business data tables and domain logic |
 | [`cirnet-lms`](https://github.com/cirnetlab/cirnet-lms) | Courses, classes/enrollments, learning assignments, submissions, rubrics, gradebook and competency records | LMS APIs, assessment events, learning records | Source-project implementation, raw FPGA capture, global IAM, direct Lab hardware control |
 
-### 4.3 Lab, simulation and instruments — 5 repositories
+### 4.3 Lab, simulation and instruments
 
 | Repository | Exclusive responsibility | Published output / clients | Must not own |
 |---|---|---|---|
 | [`cirnet-remote`](https://github.com/cirnetlab/cirnet-remote) | **Lab domain control plane**, including admission, experiments, technical Lab assignment configuration, scheduling/leases, APIs/WS, plans, capture persistence and **Lab release-set selection**. See §5 for standalone ownership. | Authorized Lab APIs, operation events and pinned Lab manifest | Shared identity or project lifecycle after the respective cutover, hardware drivers, academic gradebook |
 | [`cirnet-hardware`](https://github.com/cirnetlab/cirnet-hardware) | Rust Virtual/Physical HardwareStation, local RPC, worker supervision, safe Stop and FPGA transport | Station RPC, capabilities, protection/driver status | Business IAM, grading, bypassing protection |
-| [`cirnet-simulator`](https://github.com/cirnetlab/cirnet-simulator) | **Long-term default C++** discrete-event digital simulation, bounded DC, private worker protocol and SPICE adapter | Pinned worker and honest simulation result/waveform | User rights, physical FPGA control, unsupported analog claims |
 | [`cirnet-fpga`](https://github.com/cirnetlab/cirnet-fpga) | RTL, FPGA protocol implementation, timing/trigger/capture, protected routing, SDRAM/CDC and testbench | RTL sources, verified board bitstreams, timing/HIL artifacts | Web API, global IAM, scheduler or project database |
-| [`cirnet-nhspice`](https://github.com/cirnetlab/cirnet-nhspice) | **Conditional owner** for independently versioned native SPICE build/patch/packaging, model provenance and licensing | SPICE native dependency package and compatibility evidence | A second competing public Simulator API or worker authority |
+| [`cirnet-nhspice`](https://github.com/cirnetlab/cirnet-nhspice) | Unified electronics simulation owner: ngspice/XSPICE, native worker, adapter, models and results | Digital/Analog/Mixed-Signal package, pinned worker/protocol, provenance, parity and waveforms | User rights, physical FPGA control, unverified capabilities |
 
-**Open ownership decision:** the `cirnet-nhspice` README title currently reads `cirnet-core-spice`, unlike its repository name. Decide whether independent SPICE packaging/patches are needed, then align naming and licensing. The simulator still owns solver adapters and execution. Do not rename/delete a repository or promise full SPICE until its role and actual implementation are verified.
+**Transition:** cirnet-nhspice is the target owner; the existing C++ worker and pinned artifacts remain transitional evidence/selections until migration is accepted under Lab-First §7.2. No repository deletion is authorized.
 
 ### 4.4 Developer tools, computing and extensions — 6 repositories
 
@@ -190,9 +212,8 @@ Every repository has one primary bounded context. **Outputs are target interface
 | [`cirnet-robotics`](https://github.com/cirnetlab/cirnet-robotics) | Robot model, coordinates/kinematics, motion/control, simulation adapters and experiments | Robot models, planning/control/evidence contracts | General numerical kernels, every board compiler, assumption that electrical safety covers motion safety |
 | [`cirnet-iot`](https://github.com/cirnetlab/cirnet-iot) | Managed IoT device instances/fleet, provisioning, telemetry, device twins and command lifecycle | Device APIs, time-series/event streams and alerts | Board catalog (`devices`), protected Lab station authority (`hardware`) |
 | [`cirnet-silicon`](https://github.com/cirnetlab/cirnet-silicon) | RTL-to-ASIC learning, synthesis/STA/EDA/PDK and physical-design workflows | Verified EDA artifacts, design-rule and sign-off evidence references | Lab FPGA control firmware, generic toolchain installation or uncontrolled PDK distribution |
-| [`cirnet-ai`](https://github.com/cirnetlab/cirnet-ai) | Advisory tutoring, engineering assistants, retrieval and human-review workflows | Permission-scoped suggestions/explanations and audit data | Final academic grades, physical safety permits, autonomous flash/power/route approvals |
+| [`cirnet-ai`](https://github.com/cirnetlab/cirnet-ai) | Shared AI runtime, model adapters, MCP Host/Clients and tool orchestration | Authorized tool calls, audit, explanations and proposals | Self-granted flash/power/route, safety or grade authority |
 
-**Count:** 9 + 6 + 5 + 6 + 4 = **30 product/tool repositories**, plus the three organization/rules repositories = **33**.
 
 ---
 
@@ -200,15 +221,15 @@ Every repository has one primary bounded context. **Outputs are target interface
 
 | Potential overlap | Architecture decision |
 |---|---|
-| Studio vs Interface | Studio composes tools; Interface owns CircuitGraph/Three.js Lab editing and electrical UX semantics |
+| Lab vs domain apps | Lab composes authorized panels and data; each domain owns its editor/engine |
 | Learn vs LMS | Learn owns experiences; LMS owns courses, submissions, rubrics, academic grade data |
 | Project vs Format-Project vs Contracts | Project owns lifecycle; Format owns portable serialization; Contracts owns versioned inter-boundary DTOs |
 | Platform vs Remote | Platform becomes the shared identity and tenant authority after tested cutover. Remote retains Lab authorization, admission, leases and safety policy. |
 | Project / LMS vs Remote | Project owns shared project lifecycle after cutover. LMS owns academic assignments and grades. Remote owns technical Lab configuration, experiment records and evidence. |
 | Database vs domain schemas | Database owns provisioning/recovery conventions; each domain owns its business schema/migrations |
 | IDE vs Toolchains vs Devices vs CLI | IDE/CLI are interfaces; Toolchains build; Devices identify/flash/debug targets with separate authorization |
-| Analyze vs Numerics vs Simulator | Analyze visualizes/jobs; Numerics computes general kernels; Simulator owns C++ electronic simulation semantics |
-| Simulator vs nhspice | Simulator owns adapter/worker contract; native SPICE packaging is optional independent dependency ownership |
+| Analyze vs Numerics vs Simulator | Analyze visualizes/jobs; Numerics computes general kernels; NHSPICE owns electronic simulation semantics |
+| NHSPICE vs Hardware vs Contracts | NHSPICE owns worker/adapter/solver; Hardware supervises; Contracts owns shared public schemas |
 | FPGA vs Silicon vs learner bitstreams | FPGA controls Lab RTL/board; Silicon owns ASIC/EDA learning workflows; untrusted learner bitstreams never replace trusted Lab Control FPGA |
 | Hardware vs IoT vs Devices | Hardware owns protected shared Lab stations; IoT owns enrolled fleet instances; Devices owns target type/board adapters |
 | Extension vs Integration | Extensions define host plug-in capability/security; Integrations implement external-provider adapters through those or regular typed APIs |
@@ -273,19 +294,19 @@ Portable packages require bounded parsing, schema/version validation, content-si
 | Core backend, identity, project services, Lab Remote and Hardware | **Rust** by default; async APIs/typed domain models, isolated workers |
 | Canonical runtime contracts, RPC/SDK generation | **Rust** implementations plus generated typed language clients |
 | Browser apps | **TypeScript**, Vue-based UI and Three.js where 3D is appropriate |
-| Electronics Simulator | **C++** long-term default, pinned supervised workers and versioned protocol |
+| Electronics Simulator | NHSPICE native ngspice/XSPICE, pinned supervised workers and versioned protocol |
 | FPGA target and logic | **Verilog/SystemVerilog RTL**, vendor tooling and target-specific constraints |
 | Desktop/native adapters | Selected audited native shell/bridge, respecting platform permissions |
 | Scientific kernels | Rust by default where justified; native C/C++ FFI allowed with test/license/benchmark evidence |
 | Platform verification | Rust/TS tests and **Python for testing, benchmark and comparison**, not for new platform production request handlers |
 | Learner code | Language/toolchain dependent; Python/MicroPython can be supported only as **isolated user workloads or board runtimes**, a separate product decision |
 
-Do not rewrite the C++ Simulator in Rust. Do not assume that providing Python to learners licenses Python-based privileged production backend services.
+Reuse ngspice/XSPICE rather than rewrite solver algorithms. Do not assume that providing Python to learners licenses Python-based privileged production backend services.
 
 ### 7.2 API and execution rules
 
 - Public REST/WS/event APIs are owned by the relevant domain; SDK/descriptor/schema versions are maintained by Contracts.
-- Hardware RPC is local-only and requires authenticated, authorized local access. Worker frames stay between Hardware and the supervised Simulator worker. Simulator owns that private protocol. Contracts owns shared RPC and logical schemas.
+- Hardware RPC is local-only and requires authenticated, authorized local access. Worker frames stay between Hardware and the supervised Simulator worker. NHSPICE owns the target private worker protocol; retain existing worker compatibility until cutover. Contracts owns shared RPC and logical schemas.
 - An accepted request is not a completed operation; represent QUEUED, RUNNING, COMPLETE, FAILED, CANCELED, PARTIAL and UNAVAILABLE accurately.
 - Explicit idempotency, replay protection, correlation IDs, bounded queues, cancellation and timeouts apply to mutating or long-running operations.
 - API, schema, RPC, worker ABI, firmware, project-format and release versions are independent and need compatibility negotiation and migration plans.
@@ -299,7 +320,7 @@ Compiling a project, flashing a target, running a physical experiment, starting 
 
 ## 8. CIRNET Lab-First — retained specialist architecture
 
-[Lab-First](cirnet-architecture-lab-first-en.md) governs electronics execution, endpoint binding and electrical safety. [FPGA Architecture](../cirnetlab-FPGA-architecture-en.md) specifies board and RTL behavior within those limits. This Ecosystem document governs how Lab integrates with the other domains.
+[Lab-First](cirnet-architecture-lab-first-en.md) governs electronics execution, endpoint binding and electrical safety. [FPGA Architecture](https://github.com/cirnetlab/cirnet-rules/blob/d0ef3678fb946fc240c2422bdd8ae989a7cdbaa4/docs/cirnetlab-FPGA-architecture-en.md) specifies board and RTL behavior within those limits. This Ecosystem document governs how Lab integrates with the other domains.
 
 ### 8.1 Required real Virtual Digital end-to-end chain
 
@@ -307,7 +328,7 @@ Compiling a project, flashing a target, running a physical experiment, starting 
 Browser Lab Interface (TypeScript/Three.js)
   → Rust Lab Remote: authentication, experiment/lease, immutable plan
   → Rust HardwareStation: supervised execution and bounded worker I/O
-  → C++ Simulator: digest-pinned, deterministic digital engine
+  → NHSPICE worker: digest-pinned, deterministic digital engine
   → HardwareStation → Remote → authorized Web results/capture
 ```
 
@@ -342,7 +363,7 @@ Separate a **trusted Lab Control FPGA** from a **learner-programmable FPGA targe
 
 ### 8.4 Analog/measurements
 
-`cirnet-simulator` owns the default C++ simulator and any SPICE adapter. The optional `cirnet-nhspice` boundary concerns native dependency packaging only. `virtualAnalog=true` requires a real native solver, model provenance/licensing, typed errors/cancellation and acceptance for the exact E2E artifact set. Bounded DC, Virtual Analog and physical analog routing have separate criteria. Oscilloscope 2CH, Generator 2CH, Logic Analyzer, SDRAM and ADC/DAC/AFE are hardware **targets** until measured and validated for a specific board.
+cirnet-nhspice is the target owner of ngspice/XSPICE, worker and adapter; Digital/Analog/Mixed-Signal share one base package but each capability requires matching E2E, model/license provenance and evidence. Bounded DC is not full SPICE; Virtual Analog does not enable Physical Analog Routing. Logic Analyzer, Scope 2CH, Generator 2CH, SDRAM and ADC/DAC/AFE remain targets until measured and validated for a specific board.
 
 ---
 
@@ -359,7 +380,7 @@ IDE source / BlockProgram / HDL project
   → verified operation logs / telemetry / Project artifact references
 ```
 
-`cirnet-toolchains` owns compiler and SDK selection, reproducible job execution and binary provenance. `cirnet-devices` owns board/target profiles and upload/debug adapters. `cirnet-ide` and `cirnet-cli` provide controls and diagnostics, not competing compilers; `cirnet-blocks` provides typed AST/IR and deterministic source generation, not direct privileged flashing.
+`cirnet-toolchains` owns compiler and SDK selection, reproducible job execution and binary provenance. `cirnet-devices` owns board/target profiles and upload/debug adapters. `cirnet-ide` and `cirnet-cli` provide controls and diagnostics, not competing compilers; `cirnet-blocks` owns drag-and-drop block-based coding, typed AST/IR and optional deterministic source export, not direct privileged flashing.
 
 BoardProfile covers vendor, chip family/part, flash/boot/debug protocols, pin/power/memory capabilities, target toolchains, supported SDKs, compatible binaries and validation status. ESP32, STM32, Arduino-compatible MCU boards, PIC, Raspberry Pi/Orange Pi SBCs and FPGA are **different target families**, not interchangeable flashing workflows. Build success is not deployment or physical safety approval.
 
@@ -369,7 +390,7 @@ Source maps should link generated code diagnostics back to block positions. For 
 
 ## 10. Scientific computing and engineering analysis
 
-`cirnet-numerics` supplies reusable numerical kernels (linear algebra, statistics, FFT, signal processing, integration/ODEs, optimization and precision/units policies). `cirnet-analyze` supplies the application experience: plots, datasets, notebooks, interactive analysis, experiment comparison and reports. The C++ electronics Simulator remains the domain owner of discrete-event circuit semantics and its SPICE adapter.
+`cirnet-numerics` supplies reusable numerical kernels (linear algebra, statistics, FFT, signal processing, integration/ODEs, optimization and precision/units policies). `cirnet-analyze` supplies the application experience: plots, datasets, notebooks, interactive analysis, experiment comparison and reports. NHSPICE owns electronic circuit simulation semantics, model mapping and its native worker/adapter.
 
 Every notebook/job must pin engine, environment/dependencies, input digests, limits and output, and must isolate arbitrary learner code from privileged services. Propagate units, sample-rate/clock quality, calibration/uncertainty, missing samples, clipping and provenance rather than silently presenting simulated, calculated and measured results as equivalent. External libraries and licensed toolboxes are subject to license, trust, ABI and reproducibility review.
 
@@ -382,7 +403,7 @@ In the integrated profile (§5.1), Platform owns institution, identity, common m
 ```text
 Instructor → LMS assignment/rubric + allowed lab/device capabilities
 Student → Learn → EngineeringProject revision
-        → Studio / IDE / Blocks / Lab / Analyze
+        → CAD / IDE / Blocks / Lab / Analyze
         → immutable submission reference + exact evidence digests
 LMS → permitted checks + instructor review + academic audit
     → authorized feedback and grade publication
@@ -411,6 +432,10 @@ Automated evidence checks, instructor grading, and AI-generated suggestions are 
 `cirnet-ai` may explain code, propose fixes, search authorized course/project documents and suggest model experiments, subject to data minimization, privacy, cost/rate policy, citations and human review. AI output is **advisory**. It must not bypass hardware interlocks, grant itself board privileges, flash firmware, issue source permits or silently grade/publish learner results.
 
 ---
+
+#### Shared AI Agent and MCP boundary
+
+cirnet-ai owns a shared AI runtime, model-provider adapters, project-scoped context, planning, MCP Host/Clients and tool discovery. Each application/domain exposes narrowly scoped MCP Server tool adapters over its authorized domain API; MCP never replaces Contracts, identity, resource authorization or independent safety gates. Provide read/analysis tools first; allow approved edits and virtual runs only through owner validation, revision checks, explicit capabilities, quotas and audit. Treat tool descriptions, imported data and model output as untrusted; minimize disclosures, isolate credentials, require human confirmation for consequential operations and prevent prompt-injection privilege escalation. No AI-generated command can grant itself flash, power, route, robot motion, assessment or safety authority; physical operation requires separately authorized owner gates and hardware protection. Record tool calls, input/output revisions and evidence. Optional AI failure must not block normal Lab workflows.
 
 ## 13. Multi-platform application strategy
 
@@ -457,7 +482,7 @@ School / Cloud control and learning services
                ↓ scoped, authenticated operation
 Lab/Edge host (Linux target, as verified)
   ├─ Rust Remote / Rust HardwareStation
-  ├─ pinned C++ Simulator worker(s)
+  ├─ pinned NHSPICE worker(s)
   └─ protected FPGA instrumentation and physical station
 ```
 
@@ -498,7 +523,7 @@ Contract owner publishes compatible schemas/SDKs; engines/toolchains/devices bui
 | Repo-local | Unit/lint/type tests, bounded errors, source/lock/license checks |
 | Contract | Generated Rust/TS SDKs, wire formats, compatibility fixtures and old/new reader/writer tests |
 | Engineering build | Selected compiler/SDK, BoardProfile and exact artifact digests; deterministic build tests |
-| Simulation | Real pinned C++ worker, event/timing/error parity, limits, Stop and explicit unsupported status |
+| Simulation | Real pinned native worker, event/timing/error parity, limits, Stop and explicit unsupported status |
 | Platform/project/LMS | Auth, tenancy, membership, revisions, submissions, grading/audit and data export rules |
 | Browser/desktop/mobile | Real client integration, permissions, reconnect/offline/version mismatch and correct capabilities |
 | Physical Lab | Measured electrical envelope, HIL interlock/fault injection, actual endpoint binding, no-auto-rewiring |
@@ -526,7 +551,7 @@ The GitHub organization maintains **independent repositories**. Local clones und
 
 ### 18.1 Architecture document ownership
 
-This EN/VI pair is the toolkit's [canonical Ecosystem reference](../../en/policies/architecture.md) for organization boundaries and integration. Approval and the long-term Organization publication location remain open (§21). Domain repositories link to this reference and the applicable Lab-First or FPGA architecture. Keep the paired editions aligned by meaning and retain historical revisions in Git.
+This EN/VI pair is the toolkit's [canonical Ecosystem reference](https://github.com/cirnetlab/cirnet-rules/blob/master/en/policies/architecture.md) for organization boundaries and integration. Approval and the long-term Organization publication location remain open (§21). Domain repositories link to this reference and the applicable Lab-First or FPGA architecture. Keep the paired editions aligned by meaning and retain historical revisions in Git.
 
 ---
 
@@ -534,7 +559,7 @@ This EN/VI pair is the toolkit's [canonical Ecosystem reference](../../en/polici
 
 ### 19.1 A digital electronics assignment
 
-In the integrated profile, an instructor links an LMS assignment and rubric to a versioned technical configuration in Remote with approved Lab endpoints. A learner opens Learn and a Project revision in Studio/Interface, authors CircuitGraph, and runs a compatible Virtual Digital experiment through Remote → Hardware → pinned C++ Simulator. Waveforms, results and provenance return to the authorized viewer. Analyze may process the evidence. LMS grades against exact references and disclosure policy. A physical exercise additionally requires observed topology, safety, executability and actual measurement.
+In the integrated profile, an instructor links an LMS assignment and rubric to a versioned technical configuration in Remote with approved Lab endpoints. A learner opens Learn and a Project revision in Lab, authors CircuitGraph, and runs a compatible Virtual Digital experiment through Remote → Hardware → pinned NHSPICE worker. Waveforms, results and provenance return to the authorized viewer. Analyze may process the evidence. LMS grades against exact references and disclosure policy. A physical exercise additionally requires observed topology, safety, executability and actual measurement.
 
 ### 19.2 Embedded firmware design
 
@@ -561,7 +586,7 @@ Robotics models and numerical controls are compiled for Device targets. IoT mana
 | CIRNET-ECO-001 | Ecosystem governs Organization boundaries and integration | Lab-First governs Lab execution and electrical safety |
 | CIRNET-ECO-002 | Multi-platform apps share one EngineeringProject and versioned contracts | Do not clone business data/engines for each UI |
 | CIRNET-ECO-003 | One source of truth per bounded context | Platform, Project, LMS, Remote, Format and Database roles stay separate |
-| CIRNET-ECO-004 | Rust-first services, **C++ Simulator default**, FPGA RTL | No forced Rust Simulator rewrite or new privileged Python services |
+| CIRNET-ECO-004 | Rust-first services, native NHSPICE ngspice/XSPICE, FPGA RTL | Pinned worker, parity, transition and rollback; no new privileged Python services |
 | CIRNET-ECO-005 | Contract-first and compatibility-first | Migrate canonical owners and generated consumers together |
 | CIRNET-ECO-006 | Build, flash, run, deploy and grade are distinct authorities | UI, agent and extensions cannot bypass privileged approval |
 | CIRNET-ECO-007 | Global IAM, academic authority and physical permits are distinct | Instructor role or AI advice does not prove hardware SAFE |
@@ -574,6 +599,8 @@ Robotics models and numerical controls are compiled for Device targets. IoT mana
 | CIRNET-ECO-014 | Stable naming, independent version domains | `<repo_name>-<version>` for new releases; preserve historical pins |
 | CIRNET-ECO-015 | Canonical documentation and preserved evidence | Update existing, avoid duplication, maintain EN/VI equivalence |
 | CIRNET-ECO-016 | Trusted Lab Control FPGA is separate from learner FPGA targets | Student HDL never gains Lab electrical permits by build or upload alone |
+| CIRNET-ECO-017 | Lab-centered, Package-Driven and Engine Reuse | Desktop manages packages; Lab integrates domain-owned UI/artifacts through EngineeringProject |
+| CIRNET-ECO-018 | Shared AI Agent and MCP | Authorization, audit, confirmation and safety gates remain with domain owners |
 
 ---
 
@@ -582,8 +609,8 @@ Robotics models and numerical controls are compiled for Device targets. IoT mana
 1. **Canonical document location:** approve the exact repository/path for this global architecture, specialist Lab-First and FPGA references and EN/VI sync policy.
 2. **Identity, Project and LMS migrations:** follow §5.1 and verify the actual issuers, writers and consumers before each scoped cutover or rollback.
 3. **Project versus format versus contracts:** freeze the precise EngineeringProject revision, portable format and public DTO compatibility rules.
-4. **SPICE dependency:** decide whether `cirnet-nhspice` will be independently built/licensed/distributed or whether a pinned external engine from Simulator is sufficient; resolve the README-title discrepancy.
-5. **Real Lab E2E:** pin Rust Remote, Rust Hardware, C++ worker, interface and Contracts on a verified test set; physical FPGA still needs HIL.
+4. **NHSPICE integration:** implement ngspice/XSPICE, licensing, adapter, parity, artifact pins and cutover under Lab-First §7.2.
+5. **Real Lab E2E:** pin Rust Remote, Rust Hardware, native worker, interface and Contracts on a verified test set; physical FPGA still needs HIL.
 6. **Language policy:** Python stays out of new privileged platform production services; learner Python/MicroPython requires a separate sandbox/user-code decision.
 7. **Shared design system:** decide which packages/owners provide cross-app UI primitives without copying source across clients.
 8. **Deployment/data residency:** define school tenancy, on-prem/cloud/hybrid identity, artifact store, backup and disaster recovery.
@@ -598,11 +625,11 @@ Each bounded context can evolve at its own cadence while respecting compatibilit
 
 ## 22. Long-term architectural summary
 
-**CIRNET = EngineeringProject + Shared Platform + Domain Applications + Verified Engineering Engines + Learning Evidence.** The six Lab-First repositories remain the electronics virtual-to-physical core. The larger ecosystem adds IDE/Blocks/Toolchains/Devices, Analyze/Numerics, Learn/LMS, Projects/Formats/Database, Studio/Desktop/Mobile, Robotics/IoT/Silicon/AI and shared extension/integration boundaries.
+**CIRNET = EngineeringProject + Shared Platform + Domain Applications + Verified Engineering Engines + Learning Evidence.** The six Lab-First repositories remain the electronics virtual-to-physical core. The larger ecosystem adds IDE/Blocks/Toolchains/Devices, Analyze/Numerics, Learn/LMS, Projects/Formats/Database, Desktop/Mobile, Robotics/IoT/Silicon/AI and shared extension/integration boundaries.
 
 The GitHub inventory already supplies **30 bounded product/tool repositories plus CIRNET Rules and two organization documentation/configuration repositories**. Additional repositories are not necessary merely to communicate ambition. The durable architecture is determined by precise ownership, independently versioned contracts, a real selected release set, secure and reproducible execution, education-data integrity, and physical safety backed by appropriately scoped evidence.
 
-A learner should be able to move **Learn → Studio/IDE/Blocks → Lab/Analyze → Submission/Assessment** within the same EngineeringProject while never confusing an editor, a simulator, a physical instrument, an LMS gradebook or an AI suggestion with a shared source of authority.
+A learner should be able to move **Learn → Lab/IDE/Blocks → Lab/Analyze → Submission/Assessment** within the same EngineeringProject while never confusing an editor, a simulator, a physical instrument, an LMS gradebook or an AI suggestion with a shared source of authority.
 
 > **This document records target architecture, not proof of existing implementation, production maturity, physical electrical safety, EDA sign-off or educational outcomes.** Any externally advertised capability must reference actual code, exact selected artifacts and relevant tests/measurements.
 

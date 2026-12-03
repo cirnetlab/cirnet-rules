@@ -26,13 +26,10 @@ kết quả thực tế và giới hạn.
 
 ## Ưu tiên phát triển
 
-`LAB_FIRST_PRIMARY` là mặc định. Ưu tiên `cirnet-interface`, `cirnet-remote`,
-`cirnet-contracts`, `cirnet-hardware`, `cirnet-simulator` và `cirnet-embedded-hardware`.
-Trước hết cần chứng minh luồng thật Web → Rust Remote → Rust Hardware → C++
-Simulator → Web. Trong phạm vi vận hành production của nền tảng, dùng Rust cho
-Backend, runtime Contracts và Hardware, C++ cho Simulator mặc định, TypeScript
-cho Web và Verilog/SystemVerilog cho FPGA. Dùng Python trong kiểm thử, benchmark
-và xác minh lịch sử tách biệt.
+Kiến trúc đích giữ tám nguyên tắc trong Ecosystem §2.2.
+`LAB_FIRST_PRIMARY` là mặc định. Ưu tiên `cirnet-interface`, `cirnet-remote`, `cirnet-contracts`, `cirnet-hardware`, `cirnet-nhspice` và `cirnet-embedded-hardware` (định danh FPGA lịch sử là cirnet-fpga).
+Trước hết chứng minh luồng thật Web → Rust Remote → Rust Hardware → worker mô phỏng native đã chọn → Web. NHSPICE là owner đích với ngspice/XSPICE và worker/adapter mỏng được giám sát. Bộ worker C++ cũ đã pin chỉ có giá trị trong phạm vi đã kiểm chứng; giữ source, fixture và rollback đến khi qua cổng migration Lab-First §7.2. Không suy tài liệu đích làm đổi runtime hoặc cho phép xóa repo.
+Dùng Rust cho Backend, runtime Contracts và Hardware, tích hợp C/C++ native cho ngspice/XSPICE, TypeScript cho Web, Verilog/SystemVerilog cho FPGA. Python dùng kiểm thử, benchmark và xác minh lịch sử tách biệt.
 
 - Tích hợp qua hợp đồng do bên sở hữu công bố và ghim chính xác artifact. Xác minh
   tính tương thích và nguồn gốc của bộ đã chọn. Giữ nguyên
@@ -45,7 +42,7 @@ và xác minh lịch sử tách biệt.
   hay kết quả giả.
 - Dùng [trách nhiệm kiểm thử ở mục §19 của Lab-First](../../docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md#19-verification-strategy-và-definition-of-done).
   Remote sở hữu kiểm thử phân quyền, lập kế hoạch và vòng đời thao tác. Hardware
-  và Simulator kiểm tra Stop với worker thật và các tình huống lỗi. Remote,
+  và owner mô phỏng đã chọn kiểm tra Stop với worker thật và các tình huống lỗi. Remote,
   Hardware và FPGA kiểm tra gắn kết theo quan sát và giới hạn định tuyến vào hạ
   tầng tại ranh giới của mình. Hardware và FPGA cần HIL trên bo và phê duyệt của
   bên sở hữu để vận hành vật lý. Kiểm tra tĩnh chỉ xác minh thuộc tính của tài
@@ -57,8 +54,8 @@ minh một luồng Lab-First xuyên suốt và ổn định, gồm tương thíc
 quan, chuỗi thực thi thật, Stop/hủy, kiểm thử tình huống lỗi và nguồn gốc artifact
 chính xác. Ghi phạm vi đã có bằng chứng và giới hạn. Đây là điều kiện phát triển.
 Ghi từng kết quả VD riêng theo §6.5 và bộ artifact đã chọn. Dùng
-`LAB_FIRST_PRIMARY` cho bộ sản phẩm vừa kiểm tra. IDE, LMS, Studio,
-tính toán khoa học và các phần khác của Ecosystem có thể làm độc lập trong phạm
+`LAB_FIRST_PRIMARY` cho bộ sản phẩm vừa kiểm tra. CAD, IDE, Blocks, LMS,
+tính toán khoa học và tích hợp AI có thể làm độc lập trong phạm
 vi của mình khi Lab-First vẫn được ưu tiên, miễn là giữ luồng Lab hoạt động, tôn
 trọng quyền sở hữu hiện có và giữ một nguồn có thẩm quyền cho mỗi miền.
 
@@ -74,9 +71,7 @@ Khi ngoại tuyến, dùng checkout Rules đã duyệt hoặc artifact đã ghim
 Hai cặp EN/VI của Ecosystem và Lab-First trong `docs/tai-lieu-kien-tuc-he-thong/`
 là nguồn chuẩn của toolkit. Xem [revision nguồn và mã kiểm tra](../../docs/architecture-sources.tsv).
 Giữ bốn bản EN/VI trùng tên trong
-`docs/tai-lieu-kien-tuc-chuyen-biet/` tại checkout nguồn. Các bản chia sẻ quyết
-định cốt lõi và mô tả với mức chi tiết khác nhau. Dùng nguồn chuẩn để định tuyến
-và chuyển đề xuất sửa quyết định đến bên sở hữu.
+`docs/tai-lieu-kien-tuc-chuyen-biet/` tại checkout nguồn. Đây là tư liệu nguồn lịch sử; không áp dụng ownership mô phỏng hay tổ hợp workspace đã bị thay thế. Giữ chi tiết an toàn, migration và bằng chứng riêng còn tương thích. Dùng nguồn chuẩn hiện tại để định tuyến và chuyển xung đột đến bên sở hữu.
 
 | Quyết định | Bản hệ thống chuẩn | Bản chuyên biệt |
 | --- | --- | --- |
@@ -90,4 +85,4 @@ Phân biệt các quyết định trên với trạng thái triển khai đã qu
 cứu ban đầu và xác minh trạng thái hiện tại từ checkout repo sở hữu và bộ đã chọn.
 
 <!-- source: en/policies/architecture.md -->
-<!-- source-sha256: d460cbcb8594eed45f3a7f3ca27e195ceb84ec42f9c3d8fcf5a4508c86cb3736 -->
+<!-- source-sha256: b59cf2f7990fe7657602d63c0f123c7b12fbc37dfbfb8000680de4a508b0a443 -->

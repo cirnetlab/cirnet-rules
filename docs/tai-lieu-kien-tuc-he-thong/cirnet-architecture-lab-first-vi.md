@@ -1,11 +1,13 @@
 # CIRNET Lab-First — Kiến trúc hệ thống Lab
 
 > **Phạm vi:** Lab điện tử ảo và vật lý trong sáu repository Lab-First.  
-> **Tài liệu liên quan:** [Kiến trúc Ecosystem](cirnetlab-architecture-vi.md) · [Kiến trúc FPGA](../cirnetlab-FPGA-architecture-vi.md) · [English](cirnet-architecture-lab-first-en.md)  
+> **Tài liệu liên quan:** [Kiến trúc Ecosystem](cirnetlab-architecture-vi.md) · [Kiến trúc FPGA](https://github.com/cirnetlab/cirnet-rules/blob/d0ef3678fb946fc240c2422bdd8ae989a7cdbaa4/docs/cirnetlab-FPGA-architecture-vi.md) · [English](cirnet-architecture-lab-first-en.md)  
 > **Tên kiến trúc chuẩn:** **CIRNET Lab-First** (không gắn phiên bản vào tên).  
-> **Định hướng kỹ thuật:** **Rust core services + C++ Simulator · Contract-driven · Virtual-to-Physical · Safety-gated · Lab-first**.  
+> **Định hướng kỹ thuật:** **Rust core services + NHSPICE · Contract-driven · Virtual-to-Physical · Safety-gated · Lab-first**.  
 > **Tài liệu nguồn:** `cirnet-Remote_Architecture_Lab-First.md`; được tái cấu trúc và chuẩn hóa cho sáu Repository, bổ sung các ranh giới đã xác định trong mã nguồn hiện có.  
 > **Ngày rà soát cơ sở:** 2026-11-15. Các quan sát triển khai bên dưới mô tả thời điểm đó. Nghiệm thu production hoặc an toàn điện cần bằng chứng riêng cho cấu hình đã chọn.
+
+> **Cập nhật mục tiêu được phê duyệt:** 2026-12-03. NHSPICE thay owner mô phỏng; trạng thái/bằng chứng baseline không thay đổi. Xem §7.2 cho chuyển giao và rollback.
 
 ## 0. Tóm tắt điều hành
 
@@ -20,11 +22,11 @@ Triết lý bất biến:
 | Nội dung | Kiến trúc mục tiêu | Quan sát tại thời điểm rà soát |
 |---|---|---|
 | Tổ chức mã nguồn | Sáu Repository độc lập theo trách nhiệm, Contracts làm chuẩn giao tiếp | Đã hình thành ranh giới chính |
-| Công nghệ xử lý mặc định | **Rust** cho Backend, Contracts runtime, Hardware Service; **C++** cho Simulator | Rust Remote/Contracts/Hardware đã có candidate; Simulator có C++ worker được pin |
+| Công nghệ xử lý mặc định | Rust Backend/Contracts/Hardware; NHSPICE native ngspice/XSPICE | Baseline có worker C++ được pin; NHSPICE đích chưa nghiệm thu |
 | Python | **Chỉ testing, benchmark, parity và công cụ xác minh ngoại tuyến** | Luồng Python lịch sử vẫn tồn tại trong bản release được pin; phải chuyển đổi theo cổng nghiệm thu |
 | Giao diện | Vue 3 + TypeScript + Pinia + Three.js | Đã có nền tảng Web |
 | Virtual Digital | E2E: Web → Rust Remote → Rust Hardware → Simulator → Web | Cần nghiệm thu trên một bộ artifact được pin cùng nhau |
-| Virtual Analog | C++ adapter tới SPICE-compatible engine; mixed-signal-ready | Chưa xác nhận solver analog hoạt động; không quảng cáo là `SUPPORTED` |
+| Virtual Analog | ngspice native adapter; mixed-signal-ready | Chưa xác nhận solver analog hoạt động; không quảng cáo là `SUPPORTED` |
 | Physical Digital | Safety-gated, quét topology, resolve endpoint, route hạ tầng, quan sát mạch thật | Hardware/FPGA vật lý chưa được HIL và kiểm định an toàn điện đầy đủ |
 | Physical Analog | Nâng cấp tương lai thông qua capability/adapter/hardware | Ngoài phạm vi Physical Lab giai đoạn đầu |
 | Instrument | Logic Analyzer, Scope 2CH, Generator 2CH; ADC/DAC/AFE/SDRAM ngoài FPGA | Giao diện FPGA hiện là scaffold, chưa phải thiết bị đo đã nghiệm thu |
@@ -46,7 +48,7 @@ Triết lý bất biến:
 6. Tách biệt **an toàn điện**, **đối chiếu topology** và **đánh giá chức năng**.
 7. Chạy backend/hardware/simulation trên Mini PC; trình duyệt tự render 3D; FPGA phụ trách các thao tác deterministic và timing-critical.
 8. Hỗ trợ nhiều phiên làm việc với quyền sở hữu, lease, recovery và release xác định.
-9. Thay thế **Python trong đường xử lý production** bằng Rust cho Backend/Contracts/Hardware và C++ cho Simulator, có kiểm chứng tương thích và rollback; vẫn dùng Python cho testing/benchmark khi cần.
+9. Thay thế **Python trong đường xử lý production** bằng Rust cho Backend/Contracts/Hardware và NHSPICE native cho mô phỏng, có kiểm chứng tương thích và rollback; vẫn dùng Python cho testing/benchmark khi cần.
 
 ### 1.2 Không thuộc phạm vi kiến trúc giai đoạn đầu
 
@@ -54,7 +56,7 @@ Triết lý bất biến:
 - Không chạy các mạch analog tùy ý trên physical FPGA khi chưa có analog routing/protection độc lập.
 - Không coi vị trí vật lý breadboard của giảng viên là đáp án chấm điểm.
 - Không tuyên bố nhận dạng mọi IC bằng scan điện.
-- Không chuyển C++ Simulator sang Rust; **C++ là ngôn ngữ mặc định** cho Simulator, với worker được pin và kiểm chứng.
+- Tái sử dụng ngspice/XSPICE; không viết lại solver vì đồng nhất ngôn ngữ. Worker native pin và nghiệm thu theo §7.2.
 - Không cho phép thay đổi UI/Contracts để che giấu tính năng chưa triển khai (ví dụ quảng cáo oscilloscope khi không có AFE/ADC).
 
 ### 1.3 Nguyên tắc kiến trúc bắt buộc
@@ -63,7 +65,7 @@ Triết lý bất biến:
 - **Observed physical truth.** Dây và linh kiện sinh viên đang cắm là trạng thái vật lý duy nhất được thực thi.
 - **One source of truth per domain.** Không để frontend, Hardware và Simulator tự định nghĩa các bản schema riêng.
 - **Contract-first, compatibility-first.** Thay đổi public schema/ABI phải có owner, migration và fixtures xuyên Repo.
-- **Rust core services + C++ Simulator, Python verification-only.** Không đưa Python mới vào API, station, solver worker hoặc logic điều khiển production.
+- **Rust core services + NHSPICE, Python verification-only.** Không đưa Python mới vào API, station, solver worker hoặc logic điều khiển production.
 - **Explicit capabilities.** Tính năng chưa chạy được phải trả `UNAVAILABLE`/giá trị capability bằng 0, không tạo mẫu đo giả.
 - **Smallest verified change.** Tập trung thay đổi có thể nghiệm thu; không chuyển sang microservices hoặc framework mới không có nhu cầu.
 - **Search Before Create → Update Existing → Consolidate When Appropriate → Verify Documentation.** Giữ tài liệu ngắn, không tạo báo cáo trùng cho cùng một vấn đề.
@@ -78,18 +80,18 @@ Triết lý bất biến:
 | [`cirnet-interface`](https://github.com/cirnetlab/cirnet-interface) | Vue Workbench, CircuitGraph editor, Pinia UI state, Three.js, instrument UI, typed SDK consumer | **TypeScript** trên browser | Không quyết định electrical safety, không tạo hardware routing và không làm mô phỏng có thẩm quyền server |
 | [`cirnet-contracts`](https://github.com/cirnetlab/cirnet-contracts) | Canonical CircuitGraph/Assignment/Physical Lab/schema, catalog, RPC, NCAP, wire protocol, codegen, SDK | **Rust** runtime + generator; TS bindings được sinh | Không đăng ký API business routes thay Remote, không quản lý station hoặc user |
 | [`cirnet-hardware`](https://github.com/cirnetlab/cirnet-hardware) | `HardwareStation`, local-only RPC, station lifecycle, safe stop, FPGA transport/driver, physical protection integration, supervised simulator worker | **Rust** (`tonic`, `tokio`) | Không cấp quyền người dùng, không giữ durable lease/DB nghiệp vụ |
-| [`cirnet-simulator`](https://github.com/cirnetlab/cirnet-simulator) | Deterministic simulation engine, digital event model, bounded DC, SPICE adapter boundary, worker protocol | **C++ là ngôn ngữ mặc định**; worker được pin, giám sát và kiểm chứng | Không truy cập browser, quyền user, FPGA vật lý hoặc DB ứng dụng |
+| [`cirnet-nhspice`](https://github.com/cirnetlab/cirnet-nhspice) | Unified electronics simulation ngspice/XSPICE, Digital/Analog/Mixed-Signal, native worker, adapter/model/protocol | Worker native pin, giám sát và kiểm chứng; chuyển tiếp §7.2 | Không truy cập browser, quyền user, FPGA vật lý hoặc DB ứng dụng |
 | [`cirnet-fpga`](https://github.com/cirnetlab/cirnet-fpga) | RTL, timing, trigger, protected control, FPGA protocol decoder, digital routing controller, instrument/SDRAM interface, testbench | **HDL/RTL** (Verilog/SystemVerilog), không bị thay bằng Rust | Không chứa auth, REST, database hoặc trình biên dịch graph business |
 
 **Cấu hình triển khai.** Lab độc lập dùng định danh, dự án và bài Lab cục bộ của Remote. Với phạm vi đã chuyển giao, Platform cung cấp định danh và ngữ cảnh tenant, Project sở hữu phiên bản dự án và ACL, còn LMS sở hữu bài tập học vụ, bài nộp và điểm. Remote tiếp tục sở hữu phân quyền Lab, lease, cấu hình kỹ thuật và bằng chứng thí nghiệm. Áp dụng quy tắc chuyển giao theo phạm vi và quay lui tại [Ecosystem §5.1](cirnetlab-architecture-vi.md#51-lab-độc-lập-và-quyền-sở-hữu-khi-tích-hợp).
 
 **Quản trị giao diện.** Bên sở hữu phát hành nguồn chuẩn thành artifact có phiên bản. Consumer dùng đúng phiên bản đã chọn. Remote chọn chính xác phiên bản và mã băm của bộ phát hành Lab.
 
-**Lưu ý công nghệ:** Rust là ngôn ngữ mặc định cho Backend/Contracts/Hardware, **C++ là ngôn ngữ mặc định cho Simulator**; không thay TypeScript trên browser hay HDL trong FPGA. Worker C++ phải được pin và kiểm chứng; Python chỉ phục vụ lanes kiểm thử, benchmark và đối chiếu lịch sử, không nằm trong đường request production mới.
+**Lưu ý công nghệ:** Rust Backend/Contracts/Hardware, native ngspice/XSPICE cho NHSPICE, TypeScript trên browser, HDL trên FPGA. Worker pin và kiểm chứng; Python chỉ testing, benchmark và đối chiếu lịch sử, không xử lý request production mới.
 
 ### 2.1 Phân biệt baseline đã phát hành và source candidate
 
-Tại thời điểm rà soát, hệ sinh thái có **system release lock lịch sử** và các **source candidate** có nhịp tiến hóa riêng (ví dụ Rust Remote, Rust Contracts, Rust Hardware, C++ Simulator). Chúng **không** tự động cấu thành một hệ thống đã được phát hành chỉ vì cùng tồn tại trên `master`.
+Tại thời điểm rà soát, hệ sinh thái có **system release lock lịch sử** và các **source candidate** có nhịp tiến hóa riêng (ví dụ Rust Remote, Rust Contracts, Rust Hardware, C++ Simulator lịch sử). Chúng **không** tự động cấu thành một hệ thống đã được phát hành chỉ vì cùng tồn tại trên `master`.
 
 Mỗi tài liệu phát hành phải phân biệt:
 
@@ -130,10 +132,10 @@ Các tag lịch sử vẫn phải được giữ để rollback. Quy ước tag/
 │                   │                     │                         │
 │         Virtual execution         Physical execution               │
 │                   ▼                     ▼                         │
-│     cirnet-simulator worker      FPGA host transport               │
-│     C++ engine (default)         (Serial/USB-SPI/USB3)             │
+│     cirnet-nhspice worker      FPGA host transport               │
+│     ngspice + XSPICE (target)         (Serial/USB-SPI/USB3)             │
 │     CNP1/CNP2 pinned worker            │                         │
-│     SPICE adapter (future)             │                         │
+│     native adapter (target)             │                         │
 └────────────────────────────────────────┼──────────────────────────┘
                                          ▼
                                cirnet-fpga · RTL/HDL
@@ -160,7 +162,7 @@ Các tag lịch sử vẫn phải được giữ để rollback. Quy ước tag/
 
 ---
 
-## 4. Quy chuẩn công nghệ Rust services + C++ Simulator
+## 4. Quy chuẩn công nghệ Rust services + NHSPICE
 
 ### 4.1 Runtime
 
@@ -171,8 +173,8 @@ Các tag lịch sử vẫn phải được giữ để rollback. Quy ước tag/
 | Database | Rust + `sqlx` / PostgreSQL | SQLite chỉ cho development/tests hoặc đường migration được kiểm soát |
 | Serialization/validation | Rust `serde` + nguồn schema từ Contracts | Không viết hai logic validator không tương thích |
 | Experiment domain | Typed Rust state machine và immutable plans | Các side effects được kiểm soát theo lifecycle |
-| Virtual Digital | **C++** discrete-event simulator/worker mặc định | Worker C++ được pin SHA-256, giám sát và kiểm chứng qua Hardware Service |
-| Analog | C++ adapter tới native SPICE-compatible solver | Chưa có solver đáng tin cậy thì trả `UNAVAILABLE` |
+| Virtual Digital | XSPICE theo sự kiện trong NHSPICE native worker | Pin SHA-256, giám sát và kiểm chứng qua Hardware |
+| Analog | NHSPICE native ngspice adapter (mục tiêu) | Chưa có solver đáng tin cậy thì trả `UNAVAILABLE` |
 | FPGA runtime | RTL được synthesize trên FPGA | Rust chỉ quản lý host driver/transport, không thay HDL |
 | Testing & benchmark | Rust tests, TypeScript tests, Python pytest/benchmark | Python được phép ở offline verification lane, không ở runtime production |
 
@@ -184,8 +186,8 @@ Các tên crate/phụ thuộc trong bảng là định hướng phù hợp với
 2. Chỉ thay thế một đường xử lý khi có **contract parity, functional parity, error parity, performance evidence, rollback path**.
 3. Giữ Python lịch sử trong lane riêng để đối chiếu bản release đã pin; không xóa các artifact/release/fixture phục vụ kiểm chứng.
 4. Không đổi wire contract hoặc dữ liệu persisted chỉ vì chuyển implementation sang Rust.
-5. Duy trì **C++ Simulator** làm backend mặc định dưới **hash-pinned worker** có provenance, timeout, safe Stop và kiểm chứng tương thích; không yêu cầu Rust replacement.
-6. Không chạy `ngspice` hoặc SPICE từ Python production; C++ Simulator tích hợp solver native qua adapter có version và chịu trách nhiệm về cancellation, limits, validation; Rust Hardware giám sát tiến trình worker.
+5. Chuyển sang NHSPICE native worker pin hash, giữ provenance, timeout, safe Stop và kiểm chứng tương thích; giữ rollback §7.2.
+6. Không chạy ngspice/SPICE từ Python production; NHSPICE dùng adapter native có version, cancellation, limits, validation, error mapping; Rust Hardware giám sát worker.
 7. Mỗi lần chuyển đổi ghi rõ `CURRENT`, `TARGET`, `VERIFIED`, `NOT_RUN` và rollback condition; không đánh dấu hoàn tất chỉ vì unit test PASS.
 
 ### 4.3 Quy tắc hiệu năng và an toàn bộ nhớ
@@ -261,7 +263,7 @@ Simulator sở hữu định dạng khung worker riêng và fixture, với Hardw
 
 ## 6. Virtual Digital — luồng end-to-end bắt buộc
 
-Đây là **ưu tiên nghiệm thu đầu tiên** của kiến trúc Rust services + C++ Simulator. Mục tiêu không phải chỉ một simulator đơn lẻ PASS, mà là **trình duyệt thực sự nhận được kết quả từ một chuỗi process và artifact tương thích**.
+Đây là **ưu tiên nghiệm thu đầu tiên** của kiến trúc Rust services + NHSPICE. Mục tiêu không phải chỉ một simulator đơn lẻ PASS, mà là **trình duyệt thực sự nhận được kết quả từ một chuỗi process và artifact tương thích**.
 
 ### 6.1 Luồng chính
 
@@ -281,7 +283,7 @@ CIRNET HARDWARE (Rust, local-only gRPC)
   │ VirtualHardwareStation; admission; worker supervision
   │ matching selected simulator protocol and artifact digest
   ▼
-CIRNET SIMULATOR (C++ default; pinned worker artifact)
+CIRNET SIMULATOR (NHSPICE target; pinned worker artifact)
   │ deterministic event execution; bounded samples/cancellation
   ▼
 CIRNET HARDWARE
@@ -336,7 +338,7 @@ Một bộ E2E được chọn phải có ít nhất:
 | `cirnet-remote` | Rust binary/package SHA-256, source revision, API/WS contract identity |
 | `cirnet-contracts` | Rust crate/source revision, schema fingerprint, SDK artifact digest, RPC descriptor hash |
 | `cirnet-hardware` | Rust service digest, selected RPC version, station profile/capability set |
-| `cirnet-simulator` | C++ worker executable SHA-256, source revision, private worker protocol version |
+| `cirnet-nhspice` | native worker executable SHA-256, source revision, private worker protocol version |
 | `cirnet-fpga` | Source/RTL revision khi kiểm tra FPGA; Virtual Digital không được đòi board thực |
 | System | release-set identity, test profile, OS, toolchain, selected backend and data fixture |
 
@@ -363,9 +365,11 @@ Chỉ báo cáo **Virtual Digital E2E verified** khi cả mười cổng đều 
 
 ---
 
-## 7. C++ Simulator và hướng mở rộng Analog
+## 7. NHSPICE và hướng mở rộng Analog
 
 ### 7.1 Digital engine mục tiêu
+
+Sơ đồ sau mô tả ngữ nghĩa tương thích cần giữ và các ràng buộc nghiệm thu, không bắt buộc viết lại hàng đợi/event solver của XSPICE.
 
 ```text
 VirtualExecutionPlan
@@ -396,31 +400,28 @@ Input change at t=0
 - Model không hỗ trợ phải trả `UNEXECUTABLE`/`UNAVAILABLE` rõ ràng.
 - Giới hạn events, samples, duration, queue depth, CPU/memory và max capture độc lập nhau.
 - Thời gian mô phỏng và thời gian đồng hồ thực là hai miền khác nhau; không gọi event timestamp là measured FPGA clock.
-- `CNP1/CNP2` là private C++ worker contracts được pin; mọi thay đổi protocol phải có version handshake, compatibility tests và migration rõ ràng.
+- `CNP1/CNP2` là private native worker contracts được pin; mọi thay đổi protocol phải có version handshake, compatibility tests và migration rõ ràng.
 
-### 7.2 Duy trì và hoàn thiện C++ Simulator
+### 7.2 Chuyển giao NHSPICE, tương thích và cổng ngừng sử dụng
 
-C++ worker là triển khai Simulator mặc định lâu dài, không có yêu cầu chuyển sang Rust. Thực hiện:
+Chủ sở hữu đích đã duyệt là cirnet-nhspice: tích hợp upstream ngspice (Analog) và phân hệ số theo sự kiện XSPICE trong một package mô phỏng điện tử native, cầu mixed-signal rõ ràng. Ưu tiên C API shared library trong worker native giám sát riêng và CIRNET adapter mỏng, không viết lại solver. Giữ ngữ nghĩa private CNP1/CNP2 hiện có hoặc đưa phiên bản protocol thương lượng và chuyển đổi tương thích; Contracts sở hữu schema công khai chung, Hardware giám sát worker và Remote chọn release set. Pin source upstream, patch, ngoại lệ giấy phép, thư viện model, cấu hình build, SHA-256 binary, protocol và fixtures. Giới hạn netlist/model, cancellation, deadline, cách ly process, cleanup, ngữ nghĩa event xác định trong phạm vi hỗ trợ, lỗi định kiểu và waveform/NCAP trung thực. Model/trạng thái không hỗ trợ phải báo rõ.
 
-1. Khóa C++ worker theo SHA-256, source revision, protocol version và bộ fixture đã nghiệm thu.
-2. Mở rộng C++ worker theo contract hiện có; khi cần breaking change, dùng protocol version mới và adapter tương thích.
-3. Chạy regression/parity fixtures cho event order, bounded DC, error/status, stop/cancel, NCAP và resource limits.
-4. So sánh C++ worker giữa các candidate/release được pin bằng test ngoại tuyến; **không** chạy nhiều worker cho một thí nghiệm vật lý.
-5. Đo latency, memory, throughput và stability dưới cùng profile; benchmark Python chỉ nằm ở verification lane.
-6. Giữ C++ làm selected backend trong manifest được phê duyệt; giữ artifact C++ cũ để rollback khi nâng cấp phiên bản.
+**Chuyển tiếp, không phải tuyên bố đã triển khai.** Worker C++20 digital/DC giới hạn cũ của cirnet-simulator và test vẫn giữ cho các bộ đã pin, parity ngoại tuyến/rollback đến khi chủ mới vượt cổng. Tại revision kiểm tra 03/12/2026 NHSPICE chưa có solver source; Hardware còn dùng CNP1/CNP2 và worker pin digest; CI candidate Remote còn checkout repo cũ. Không gán bằng chứng cũ thành bằng chứng NHSPICE. Tích hợp ngspice/XSPICE, chuyển hoặc tái sử dụng adapter/fixture cần thiết, xác minh giấy phép và build artifact chính xác, rồi chuyển pin, CI/CD và manifest Hardware/Remote theo thứ tự tương thích. Chạy VD-01–VD-10 trên process thật đã chọn cùng parity digital 0/1/X (Z chỉ khi quy tắc rõ), event/timing và NCAP, bounded DC, fixture analog giải tích, cầu mixed-signal, input sai, Stop/cancel, timeout, crash/recovery và so sánh tài nguyên/hiệu năng cùng profile. Mỗi capability cần nghiệm thu riêng, rollback nếu hồi quy. Chỉ sau khi xác minh consumer, packaging, release evidence liên quan và chủ dự án cấp quyền ngừng sử dụng riêng mới archive repository cũ; giữ lịch sử, release và test fixture, không xóa repo. Python chỉ dùng kiểm chứng trong phạm vi runtime đặc quyền.
+
+Nguồn kiểm tra chuyển tiếp: [old worker](https://github.com/cirnetlab/cirnet-simulator/tree/03783133a882dc3a994b48e70019a9574269cda2), [NHSPICE](https://github.com/cirnetlab/cirnet-nhspice/tree/b41ec95dc4dd6b4618352473cc564740cf3d455f), [Hardware](https://github.com/cirnetlab/cirnet-hardware/tree/a03ddc6a95a2df2a32b5111b4f13ab36609ad914), [Remote](https://github.com/cirnetlab/cirnet-remote/tree/4c6fb04b252910a23960f8121cb50850e8274a3e).
 
 ### 7.3 Virtual Analog và Mixed-Signal
 
 ```text
 ValidatedGraph
-  ├── DIGITAL ── C++ discrete-event engine ──┐
-  ├── ANALOG  ── C++ SPICE adapter ───────────┼─→ Unified Result Model
+  ├── DIGITAL ── XSPICE event engine ─────────┐
+  ├── ANALOG  ── ngspice analog solver ───────┼─→ Unified Result Model
   └── MIXED   ── Explicit A/D & D/A bridges ─┘
 ```
 
 - `SignalDomain` hỗ trợ từ bây giờ ở schema và UI, **không** tự bật solver capability.
-- SPICE-compatible engine (ví dụ `ngspice`) là một **dependency native có version/license/digest riêng**, được C++ Simulator tích hợp qua adapter/API phù hợp và worker cách ly.
-- C++ adapter sở hữu netlist generation, model provenance, parameter ranges, resource/time limits, cleanup, parse waveform và error mapping.
+- ngspice và phân hệ XSPICE là mục tiêu tích hợp native upstream của NHSPICE, pin version/license/digest; adapter dùng C API trong worker cách ly.
+- NHSPICE adapter sở hữu netlist generation, model provenance, parameter ranges, resource/time limits, cleanup, parse waveform và error mapping.
 - Mixed-signal cần xác định timebase, threshold, interpolation, convergence, synchronization và anti-oscillation policy; không làm cầu nối giả.
 - Chỉ đặt `virtualAnalog=true` sau khi có real solver, end-to-end fixtures, exact artifacts và release acceptance.
 - Bounded DC educational model hiện có **không đồng nghĩa full analog SPICE**.
@@ -821,6 +822,12 @@ Không cho Pinia thay thế simulator/DB/FPGA. Không cho Three.js tự tạo ne
 
 ---
 
+### 13.3 Workbench tích hợp và package
+
+Lab là ứng dụng chính do cirnet-interface sở hữu: Project Explorer, Graphics 2D/3D, Schematic, CircuitGraph, Simulation và instrument panels trong cùng Workbench. Desktop quản lý cài đặt/cập nhật; gói cơ bản gồm một NHSPICE Digital/Analog/Mixed-Signal, render/schematic/model chuẩn và thiết bị đo ảo được hỗ trợ. Capability không có bằng chứng phải UNAVAILABLE dù package có mặt. Gói nhúng, robotics, vật lý, model nâng cao và AI/MCP tải theo nhu cầu. CAD cung cấp model cơ khí/joint/kích thước/khối lượng; IDE cung cấp editor, build/debug và artifact firmware; Blocks là lập trình kéo thả ghép nối khối; Analyze cung cấp dữ liệu/đồ thị; LMS cung cấp bài thực hành và đánh giá. Tích hợp artifact, panel hoặc mở app độc lập qua EngineeringProject có revision, owner API và Extension contract; không copy engine. Co-simulation cần contract tín hiệu, đơn vị, hệ tọa độ và đồng bộ thời gian; NHSPICE không thay engine cơ khí/MCU. Không tự nạp firmware servo nếu thiết bị không hỗ trợ lập trình.
+
+AI runtime cirnet-ai dùng MCP Host/Clients và adapter tool theo miền; MCP gọi API có quyền, không cấp quyền mới hoặc thay Safety, Topology, Functional, lease, permit, Stop/quarantine. AI chỉ đọc/phân tích, sửa hoặc chạy ảo khi được cấp quyền và xác minh revision; thao tác vật lý cần xác nhận và cổng chủ miền/phần cứng riêng. Audit tool call, hạn chế dữ liệu, cách ly credential, chống prompt injection. AI lỗi không làm gián đoạn workflow Lab thường. Xem kiến trúc Ecosystem §2.2 và §12.4.
+
 ## 14. Auth, Authorization, Assignment và quyền dữ liệu
 
 ### 14.1 Auth và điều khiển phiên
@@ -930,7 +937,7 @@ nginx.service
 postgresql.service
 cirnet-remote.service
 cirnet-hardware.service
-[supervised cirnet-simulator worker processes]
+[supervised cirnet-nhspice worker processes]
 ```
 
 Dùng systemd hardening/permissions, local-only gRPC, health/readiness, startup order và fail-safe service restart. Không expose private Hardware RPC lên WAN. Browser xử lý Three.js trên thiết bị người dùng, không gửi render 3D về Mini PC.
@@ -998,7 +1005,7 @@ Không “chọn đúng branch” thay cho chọn đúng artifact. Không nâng 
 |---|---|---|
 | Unit/domain | Mỗi Repo | Typed errors, state machines, bounded resource behavior, validators |
 | Contract/conformance | Contracts + consumers | Schema, generated SDK, gRPC descriptors, NCAP, ABI/version compatibility |
-| Worker integration | Hardware + Simulator | Real worker process, hash pin, CNP1/CNP2 or successor, Stop, timeout, corrupt frame |
+| Worker integration | Hardware + NHSPICE | Real worker process, hash pin, CNP1/CNP2 or successor, Stop, timeout, corrupt frame |
 | API/service integration | Remote + Hardware | HTTP/gRPC/DB/WS, ownership/lease, operation identity, capture |
 | Browser E2E | Interface + Remote | Real workbench editing, authorization, run, results/reconnect, waveform |
 | Physical control simulation | FPGA | RTL tests for reset, watchdog, fault, permit loss, routing default-open |
@@ -1037,10 +1044,10 @@ Các giai đoạn dưới đây **không** yêu cầu tạo đồng thời tất
 | Phase | Mục tiêu | Owner chính | Exit gate |
 |---|---|---|---|
 | **A — Hợp đồng nền cho Virtual Digital** | Ổn định graph, bài Lab, kế hoạch ảo, năng lực, RPC, kết quả và NCAP cần cho B, với SDK Rust/TS tương đương trong phạm vi đó. | Contracts + Remote + Interface | Fixture sinh tự động, tương thích cũ/mới và kiểm thử đúng phiên bản đã chọn đều đạt |
-| **B — Virtual Digital E2E (Rust services + C++ Simulator)** | Web → Rust Remote → Rust Hardware → Worker → Web với digital gates/LED/clock/NCAP | Tất cả trừ physical FPGA | Gates VD-01…VD-10 trên artifact set pin; không mock boundary đã công bố |
-| **C — Mở rộng và tối ưu C++ Simulator** | Mở rộng C++ worker đã dùng ở B, giữ giao thức, tính tương đương và khóa artifact. | Simulator + Hardware | Bằng chứng về chức năng, lỗi, Stop, hiệu năng và quay lui |
+| **B — Virtual Digital E2E (Rust services + NHSPICE)** | Web → Rust Remote → Rust Hardware → Worker → Web với digital gates/LED/clock/NCAP | Tất cả trừ physical FPGA | Gates VD-01…VD-10 trên artifact set pin; không mock boundary đã công bố |
+| **C — Chuyển sang NHSPICE** | Tích hợp ngspice/XSPICE và adapter; giữ protocol, parity và artifact pin | NHSPICE + Hardware | Functional, error, Stop, hiệu năng và rollback |
 | **D — Virtual Instruments** | Logic Analyzer, generator/scope **ảo** với capability chính xác | Simulator + Interface + Contracts | Typed samples, bounded capture, UI and E2E tests |
-| **E — Virtual Analog** | C++ SPICE adapter + native solver, analog waveform; mixed bridge khi đủ điều kiện | Simulator + Contracts | Real analog solver fixtures and licensing/provenance; không quảng cáo quá scope |
+| **E — Virtual Analog** | NHSPICE adapter + ngspice solver, analog waveform; mixed bridge khi đủ điều kiện | NHSPICE + Contracts | Real analog solver fixtures and licensing/provenance; không quảng cáo quá scope |
 | **F — Nghiệm thu Edge nhiều người dùng** | Mở rộng cơ chế nhận yêu cầu, lập lịch và kiểm thử Linux ở B lên cấu hình Edge và tải mục tiêu. | Remote + Hardware | Tải 30–50 máy khách kết nối, phục hồi và dừng an toàn ở chế độ ảo |
 | **G — FPGA Emulator & EP4CE6** | FPGA protocol emulator, RTL control, small digital resources | FPGA + Hardware | CRC/timeout/Stop/RTL parity; physical power vẫn unavailable nếu chưa có board evidence |
 | **H — Physical Safety & Discovery** | Breadboard PCB/Scan/Protected Drive, HYBRID resolver, physical endpoint bindings | FPGA + Hardware + Contracts + Remote | Board HIL chứng minh SAFE/INDETERMINATE, fault cutoff và observed-physical routing |
@@ -1048,7 +1055,7 @@ Các giai đoạn dưới đây **không** yêu cầu tạo đồng thời tất
 | **J — EP4CE10 Instruments & Scale** | SDRAM, Logic Analyzer, Generator 2CH, Scope 2CH, CDC/AFE calibration, multi-user queue | FPGA + Hardware + Remote | Real sample/trigger/timing/electrical evidence, resource and load gates |
 | **K — Future Physical Analog** | Analog routing/protection/physical compiler adapters | Hardware + FPGA + Contracts | Chỉ sau analog electrical safety design và measured HIL |
 
-**Mốc nghiệm thu đầu tiên.** Ổn định các hợp đồng cần cho B và hoàn thành luồng Virtual Digital qua C++ worker thật, với bằng chứng ở §6.5 gồm giới hạn tài nguyên và hệ điều hành đích theo từng kết luận. C, D, E và F mở rộng kết quả này theo các cổng riêng. Nhánh vật lý đi từ chuẩn bị giao thức và board (G), qua bảo vệ và nhận diện (H), tới Physical Digital (I) và mở rộng thiết bị đo (J). Virtual Analog (E) có thể tiến hành độc lập với nhánh vật lý. Physical Run cần phần cứng bảo vệ, hợp đồng endpoint và hồ sơ trạm đã xác minh.
+**Mốc nghiệm thu đầu tiên.** Ổn định các hợp đồng cần cho B và hoàn thành luồng Virtual Digital qua native worker thật, với bằng chứng ở §6.5 gồm giới hạn tài nguyên và hệ điều hành đích theo từng kết luận. C, D, E và F mở rộng kết quả này theo các cổng riêng. Nhánh vật lý đi từ chuẩn bị giao thức và board (G), qua bảo vệ và nhận diện (H), tới Physical Digital (I) và mở rộng thiết bị đo (J). Virtual Analog (E) có thể tiến hành độc lập với nhánh vật lý. Physical Run cần phần cứng bảo vệ, hợp đồng endpoint và hồ sơ trạm đã xác minh.
 
 ### 20.1 Acceptance scenario dạy học quan trọng nhất
 
@@ -1075,7 +1082,7 @@ Mạch sinh viên khác vị trí giảng viên, cố tình đấu sai một dâ
 | Compiler tự sửa dây sinh viên | Sai bản chất học tập | Infrastructure-only plan; negative fixtures proving no auto-rewiring |
 | Software logic thông báo SAFE khi không có interlock | Nguy hiểm điện | Independent hardware envelope, HIL measured cutoffs, capability unavailable until verified |
 | Chỉ test unit hoặc Windows nhưng nhận production PASS | Regression khi triển khai Linux | E2E exact artifacts + Linux target/load acceptance |
-| Nâng cấp C++ Simulator làm sai timings/errors | Sai kết quả dạy học | Regression/parity, pinned worker, staged upgrade, explicit rollback |
+| Nâng cấp NHSPICE làm sai timings/errors | Sai kết quả dạy học | Regression/parity, pinned worker, staged upgrade, explicit rollback |
 | Nói Virtual Analog supported khi SPICE chưa hoạt động | Sai kỳ vọng người dùng | `virtualAnalog=false`, `ANALOG_UNAVAILABLE`, real solver test |
 | Mismatch SDK/Contracts/worker | Crash hoặc dữ liệu sai | Artifact/digest pin, handshake, conformance matrix, fail startup |
 | Multi-user physical contention | Route conflict, nguy hiểm | Lease, one slot, FIFO, interlocks, quarantine on uncertain cleanup |
@@ -1093,11 +1100,11 @@ Mạch sinh viên khác vị trí giảng viên, cố tình đấu sai một dâ
 
 **Consequence:** Phải có hardware interlock và `SafetyVerificationResult` riêng, không gộp correctness check vào admission.
 
-### ADR-CIRNET-002 — Rust core services và C++ Simulator
+### ADR-CIRNET-002 — Rust core services và NHSPICE
 
-**Decision:** Rust là mặc định cho Backend, Hardware và Contracts runtime; **C++ là mặc định cho Simulator**. TypeScript dành cho Web, HDL cho FPGA, Python chỉ testing/benchmark. C++ worker được pin, giám sát và duy trì như implementation chính thức.
+**Decision:** Rust Backend/Hardware/Contracts; NHSPICE native ngspice/XSPICE là owner mô phỏng đích; TypeScript Web, HDL FPGA, Python kiểm chứng. Giữ worker cũ trong bộ pin đến khi migration đạt §7.2.
 
-**Consequence:** Nâng cấp C++ Simulator không được đổi public behavior hoặc xóa historical release; cần đo parity/rollback.
+**Consequence:** Nâng cấp NHSPICE không được đổi public behavior hoặc xóa historical release; cần đo parity/rollback.
 
 ### ADR-CIRNET-003 — CircuitGraph vs DetectedTopologyGraph
 
@@ -1151,14 +1158,14 @@ Mạch sinh viên khác vị trí giảng viên, cố tình đấu sai một dâ
 
 ## 23. Tài liệu chuẩn và quy trình cập nhật xuyên Repo
 
-[Chính sách kiến trúc của bộ quy tắc](../../vi/policies/architecture.md) dùng cặp Anh–Việt này cho thực thi Lab và an toàn điện. [Kiến trúc Ecosystem](cirnetlab-architecture-vi.md) quy định ranh giới tổ chức và tích hợp giữa các miền. Tài liệu của từng chủ sở hữu liên kết tới nguồn có thẩm quyền và ghi revision hợp đồng hoặc artifact đang áp dụng.
+[Chính sách kiến trúc của bộ quy tắc](https://github.com/cirnetlab/cirnet-rules/blob/master/vi/policies/architecture.md) dùng cặp Anh–Việt này cho thực thi Lab và an toàn điện. [Kiến trúc Ecosystem](cirnetlab-architecture-vi.md) quy định ranh giới tổ chức và tích hợp giữa các miền. Tài liệu của từng chủ sở hữu liên kết tới nguồn có thẩm quyền và ghi revision hợp đồng hoặc artifact đang áp dụng.
 
 - Kiến trúc Lab: tài liệu này và [bản tiếng Anh](cirnet-architecture-lab-first-en.md).
 - Implementation/API/system release authority: `cirnet-remote`.
 - Canonical schema/SDK/RPC/NCAP: `cirnet-contracts`.
 - Browser UI: `cirnet-interface`.
 - Runtime station/transport: `cirnet-hardware`.
-- Worker/models: `cirnet-simulator`.
+- Worker/models: `cirnet-nhspice`.
 - Board/RTL/timing/bench: `cirnet-fpga`.
 
 Khi triển khai thay đổi liên Repo:
@@ -1182,7 +1189,7 @@ Read common CIRNET Lab-First architecture
 
 Tài liệu này chuẩn hóa **quyết định thiết kế**, không tự động chứng minh đã hoàn thiện sản phẩm. Các mục sau phải giữ `OPEN / TBD / NOT_RUN` cho đến khi có bằng chứng:
 
-1. **C++ Simulator mặc định:** còn cần nghiệm thu E2E trên bộ artifact được pin, gồm Digital/DC, cancellation và benchmark của release set.
+1. **NHSPICE mặc định:** còn cần nghiệm thu E2E trên bộ artifact được pin, gồm Digital/DC, cancellation và benchmark của release set.
 2. **Virtual Analog:** SPICE solver native chưa được công nhận trong selected runtime; model licensing, adaptation và E2E còn mở.
 3. **Physical station:** cần board schematic, voltage/current profile, eFuse/current sense/fast cutoff, safe drive và actual hardware validation.
 4. **Automatic Topology Discovery:** cần PCB node-map, scan front-end và phép đo thực; discovery của mọi IC là không thực tế.
@@ -1196,7 +1203,7 @@ Tài liệu này chuẩn hóa **quyết định thiết kế**, không tự đ�
 - Architectural decision được phản ánh trong Contracts và mỗi owner Repo.
 - Một **Virtual Digital E2E vertical slice** có real browser và real selected processes PASS, artifact pin và rollback đã thử.
 - Mọi hardware capability có bằng chứng đúng loại; không có **Safety/Topology/Functional** mixing.
-- Rust là mặc định ở Backend/Contracts/Hardware đã nghiệm thu; C++ Simulator là mặc định và phải được pin, kiểm chứng đúng release set.
+- Rust là mặc định ở Backend/Contracts/Hardware đã nghiệm thu; NHSPICE là owner đích và worker phải được pin, kiểm chứng đúng release set.
 - Python không còn trong production execution path mới, ngoại trừ lane reference lịch sử chạy cách ly để kiểm chứng.
 - Bộ docs EN/VI và release notes không có thông tin mâu thuẫn về khả năng hoặc provenance.
 
@@ -1204,9 +1211,9 @@ Tài liệu này chuẩn hóa **quyết định thiết kế**, không tự đ�
 
 ## 25. Tóm tắt hành động ưu tiên
 
-Hoàn thành luồng Virtual Digital dựa trên hợp đồng với C++ worker đã khóa theo mã băm trước. Xem §20 về các mốc riêng cho Simulator, Analog, tải và phần cứng. Chỉ bật từng năng lực trong phạm vi đã xác minh.
+Hoàn thành luồng Virtual Digital dựa trên hợp đồng với native worker đã khóa theo mã băm trước. Xem §20 về các mốc riêng cho Simulator, Analog, tải và phần cứng. Chỉ bật từng năng lực trong phạm vi đã xác minh.
 
-> **Kết luận:** **CIRNET Lab-First** là kiến trúc xuyên sáu Repository, hướng tới Rust cho các dịch vụ lõi và **C++ mặc định cho Simulator**, hợp đồng thống nhất, virtual-to-physical và thực nghiệm an toàn. Virtual Digital E2E là mốc kiểm chứng đầu tiên. Khi chuyển sang mạch thật, hệ thống chỉ định tuyến **hạ tầng đo/điều khiển** tới các endpoint đã xác nhận trên **mạch sinh viên thật**; **không được sửa lại dây của sinh viên bằng routing FPGA**. Hành vi thực đo mới là căn cứ đánh giá học tập.
+> **Kết luận:** **CIRNET Lab-First** là kiến trúc xuyên sáu Repository, hướng tới Rust cho các dịch vụ lõi và **NHSPICE là owner mô phỏng đích**, hợp đồng thống nhất, virtual-to-physical và thực nghiệm an toàn. Virtual Digital E2E là mốc kiểm chứng đầu tiên. Khi chuyển sang mạch thật, hệ thống chỉ định tuyến **hạ tầng đo/điều khiển** tới các endpoint đã xác nhận trên **mạch sinh viên thật**; **không được sửa lại dây của sinh viên bằng routing FPGA**. Hành vi thực đo mới là căn cứ đánh giá học tập.
 
 ---
 
@@ -1233,5 +1240,5 @@ Hoàn thành luồng Virtual Digital dựa trên hợp đồng với C++ worker 
 
 - **Nguồn nội dung chính:** `cirnet-Remote_Architecture_Lab-First.md` do người dùng cung cấp (bản đề xuất Lab-First trước khi chuẩn hóa toàn Organization).
 - **Nguồn kiểm chứng trạng thái Repository:** branch `master` của sáu Repository `cirnetlab` được đối chiếu vào 2026-11-15, đặc biệt `cirnet-remote/docs/en/architecture/lab-first-v3-1.md`, `system.md`, `native-migration-status.md`; các README/architecture của Interface, Contracts, Hardware, Simulator, FPGA.
-- **Sự khác biệt có chủ đích so với đề xuất cũ:** bỏ tên sản phẩm cũ; bỏ phiên bản trong tên kiến trúc; chuyển Backend/Contracts/Hardware từ Python sang Rust và giữ C++ làm ngôn ngữ mặc định của Simulator; Virtual Analog chưa VERIFIED; bổ sung observed endpoint resolution và cấm physical compiler sửa student wiring; yêu cầu artifact-pinned real Virtual Digital E2E.
+- **Sự khác biệt có chủ đích so với đề xuất cũ:** bỏ tên sản phẩm cũ; bỏ phiên bản trong tên kiến trúc; chuyển Backend/Contracts/Hardware từ Python sang Rust và từng giữ C++ làm Simulator mặc định; bản sửa đổi 2026-12-03 chọn NHSPICE làm owner mô phỏng đích; Virtual Analog chưa VERIFIED; bổ sung observed endpoint resolution và cấm physical compiler sửa student wiring; yêu cầu artifact-pinned real Virtual Digital E2E.
 - **Không thay đổi tự động:** Source Repo, CI, bitstream, releases, schemas, SDK artifacts hay deployed Mini PC. Tài liệu xác lập hướng phát triển và tiêu chí nghiệm thu; triển khai đòi hỏi PR/test/release riêng ở từng owner.

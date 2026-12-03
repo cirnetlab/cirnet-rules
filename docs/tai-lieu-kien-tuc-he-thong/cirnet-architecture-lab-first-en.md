@@ -1,11 +1,13 @@
 # CIRNET Lab-First — Lab System Architecture
 
 > **Scope:** Virtual and Physical Electronics Lab across the six Lab-First repositories.  
-> **Related documents:** [Ecosystem Architecture](cirnetlab-architecture-en.md) · [FPGA Architecture](../cirnetlab-FPGA-architecture-en.md) · [Tiếng Việt](cirnet-architecture-lab-first-vi.md)  
+> **Related documents:** [Ecosystem Architecture](cirnetlab-architecture-en.md) · [FPGA Architecture](https://github.com/cirnetlab/cirnet-rules/blob/d0ef3678fb946fc240c2422bdd8ae989a7cdbaa4/docs/cirnetlab-FPGA-architecture-en.md) · [Tiếng Việt](cirnet-architecture-lab-first-vi.md)  
 > **Canonical architecture name:** **CIRNET Lab-First** (no version suffix in the architecture name).  
-> **Technical direction:** **Rust core services + C++ Simulator · Contract-driven · Virtual-to-Physical · Safety-gated · Lab-first**.  
+> **Technical direction:** **Rust core services + NHSPICE · Contract-driven · Virtual-to-Physical · Safety-gated · Lab-first**.  
 > **Source document:** `cirnet-Remote_Architecture_Lab-First.md`; restructured and standardized for six repositories, incorporating boundaries identified in the existing codebase.  
 > **Baseline review date:** 2026-11-15. The implementation observations below describe that baseline. Production or electrical safety qualification requires separate evidence for the selected profile.
+
+> **Approved target revision:** 2026-12-03. NHSPICE replaces the simulation owner; baseline implementation evidence is unchanged. See §7.2 for migration and rollback.
 
 ## 0. Executive Summary
 
@@ -20,11 +22,11 @@ The non-negotiable philosophy is:
 | Topic | Target architecture | Baseline observation |
 |---|---|---|
 | Source organization | Six independent repositories with clearly assigned responsibilities; Contracts defines communication standards | Primary boundaries are already established |
-| Default processing technologies | **Rust** for Backend, Contracts runtime and Hardware Service; **C++** for Simulator | Rust Remote/Contracts/Hardware candidates exist; the Simulator has a pinned C++ worker |
+| Default processing technologies | Rust Backend/Contracts/Hardware; native NHSPICE ngspice/XSPICE | Baseline has pinned C++ worker; target NHSPICE not accepted yet |
 | Python | **Only for testing, benchmarking, parity and offline verification tools** | Historical Python runtime paths remain in a pinned release; migration must pass acceptance gates |
 | User interface | Vue 3 + TypeScript + Pinia + Three.js | Web foundation exists |
 | Virtual Digital | E2E: Web → Rust Remote → Rust Hardware → Simulator → Web | Must be accepted against one jointly pinned set of artifacts |
-| Virtual Analog | C++ adapter to a SPICE-compatible engine; prepared for mixed-signal integration | No verified operational analog solver; must not advertise `SUPPORTED` |
+| Virtual Analog | ngspice native adapter; prepared for mixed-signal integration | No verified operational analog solver; must not advertise `SUPPORTED` |
 | Physical Digital | Safety-gated, topology scanning, endpoint resolution, infrastructure routing and real-circuit observations | Physical Hardware/FPGA has not completed full HIL and electrical safety validation |
 | Physical Analog | Future expansion via capabilities, adapters and hardware | Outside the initial Physical Lab scope |
 | Instruments | Logic Analyzer, 2CH Scope, 2CH Generator; ADC/DAC/AFE/SDRAM external to FPGA | FPGA interfaces are currently scaffolds, not qualified instruments |
@@ -46,7 +48,7 @@ The non-negotiable philosophy is:
 6. Keep **electrical safety**, **topology comparison** and **functional assessment** separate.
 7. Execute backend, hardware and simulation workloads on the Mini PC; render 3D in the client's browser; use FPGA for deterministic and timing-critical operations.
 8. Support concurrent sessions with well-defined ownership, leases, recovery and resource release.
-9. Replace **Python in the production execution path** with Rust for Backend/Contracts/Hardware and C++ for Simulator, using compatibility evidence and rollback; continue using Python for tests and benchmarks when appropriate.
+9. Replace **Python in the production execution path** with Rust for Backend/Contracts/Hardware and native NHSPICE for simulation, using compatibility evidence and rollback; continue using Python for tests and benchmarks when appropriate.
 
 ### 1.2 Out of scope for the initial architecture
 
@@ -54,7 +56,7 @@ The non-negotiable philosophy is:
 - Do not execute arbitrary analog circuits through the physical FPGA without independently designed analog routing and protection.
 - Do not treat the instructor's physical breadboard placement as the grading answer.
 - Do not claim that electrical scanning can identify every IC.
-- Do not migrate the C++ Simulator to Rust; **C++ remains the default Simulator language**, with a pinned, verified worker.
+- Reuse ngspice/XSPICE; do not rewrite the solver for language uniformity. Pin and accept the native worker under §7.2.
 - Do not modify UI or Contracts to conceal unimplemented capabilities (for example, advertising an oscilloscope without an actual AFE/ADC).
 
 ### 1.3 Mandatory architectural principles
@@ -63,7 +65,7 @@ The non-negotiable philosophy is:
 - **Observed physical truth.** The wires and components the student actually placed constitute the physical circuit to be executed.
 - **One source of truth per domain.** Frontend, Hardware and Simulator must not each invent independent copies of the schemas.
 - **Contract-first, compatibility-first.** Changes to public schemas/ABIs require an owner, migrations and cross-repository fixtures.
-- **Rust core services + C++ Simulator, Python verification-only.** Do not introduce new Python dependencies into production API handlers, station processes, solver workers or control logic.
+- **Rust core services + NHSPICE, Python verification-only.** Do not introduce new Python dependencies into production API handlers, station processes, solver workers or control logic.
 - **Explicit capabilities.** Unavailable functionality must report `UNAVAILABLE` or a zero-valued capability rather than fabricated measurement samples.
 - **Smallest verified change.** Prefer verifiable increments; do not adopt microservices or new frameworks without a demonstrated need.
 - **Search Before Create → Update Existing → Consolidate When Appropriate → Verify Documentation.** Keep documentation concise and avoid multiple reports for the same problem.
@@ -78,18 +80,18 @@ The non-negotiable philosophy is:
 | [`cirnet-interface`](https://github.com/cirnetlab/cirnet-interface) | Vue Workbench, CircuitGraph editor, Pinia UI state, Three.js, instrument UI, typed SDK consumer | Browser **TypeScript** | Authoritative electrical safety decisions, hardware routing or authoritative server-side simulation |
 | [`cirnet-contracts`](https://github.com/cirnetlab/cirnet-contracts) | Canonical CircuitGraph/Assignment/Physical Lab schemas, catalog, RPC, NCAP, wire protocols, code generation and SDK | **Rust** runtime and generator; generated TS bindings | Business API route registration instead of Remote; station or user management |
 | [`cirnet-hardware`](https://github.com/cirnetlab/cirnet-hardware) | `HardwareStation`, local-only RPC, station lifecycle, safe Stop, FPGA transport/driver, physical protection integration and supervised simulator worker | **Rust** (`tonic`, `tokio`) | User authorization or durable leases/business databases |
-| [`cirnet-simulator`](https://github.com/cirnetlab/cirnet-simulator) | Deterministic simulation engine, digital event model, bounded DC, SPICE adapter boundary and worker protocol | **C++ is the default language**; pinned, supervised and verified worker | Browser access, user permissions, physical FPGA or application database |
+| [`cirnet-nhspice`](https://github.com/cirnetlab/cirnet-nhspice) | Unified ngspice/XSPICE Digital/Analog/Mixed-Signal simulation, native worker, adapter/models/protocol | Pinned supervised verified native worker; transition §7.2 | Browser access, user permissions, physical FPGA or application database |
 | [`cirnet-fpga`](https://github.com/cirnetlab/cirnet-fpga) | RTL, timing, triggers, protected control, FPGA protocol decoder, digital routing controller, instrument/SDRAM interfaces and testbenches | **HDL/RTL** (Verilog/SystemVerilog), not replaced with Rust | Auth, REST, database or business graph compiler |
 
 **Deployment profiles.** Standalone Lab uses Remote's local principals, projects and Lab assignments. For a scope that has completed cutover, Platform provides identity and tenant context, Project owns project revisions and ACLs, and LMS owns academic assignments, submissions and grades. Remote continues to own Lab authorization, leases, technical configuration and experiment evidence. Follow the scoped migration and rollback rules in [Ecosystem §5.1](cirnetlab-architecture-en.md#51-standalone-lab-and-integrated-ownership).
 
 **Interface governance.** The owner publishes the canonical source as a versioned artifact. Consumers use those artifacts at their selected versions. Remote selects the exact versions and digests of the Lab release set.
 
-**Technology note:** Rust is the default for Backend/Contracts/Hardware, **C++ is the default for Simulator**; TypeScript remains on the browser and HDL on the FPGA. The C++ worker must be pinned and verified; Python serves only testing, benchmarking and historical comparison lanes and is not part of new production request processing.
+**Technology note:** Rust Backend/Contracts/Hardware, native ngspice/XSPICE for NHSPICE, browser TypeScript and FPGA HDL. Pin and verify the worker; Python serves testing, benchmarking and historical comparison only, not new production request processing.
 
 ### 2.1 Published baseline versus source candidates
 
-At review time, the ecosystem had a **historical system release lock** and several **source candidates** evolving independently (for example, Rust Remote, Rust Contracts, Rust Hardware, and C++ Simulator). Their presence together on `master` does **not** make them a jointly published system release.
+At review time, the ecosystem had a **historical system release lock** and several **source candidates** evolving independently (for example, Rust Remote, Rust Contracts, Rust Hardware, and the historical C++ Simulator). Their presence together on `master` does **not** make them a jointly published system release.
 
 Every release document must distinguish:
 
@@ -130,10 +132,10 @@ Historical tags must remain available for rollback. CIRNETLAB's newer tag/releas
 │                   │                     │                         │
 │         Virtual execution         Physical execution             │
 │                   ▼                     ▼                         │
-│     cirnet-simulator worker      FPGA host transport              │
-│     C++ engine (default)         (Serial/USB-SPI/USB3)            │
+│     cirnet-nhspice worker      FPGA host transport              │
+│     ngspice + XSPICE (target)         (Serial/USB-SPI/USB3)            │
 │     CNP1/CNP2 pinned worker            │                         │
-│     SPICE adapter (future)             │                         │
+│     native adapter (target)             │                         │
 └────────────────────────────────────────┼──────────────────────────┘
                                          ▼
                                 cirnet-fpga · RTL/HDL
@@ -160,7 +162,7 @@ Historical tags must remain available for rollback. CIRNETLAB's newer tag/releas
 
 ---
 
-## 4. Rust Services + C++ Simulator Technology Standard
+## 4. Rust Services + NHSPICE Technology Standard
 
 ### 4.1 Runtime
 
@@ -171,8 +173,8 @@ Historical tags must remain available for rollback. CIRNETLAB's newer tag/releas
 | Database | Rust + `sqlx` / PostgreSQL | SQLite is limited to development/tests or controlled migration paths |
 | Serialization/validation | Rust `serde` + Contracts canonical schemas | Do not build two incompatible validators |
 | Experiment domain | Typed Rust state machine and immutable plans | Side effects controlled by lifecycle |
-| Virtual Digital | **C++** discrete-event simulator/worker by default | C++ worker pinned by SHA-256, supervised and verified through Hardware Service |
-| Analog | C++ adapter to native SPICE-compatible solver | Return `UNAVAILABLE` until a trustworthy solver exists |
+| Virtual Digital | XSPICE event-driven in native NHSPICE worker | SHA-256 pin, supervision and verification through Hardware |
+| Analog | NHSPICE native ngspice adapter (target) | Return `UNAVAILABLE` until a trustworthy solver exists |
 | FPGA runtime | Synthesized RTL running in FPGA | Rust handles host drivers/transport; it does not replace HDL |
 | Testing & benchmark | Rust tests, TypeScript tests, Python pytest/benchmark | Python is permitted in offline verification, not production runtime |
 
@@ -184,8 +186,8 @@ The crate/dependency names above describe a direction consistent with the existi
 2. Replace an execution path only after obtaining **contract parity, functional parity, error parity, performance evidence and a rollback path**.
 3. Keep historical Python implementations in a separate lane for pinned-release comparisons; never delete artifacts/releases/fixtures needed for verification.
 4. Do not change wire contracts or persisted data merely because the implementation moves to Rust.
-5. Keep the **C++ Simulator** as the long-term default backend under a **hash-pinned worker** with provenance, timeout, safe Stop and compatibility verification; no Rust replacement is required.
-6. Do not run `ngspice` or SPICE from production Python; the C++ Simulator integrates a native solver through a versioned adapter responsible for cancellation, limits, validation and error handling; Rust Hardware supervises its worker process.
+5. Migrate to a hash-pinned native NHSPICE worker; preserve provenance, timeout, safe Stop and compatibility evidence; retain rollback §7.2.
+6. Do not run ngspice/SPICE from production Python; NHSPICE uses a versioned native adapter with cancellation, limits, validation and error mapping; Rust Hardware supervises the worker.
 7. Record `CURRENT`, `TARGET`, `VERIFIED`, `NOT_RUN` and rollback conditions for each migration; unit-test success alone does not establish completion.
 
 ### 4.3 Performance and memory-safety rules
@@ -243,7 +245,7 @@ Incorrect wires placed by students belong to **observed truth**. The system may 
 - Shared logical FPGA control contracts and conformance mappings, verified against the FPGA-owned board interface with Hardware.
 - `ExperimentResult`, `CaptureMetadata`, NCAP v1/v2 and streaming envelopes.
 
-Simulator owns the private worker framing and fixtures with Hardware as its consumer. FPGA owns the board interface and physical frame ABI. Hardware owns the driver and transport integration.
+NHSPICE owns the target private worker framing and fixtures with Hardware as its consumer. FPGA owns the board interface and physical frame ABI. Hardware owns the driver and transport integration.
 
 **Do not collapse versions:** Repository, toolkit, CircuitGraph, Assignment, Hardware RPC, FPGA frame, firmware, SDK, NCAP and selected system release versions are separate domains. Record each separately in a compatibility matrix.
 
@@ -261,7 +263,7 @@ Simulator owns the private worker framing and fixtures with Hardware as its cons
 
 ## 6. Virtual Digital — Mandatory End-to-End Path
 
-This is the **first acceptance priority** for the Rust-services + C++-Simulator architecture. The goal is not merely to pass an isolated simulator test, but to **show real browser results from a chain of mutually compatible processes and artifacts**.
+This is the **first acceptance priority** for the Rust-services + NHSPICE architecture. The goal is not merely to pass an isolated simulator test, but to **show real browser results from a chain of mutually compatible processes and artifacts**.
 
 ### 6.1 Main flow
 
@@ -281,7 +283,7 @@ CIRNET HARDWARE (Rust, local-only gRPC)
   │ VirtualHardwareStation; admission; worker supervision
   │ matching selected simulator protocol and artifact digest
   ▼
-CIRNET SIMULATOR (C++ default; pinned worker artifact)
+CIRNET SIMULATOR (NHSPICE target; pinned worker artifact)
   │ deterministic event execution; bounded samples/cancellation
   ▼
 CIRNET HARDWARE
@@ -336,7 +338,7 @@ A selected E2E set must contain at least:
 | `cirnet-remote` | Rust binary/package SHA-256, source revision, API/WS contract identity |
 | `cirnet-contracts` | Rust crate/source revision, schema fingerprint, SDK artifact digest, RPC descriptor hash |
 | `cirnet-hardware` | Rust service digest, selected RPC version, station profile/capability set |
-| `cirnet-simulator` | C++ worker executable SHA-256, source revision, private worker protocol version |
+| `cirnet-nhspice` | native worker executable SHA-256, source revision, private worker protocol version |
 | `cirnet-fpga` | Source/RTL revision when testing FPGA; Virtual Digital must not require a physical board |
 | System | Release-set identity, test profile, OS, toolchain, selected backend and data fixture |
 
@@ -362,9 +364,11 @@ Do not use dynamic `latest`, branch HEAD, an unpinned executable or manually cop
 Report **Virtual Digital E2E verified** only when all ten gates have passed for the stated artifact set and environment. Record failures and unexecuted or blocked checks against their gates. Browser–API–Hardware–Worker evidence is required for the end-to-end claim.
 
 ---
-## 7. C++ Simulator and Analog Expansion
+## 7. NHSPICE and Analog Expansion
 
 ### 7.1 Target digital engine
+
+The following describes required compatibility semantics and acceptance constraints, not a mandate to reimplement XSPICE's event queue or solver.
 
 ```text
 VirtualExecutionPlan
@@ -395,31 +399,28 @@ Input change at t=0
 - Unsupported models must return an explicit `UNEXECUTABLE`/`UNAVAILABLE` result.
 - Bound event count, sample count, duration, queue depth, CPU/memory and maximum capture independently.
 - Simulated time and wall-clock time are different domains; do not label an event timestamp as a measured FPGA clock.
-- `CNP1/CNP2` are pinned private C++ worker contracts; protocol changes require version handshakes, compatibility tests and explicit migration.
+- `CNP1/CNP2` are pinned private native worker contracts; protocol changes require version handshakes, compatibility tests and explicit migration.
 
-### 7.2 Maintaining and improving the C++ Simulator
+### 7.2 NHSPICE migration, compatibility and retirement gates
 
-The C++ worker is the long-term default Simulator implementation; a migration to Rust is not required. The project should:
+The approved target owner is cirnet-nhspice: integrate upstream ngspice (Analog) and its XSPICE event-driven digital subsystem in one native electronics simulation package, with explicit mixed-signal bridges. Prefer the shared-library C API in a separately supervised native worker and a thin CIRNET adapter, not a new solver rewrite. Preserve the existing private CNP1/CNP2 semantics or introduce a negotiated protocol version and compatible migration; Contracts owns shared public schemas, Hardware supervises workers and Remote selects the release set. Pin upstream source, patches, license exceptions, model libraries, build configuration, binary SHA-256, worker protocol and fixtures. Enforce bounded netlists/models, cancellation, deadlines, process isolation, cleanup, deterministic supported event semantics, typed errors and honest waveform/NCAP output. Unsupported models/states remain explicit.
 
-1. Pin the C++ worker by SHA-256, source revision, protocol version and accepted fixture set.
-2. Extend the C++ worker through its existing contract; when a breaking change is needed, introduce a new protocol version and compatibility adapter.
-3. Run regression/parity fixtures for event ordering, bounded DC, error/status, Stop/cancel, NCAP and resource limits.
-4. Compare C++ workers from different pinned candidates/releases through offline tests; **do not** run multiple workers for one physical experiment.
-5. Measure latency, memory, throughput and stability under identical profiles; Python benchmarking belongs only in the verification lane.
-6. Retain C++ as the selected backend in an approved manifest; preserve older C++ artifacts for rollback.
+**Transition, not an implementation claim.** The observed legacy cirnet-simulator C++20 digital/bounded-DC worker and its tests remain available for existing pinned sets and offline parity/rollback until the new owner passes gates. At the 2026-12-03 inspected revisions NHSPICE has no solver source; Hardware still consumes CNP1/CNP2 and digest-pinned workers; Remote candidate CI still checks out the legacy repository. Do not relabel old evidence as NHSPICE evidence. Integrate ngspice/XSPICE, port or reuse needed adapter/fixtures, verify license and exact artifact build, then migrate Hardware/Remote pins, CI/CD and manifests in compatibility order. Run VD-01–VD-10 with real selected processes plus digital 0/1/X (Z only with explicit rules), event/timing and NCAP parity, bounded DC, analog analytical fixtures, mixed-signal bridges, malformed input, Stop/cancel, timeout, crash/recovery and resource/performance comparisons under equal profiles. Require independently accepted capabilities and rollback on regression. Only after all affected consumers, packaging and release evidence are verified and the owner separately authorizes retirement, archive the old repository and preserve history, old releases and test fixtures; do not delete it. Python remains verification-only in privileged runtime scope.
+
+Transition source evidence: [old worker](https://github.com/cirnetlab/cirnet-simulator/tree/03783133a882dc3a994b48e70019a9574269cda2), [NHSPICE](https://github.com/cirnetlab/cirnet-nhspice/tree/b41ec95dc4dd6b4618352473cc564740cf3d455f), [Hardware](https://github.com/cirnetlab/cirnet-hardware/tree/a03ddc6a95a2df2a32b5111b4f13ab36609ad914), [Remote](https://github.com/cirnetlab/cirnet-remote/tree/4c6fb04b252910a23960f8121cb50850e8274a3e).
 
 ### 7.3 Virtual Analog and Mixed-Signal
 
 ```text
 ValidatedGraph
-  ├── DIGITAL ── C++ discrete-event engine ──┐
-  ├── ANALOG  ── C++ SPICE adapter ───────────┼─→ Unified Result Model
+  ├── DIGITAL ── XSPICE event engine ─────────┐
+  ├── ANALOG  ── ngspice analog solver ───────┼─→ Unified Result Model
   └── MIXED   ── Explicit A/D & D/A bridges ─┘
 ```
 
 - Supporting `SignalDomain` in schemas and UI **does not** automatically enable solver capabilities.
-- A SPICE-compatible engine (for example, `ngspice`) is a **native dependency with its own version, license and digest**, integrated by the C++ Simulator through an appropriate adapter/API and isolated worker.
-- The C++ adapter owns netlist generation, model provenance, parameter bounds, resource/time limits, cleanup, waveform parsing and error mapping.
+- ngspice and its XSPICE subsystem are the upstream native simulation target for NHSPICE, with pinned version/license/digest; adapter uses the C API in an isolated worker.
+- The NHSPICE adapter owns netlist generation, model provenance, parameter bounds, resource/time limits, cleanup, waveform parsing and error mapping.
 - Mixed-signal support requires defined timebases, thresholds, interpolation, convergence, synchronization and anti-oscillation policies; do not substitute a fictitious bridge.
 - Set `virtualAnalog=true` only after a real solver, end-to-end fixtures, exact artifacts and release acceptance are in place.
 - An existing bounded educational DC model **is not equivalent to full analog SPICE**.
@@ -819,6 +820,12 @@ Pinia must not replace the simulator/database/FPGA. Three.js must not create a n
 
 ---
 
+### 13.3 Integrated workbench and packages
+
+Lab is the primary application owned by cirnet-interface: Project Explorer, Graphics 2D/3D, schematic, CircuitGraph, simulation and instrument panels in one workbench. Desktop owns install/update; the base package includes one NHSPICE Digital/Analog/Mixed-Signal package, rendering/schematic/standard models and supported virtual instruments. Unverified capabilities remain UNAVAILABLE even when installed. Embedded, robotics, physical, advanced models and AI/MCP are on-demand. CAD supplies mechanical models/joints/dimensions/mass; IDE supplies editor, build/debug and firmware artifacts; Blocks is drag-and-drop block-based coding; Analyze supplies data/plots; LMS supplies assignments and assessment. Integrate artifacts, panels or independent apps using revisioned EngineeringProject, owner APIs and Extension contracts; do not copy engines. Co-simulation requires signal, units, coordinate frame and time synchronization contracts; NHSPICE does not replace mechanical/MCU engines. Do not flash servo firmware unless the device supports programming.
+
+Shared cirnet-ai runtime uses MCP Host/Clients and domain tool adapters; MCP calls authorized APIs, does not grant authority or replace Safety, Topology, Functional, lease, permit, Stop/quarantine. AI reads/analyzes, edits or runs virtual tasks only with permission and revision validation; physical actions require separate confirmation and domain/hardware gates. Audit tool calls, minimize data, isolate credentials and defend against prompt injection. Optional AI failure must not interrupt normal Lab work. See Ecosystem §2.2 and §12.4.
+
 ## 14. Authentication, Authorization, Assignments, and Data Access
 
 ### 14.1 Authentication and session control
@@ -928,7 +935,7 @@ nginx.service
 postgresql.service
 cirnet-remote.service
 cirnet-hardware.service
-[supervised cirnet-simulator worker processes]
+[supervised cirnet-nhspice worker processes]
 ```
 
 Use systemd hardening/permissions, local-only gRPC, health/readiness, controlled startup order and fail-safe service restart. Do not expose private Hardware RPC to the WAN. Browsers render Three.js on users' devices rather than receiving server-rendered 3D from the Mini PC.
@@ -996,7 +1003,7 @@ Selecting the “right branch” does not replace selecting the right artifact. 
 |---|---|---|
 | Unit/domain | Each repository | Typed errors, state machines, bounded resource behavior and validators |
 | Contract/conformance | Contracts + consumers | Schemas, generated SDK, gRPC descriptors, NCAP and ABI/version compatibility |
-| Worker integration | Hardware + Simulator | Real worker process, digest pin, CNP1/CNP2 or successor, Stop, timeout and corrupt frames |
+| Worker integration | Hardware + NHSPICE | Real worker process, digest pin, CNP1/CNP2 or successor, Stop, timeout and corrupt frames |
 | API/service integration | Remote + Hardware | HTTP/gRPC/DB/WS, ownership/lease, operation identity and capture |
 | Browser E2E | Interface + Remote | Real workbench editing, authorization, Run, results/reconnect and waveform |
 | Physical control simulation | FPGA | RTL tests for reset, watchdog, faults, permit loss and default-open routing |
@@ -1034,10 +1041,10 @@ The stages below **do not** require implementing every abstraction simultaneousl
 | Phase | Goal | Primary owner | Exit gate |
 |---|---|---|---|
 | **A — Virtual Digital contract baseline** | Stabilize the graph, assignment, virtual plan, capabilities, RPC, results and NCAP needed for B, with Rust/TS SDK parity in that scope. | Contracts + Remote + Interface | Generated fixtures, old/new compatibility and exact selected-version tests PASS |
-| **B — Virtual Digital E2E (Rust services + C++ Simulator)** | Web → Rust Remote → Rust Hardware → Worker → Web with digital gates/LED/clock/NCAP | All except physical FPGA | Gates VD-01…VD-10 PASS on a pinned artifact set; no mock at a boundary claimed to be real |
-| **C — Expand and optimize C++ Simulator** | Extend the C++ worker already used in B. Preserve protocols, parity and artifact pins. | Simulator + Hardware | Functional, error, Stop, performance and rollback evidence |
+| **B — Virtual Digital E2E (Rust services + NHSPICE)** | Web → Rust Remote → Rust Hardware → Worker → Web with digital gates/LED/clock/NCAP | All except physical FPGA | Gates VD-01…VD-10 PASS on a pinned artifact set; no mock at a boundary claimed to be real |
+| **C — Migrate to NHSPICE** | Integrate ngspice/XSPICE and adapter; preserve protocol, parity and artifact pins | NHSPICE + Hardware | Functional, error, Stop, performance and rollback evidence |
 | **D — Virtual Instruments** | **Virtual** Logic Analyzer, generator/scope with accurate capabilities | Simulator + Interface + Contracts | Typed samples, bounded captures, UI and E2E tests |
-| **E — Virtual Analog** | C++ SPICE adapter + native solver, analog waveforms and mixed bridges when ready | Simulator + Contracts | Real analog solver fixtures and licensing/provenance; no capability overclaim |
+| **E — Virtual Analog** | NHSPICE adapter + ngspice solver, analog waveforms and mixed bridges when ready | NHSPICE + Contracts | Real analog solver fixtures and licensing/provenance; no capability overclaim |
 | **F — Edge multi-user qualification** | Extend the baseline admission, scheduler and Linux coverage exercised in B to the target edge deployment and load. | Remote + Hardware | Load of 30–50 connected clients, recovery and safe Stop in the virtual lane |
 | **G — FPGA Emulator & EP4CE6** | FPGA protocol emulator, RTL control and small digital resources | FPGA + Hardware | CRC/timeout/Stop/RTL parity; physical power stays unavailable without board evidence |
 | **H — Physical Safety & Discovery** | Breadboard PCB/scan matrix/protected drive, HYBRID resolver, physical endpoint bindings | FPGA + Hardware + Contracts + Remote | Board HIL demonstrates SAFE/INDETERMINATE, fault cutoff and observed-physical routing |
@@ -1045,7 +1052,7 @@ The stages below **do not** require implementing every abstraction simultaneousl
 | **J — EP4CE10 Instruments & Scale** | SDRAM, Logic Analyzer, 2CH Generator, 2CH Scope, CDC/AFE calibration, multi-user queue | FPGA + Hardware + Remote | Actual sample/trigger/timing/electrical evidence and resource/load gates |
 | **K — Future Physical Analog** | Analog routing/protection/physical compiler adapters | Hardware + FPGA + Contracts | Only after analog electrical safety design and measured HIL |
 
-**First acceptance milestone:** Stabilize the contracts needed for B and deliver the real C++ Virtual Digital slice with §6.5 evidence, including resource bounds and the target OS for each claim. C, D, E and F expand that baseline according to their own acceptance gates. Physical work follows its own prerequisites, from protocol/board preparation (G) through protection and discovery (H) to Physical Digital (I) and instrument scale (J). Virtual Analog (E) can proceed independently of that physical path. Physical Run requires the relevant safety hardware, endpoint contracts and verified station profile.
+**First acceptance milestone:** Stabilize the contracts needed for B and deliver the real Virtual Digital slice with §6.5 evidence, including resource bounds and the target OS for each claim. C, D, E and F expand that baseline according to their own acceptance gates. Physical work follows its own prerequisites, from protocol/board preparation (G) through protection and discovery (H) to Physical Digital (I) and instrument scale (J). Virtual Analog (E) can proceed independently of that physical path. Physical Run requires the relevant safety hardware, endpoint contracts and verified station profile.
 
 ### 20.1 Most important teaching acceptance scenario
 
@@ -1072,7 +1079,7 @@ This is the **core acceptance scenario** for Lab-First. If the system uses a MUX
 | Compiler automatically repairs student wiring | Destroys the learning objective | Infrastructure-only plan; negative fixtures proving no automatic rewiring |
 | Software announces SAFE without interlocks | Electrical hazard | Independent hardware envelope, HIL-measured cutoffs, capability unavailable until verified |
 | Unit tests or Windows-only tests treated as production PASS | Regression on Linux deployment | Exact-artifact E2E and Linux target/load acceptance |
-| C++ Simulator upgrades change timing/error behavior | Incorrect educational results | Regression/parity, pinned workers, staged upgrades and explicit rollback |
+| NHSPICE upgrades change timing/error behavior | Incorrect educational results | Regression/parity, pinned workers, staged upgrades and explicit rollback |
 | Virtual Analog advertised before SPICE works | Misleading expectations | `virtualAnalog=false`, `ANALOG_UNAVAILABLE`, actual solver tests |
 | SDK/Contracts/worker mismatch | Crash or corrupted data | Artifact/digest pinning, handshakes, conformance matrix and fail-at-startup |
 | Multi-user physical contention | Route conflicts and electrical danger | Leases, single execution slot, FIFO, interlocks and quarantine after uncertain cleanup |
@@ -1090,11 +1097,11 @@ This is the **core acceptance scenario** for Lab-First. If the system uses a MUX
 
 **Consequence:** Require independent hardware interlocks and `SafetyVerificationResult`; do not merge correctness checks into execution admission.
 
-### ADR-CIRNET-002 — Rust core services and C++ Simulator
+### ADR-CIRNET-002 — Rust core services and NHSPICE
 
-**Decision:** Rust is the default for Backend, Hardware and Contracts runtime; **C++ is the default for Simulator**. TypeScript serves Web, HDL serves FPGA and Python is reserved for testing/benchmarking. The pinned, supervised C++ worker remains the official primary implementation.
+**Decision:** Rust Backend/Hardware/Contracts; native NHSPICE ngspice/XSPICE is the target simulation owner; TypeScript Web, HDL FPGA, Python verification. Keep the old worker in pinned sets until §7.2 migration acceptance.
 
-**Consequence:** C++ Simulator upgrades must not silently change public behavior or erase historical releases; parity measurements and rollback are required.
+**Consequence:** NHSPICE upgrades must not silently change public behavior or erase historical releases; parity measurements and rollback are required.
 
 ### ADR-CIRNET-003 — CircuitGraph versus DetectedTopologyGraph
 
@@ -1148,14 +1155,14 @@ This is the **core acceptance scenario** for Lab-First. If the system uses a MUX
 
 ## 23. Canonical Documentation and Cross-Repository Update Process
 
-The [toolkit architecture policy](../../en/policies/architecture.md) uses this EN/VI pair for Lab execution and electrical safety. The [Ecosystem Architecture](cirnetlab-architecture-en.md) governs Organization boundaries and cross-domain integration. Owner documentation links to the applicable authority and records the contract or artifact revision it implements.
+The [toolkit architecture policy](https://github.com/cirnetlab/cirnet-rules/blob/master/en/policies/architecture.md) uses this EN/VI pair for Lab execution and electrical safety. The [Ecosystem Architecture](cirnetlab-architecture-en.md) governs Organization boundaries and cross-domain integration. Owner documentation links to the applicable authority and records the contract or artifact revision it implements.
 
 - Lab architecture: this document and the paired [Vietnamese edition](cirnet-architecture-lab-first-vi.md).
 - Implementation/API/system release authority: `cirnet-remote`.
 - Canonical schemas/SDK/RPC/NCAP: `cirnet-contracts`.
 - Browser UI: `cirnet-interface`.
 - Runtime stations/transport: `cirnet-hardware`.
-- Workers/models: `cirnet-simulator`.
+- Worker/models: `cirnet-nhspice`.
 - Board/RTL/timing/bench: `cirnet-fpga`.
 
 For cross-repository changes:
@@ -1179,7 +1186,7 @@ Prefer updating existing documentation. Do not create `architecture-final.md`, `
 
 This document standardizes **design decisions**; it does not itself prove that the product is complete. The following items remain `OPEN / TBD / NOT_RUN` until supported by evidence:
 
-1. **Default C++ Simulator:** Needs artifact-pinned E2E acceptance covering Digital/DC, cancellation and benchmarks of the selected release set.
+1. **Default NHSPICE:** Needs artifact-pinned E2E acceptance covering Digital/DC, cancellation and benchmarks of the selected release set.
 2. **Virtual Analog:** Native SPICE solver has not been qualified in the selected runtime; model licensing, adaptation and E2E remain open.
 3. **Physical station:** Needs board schematics, voltage/current profiles, eFuse/current sensing/fast cutoff, protected drive and actual hardware validation.
 4. **Automatic Topology Discovery:** Needs PCB node maps, scan front-end and real measurements; universal identification of every IC is not realistic.
@@ -1193,7 +1200,7 @@ This document standardizes **design decisions**; it does not itself prove that t
 - Architectural decisions are reflected in Contracts and each owning repository.
 - A **Virtual Digital E2E vertical slice** passes with a real browser and selected real processes, pinned artifacts and tested rollback.
 - Every hardware capability has evidence of the appropriate type, with no mixing of **Safety/Topology/Functional** outcomes.
-- Rust is the verified default for Backend/Contracts/Hardware; C++ Simulator is the default and must be pinned and verified against the selected release set.
+- Rust is the verified default for Backend/Contracts/Hardware; NHSPICE is the target owner and its worker must be pinned and verified against the selected release set.
 - Python is absent from new production execution paths, except for isolated historical reference lanes used for verification.
 - EN/VI documentation and release notes do not contradict each other regarding capabilities or provenance.
 
@@ -1201,9 +1208,9 @@ This document standardizes **design decisions**; it does not itself prove that t
 
 ## 25. Summary of Development Priorities
 
-Deliver the contract-driven Virtual Digital slice with a pinned C++ worker first. Use §20 for the separate Simulator, analog, load and physical milestones. Each capability is enabled within the scope of its verified evidence.
+Deliver the contract-driven Virtual Digital slice with a pinned native worker first. Use §20 for the separate Simulator, analog, load and physical milestones. Each capability is enabled within the scope of its verified evidence.
 
-> **Conclusion:** **CIRNET Lab-First** is the architecture shared by six repositories, built around Rust core services and **C++ as the default Simulator**, unified contracts, virtual-to-physical operation and safe experimentation. Virtual Digital E2E is the first verification milestone. When moving to real circuits, the system routes only **protected measurement/control infrastructure** to verified endpoints on **the student's actual circuit**; it **must not repair student wiring using FPGA routing**. Real measured behavior, rather than software-corrected outputs, provides the basis for learning assessment.
+> **Conclusion:** **CIRNET Lab-First** is the architecture shared by six repositories, built around Rust core services and **NHSPICE as the target simulation owner**, unified contracts, virtual-to-physical operation and safe experimentation. Virtual Digital E2E is the first verification milestone. When moving to real circuits, the system routes only **protected measurement/control infrastructure** to verified endpoints on **the student's actual circuit**; it **must not repair student wiring using FPGA routing**. Real measured behavior, rather than software-corrected outputs, provides the basis for learning assessment.
 
 ---
 
@@ -1230,5 +1237,5 @@ Deliver the contract-driven Virtual Digital slice with a pinned C++ worker first
 
 - **Primary content source:** `cirnet-Remote_Architecture_Lab-First.md`, supplied by the user (the earlier Lab-First proposal before Organization-wide standardization).
 - **Repository status verification source:** `master` branches of six `cirnetlab` repositories reviewed on 2026-11-15, especially `cirnet-remote/docs/en/architecture/lab-first-v3-1.md`, `system.md` and `native-migration-status.md`; and README/architecture documents of Interface, Contracts, Hardware, Simulator and FPGA.
-- **Deliberate differences from the old proposal:** Removed the former product name and any version suffix from the architecture name; migrated Backend/Contracts/Hardware from Python to Rust while keeping C++ as the default Simulator language; Virtual Analog is not yet VERIFIED; added observed endpoint resolution and prohibited the Physical Compiler from repairing student wiring; required artifact-pinned, real Virtual Digital E2E.
+- **Deliberate differences from the old proposal:** Removed the former product name and any version suffix from the architecture name; migrated Backend/Contracts/Hardware from Python to Rust while selecting native NHSPICE as the target simulation owner in the 2026-12-03 revision; Virtual Analog is not yet VERIFIED; added observed endpoint resolution and prohibited the Physical Compiler from repairing student wiring; required artifact-pinned, real Virtual Digital E2E.
 - **No automatic changes:** Source repositories, CI, bitstreams, releases, schemas, SDK artifacts and deployed Mini PC installations are not modified by this document. It establishes development direction and acceptance criteria; implementation requires separate PRs, tests and releases in the relevant owning repositories.

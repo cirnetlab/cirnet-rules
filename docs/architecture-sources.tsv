@@ -1,9 +1,10 @@
 # Source checkout revision: c00b282dd606dd887e460449fb80da9c4aa4c5c6
-# Revision identifies the original snapshot preserved in Git. Digests below identify the reviewed files at the listed paths.
+# Original checkout revision above retains historical/FPGA provenance. Ecosystem and Lab-First updated by owner-approved DEC-007 on 2026-12-03.
+# Four revised canonical documents synchronized from cirnet-context commit 6f1eae8d529ab38e0d6409abafc6c6c02b803fc1. Digests below identify the current reviewed file bytes.
 # source	language	path	sha256
-ecosystem	en	docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-en.md	702207c33c27f36153982fa7f34f11e6aa0d39cae1dcca628ca4d1319b059d9e
-ecosystem	vi	docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-vi.md	e74d706b3e7f83e7d75574d5ff93703314608bc5bed78e442beb6737a47308d0
-lab-first	en	docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md	d92159c163ad25fc69adafca6fa297df1df876f62ec5d346c03feee79edee1f0
-lab-first	vi	docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md	ebf96122d8caa64e60f0bf3c50244f1f0a4243c84dc6852ea31ce53018752fc7
+ecosystem	en	docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-en.md	81e95f8cbd9337b264a86452e81db6b950f3a3eaf5dc38f005968c3053e9e8e7
+ecosystem	vi	docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-vi.md	363c2ef2f9fd7cf7fc547e8bbd05c4ae1c565377bf8835912610573397b2c92b
+lab-first	en	docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md	2f377927864d9b66ae7123ede466f869fff02c6a93d5df44d19b0a60f5d90777
+lab-first	vi	docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md	a2d627144de0ea2e9d9294926a85bda5b064e476c8777ae72a0de6d50baf0c29
 fpga	en	docs/cirnetlab-FPGA-architecture-en.md	3f15048d03ec10c9baac15419c24feb70ed0bc9ce0635a07ed9a560007d0db4b
 fpga	vi	docs/cirnetlab-FPGA-architecture-vi.md	17c0efafdb45704c1a3b5d025bea575db37b1c0a4175adb31f3c40d38d2df119

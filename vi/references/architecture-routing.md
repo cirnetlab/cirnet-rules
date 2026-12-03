@@ -20,13 +20,17 @@ khi tác vụ vượt một trong các ranh giới đó. Mũi tên chỉ chiều
 | Repository | Kiến trúc | Phạm vi trách nhiệm | Giao diện và artifact sở hữu | Trao đổi trực tiếp | Ranh giới cần bảo vệ |
 | --- | --- | --- | --- | --- | --- |
 | `cirnet_web` | `ecosystem` | Trang công khai | Site tĩnh, nội dung đã duyệt, demo có nhãn | Bên xuất bản được duyệt → người đọc công khai | Giữ dữ liệu học viên riêng tư, đáp án giảng viên, bí mật và điều khiển Lab ngoài site. |
-| `cirnet-interface` | `ecosystem`, `lab-first` | Bàn làm việc Lab | Trình sửa CircuitGraph, breadboard Three.js, bảng thiết bị đo, client Lab có kiểu | Contracts và Remote → Interface → Studio và người dùng Lab | Kết nối theo ngữ nghĩa đồ thị. Remote và Hardware cấp quyền thao tác và truy cập FPGA. |
-| `cirnet-studio` | `ecosystem` | Tổ hợp không gian làm việc kỹ thuật | Shell, điều hướng, duyệt dự án, bố trí công cụ | Project, Interface, IDE và Analyze → Studio | Tích hợp công cụ của bên sở hữu. Interface, IDE, Numerics và LMS giữ engine và logic miền của mình. |
+| `cirnet-interface` | `ecosystem`, `lab-first` | Lab Workbench trung tâm | Project Explorer, Graphics 2D/3D, Schematic, CircuitGraph, simulation/instrument panels | Project và ứng dụng chủ miền ↔ Lab qua contract; Remote thực thi Lab | Graph sở hữu kết nối; Remote/Hardware cấp quyền; không tự sao chép engine. |
+| `cirnet-cad` | `ecosystem` | Thiết kế cơ khí | Geometry, joint, kích thước, khối lượng và model có revision | CAD → EngineeringProject → Lab/Robotics | Không cấp quyền an toàn chuyển động; giữ owner cơ khí. |
+| `cirnet-graphics-2d` | `ecosystem` | Render 2D dùng chung | Thư viện render, version và fixture | Lab/CAD và ứng dụng tương thích dùng package | Không sở hữu connectivity hoặc geometry gốc. |
+| `cirnet-graphics-3d` | `ecosystem` | Render 3D dùng chung | Thư viện scene/render, version và fixture | Lab/CAD và ứng dụng tương thích dùng package | Không sở hữu connectivity hoặc thiết kế cơ khí. |
+| `cirnet-schematic` | `ecosystem` | Editor schematic dùng chung | Component editor có version, API định kiểu | Lab dùng schematic qua contract | Không tự cấp an toàn điện hoặc nhân đôi ngữ nghĩa mạch. |
+| `cirnet-models-library` | `ecosystem` | Thư viện model kỹ thuật | Catalog, model, license, revision và provenance | Model package → Lab/CAD/NHSPICE và consumer tương thích | Không công bố capability chưa nghiệm thu. |
 | `cirnet-ide` | `ecosystem` | UI sửa mã và làm việc với thiết bị | Trình sửa, UI LSP/debug, terminal, serial monitor, lệnh có kiểu | Blocks hoặc Project → IDE → Toolchains và Devices | Gọi môi trường build đã ghim và adapter thiết bị được phép. Toolchains sở hữu thiết lập compiler. |
-| `cirnet-blocks` | `ecosystem` | Lập trình trực quan | AST/IR khối, kiểm tra kiểu, xuất mã, ánh xạ lỗi | Blocks → IDE, Project và Toolchains | Xuất mã không cấp quyền nạp firmware hay thực thi đặc quyền. |
+| `cirnet-blocks` | `ecosystem` | Lập trình kéo thả ghép nối khối | Editor, AST/IR, kiểm tra kiểu, xuất mã tùy chọn, ánh xạ lỗi | Blocks ↔ Project/IDE/Toolchains qua API | Không tự cấp quyền flash hay thực thi đặc quyền. |
 | `cirnet-analyze` | `ecosystem` | Trải nghiệm phân tích | Notebook, đồ thị, job tái lập và phép đo dẫn xuất | Remote, Simulator hoặc IoT cùng Numerics → Analyze → Project | Giữ nguyên bằng chứng thô, đơn vị và nguồn gốc. Numerics sở hữu nhân tính toán dùng chung. |
 | `cirnet-learn` | `ecosystem` | Trải nghiệm học tập | UI bài học, phản hồi và tiến độ | LMS → Learn, cùng liên kết đến Project và Lab | LMS sở hữu sổ điểm, rubric và quyết định học vụ. Giới hạn nội dung được phép tiết lộ. |
-| `cirnet-desktop` | `ecosystem` | Host native | Shell đã ký, bridge tệp/USB/serial theo phạm vi, cập nhật và offline | Interface, Studio hoặc IDE ↔ bridge Desktop có giới hạn | Giới hạn quyền native theo thao tác. Ứng dụng sở hữu giữ logic nghiệp vụ. |
+| `cirnet-desktop` | `ecosystem` | Quản lý ứng dụng/package/cập nhật | Manifest, dependency, chữ ký/hash, staging, rollback, bridge native có giới hạn | Desktop cài/mở Lab và ứng dụng; Extensions cung cấp contract package | Không tự cấp quyền native/physical, không nhân đôi engine. |
 | `cirnet-app` | `ecosystem` | Trải nghiệm di động và máy tính bảng | Client di động, thông báo, cache offline giới hạn | LMS, Project và IoT → App | Xác minh khả năng di động. Thao tác thiết bị và an toàn thuộc bên sở hữu. |
 
 ## Nền tảng và giáo dục
@@ -45,10 +49,9 @@ khi tác vụ vượt một trong các ranh giới đó. Mũi tên chỉ chiều
 | Repository | Kiến trúc | Phạm vi trách nhiệm | Giao diện và artifact sở hữu | Trao đổi trực tiếp | Ranh giới cần bảo vệ |
 | --- | --- | --- | --- | --- | --- |
 | `cirnet-remote` | `ecosystem`, `lab-first` | Điều phối Lab | API/WS có phân quyền, thí nghiệm, kế hoạch, lease, sự kiện thao tác, metadata bản ghi đo, bộ phát hành Lab | Interface → Remote → Hardware. Remote → client được cấp quyền. | Kiểm quyền thao tác Lab, lease và nội dung tiết lộ. Hardware sở hữu driver, LMS sở hữu điểm, Platform sở hữu định danh chung sau chuyển giao. |
-| `cirnet-hardware` | `ecosystem`, `lab-first` | HardwareStation ảo và vật lý | RPC Rust riêng, giám sát worker, khả năng, Stop an toàn, bảo vệ trạm và truyền tải | Remote → Hardware → Simulator hoặc FPGA. Hardware → Remote trạng thái và bản ghi đo. | Giữ RPC trạm ở vùng riêng và cưỡng chế bảo vệ tại chỗ. Xác nhận trạng thái an toàn hoặc cách ly. |
-| `cirnet-simulator` | `ecosystem`, `lab-first` | Mô phỏng điện tử | Worker C++ mặc định cho số và DC có giới hạn, giao thức riêng, adapter SPICE và kết quả mô phỏng | Hardware → worker Simulator đã ghim → Hardware. Gói SPICE native tùy chọn → Simulator. | Giới hạn thực thi và gắn nhãn mô phỏng. Thao tác FPGA vật lý và quyền người dùng thuộc bên khác. |
+| `cirnet-hardware` | `ecosystem`, `lab-first` | HardwareStation ảo và vật lý | RPC Rust riêng, giám sát worker, khả năng, Stop an toàn, bảo vệ trạm và truyền tải | Remote → Hardware → worker mô phỏng đã chọn hoặc FPGA. Hardware → Remote trạng thái và bản ghi đo. | Giữ RPC trạm ở vùng riêng và cưỡng chế bảo vệ tại chỗ. Xác nhận trạng thái an toàn hoặc cách ly. |
 | `cirnet-embedded-hardware` | `ecosystem`, `lab-first`, `fpga` | RTL và vận hành bo trạm Lab | Định tuyến bảo vệ, timing, trigger/capture, SDRAM/CDC, ICD, bitstream và artifact timing/HIL | Driver Hardware ↔ FPGA. FPGA cung cấp artifact bo đã xác minh. | Giữ điều khiển Lab tin cậy, bảo vệ tại chỗ và chỉ định tuyến hạ tầng. API Web, IAM và lịch thuộc bên khác. |
-| `cirnet-nhspice` | `ecosystem` | Đóng gói SPICE native có điều kiện | Build/patch và gói ghim độc lập, nguồn gốc model/giấy phép và bằng chứng tương thích | Gói tùy chọn → Simulator | Simulator sở hữu giao thức worker, adapter và việc thực thi. Xác nhận quyết định đóng gói và đặt tên trước khi sửa. |
+| `cirnet-nhspice` | `ecosystem`, `lab-first` | Owner mô phỏng điện tử đích | ngspice/XSPICE, worker/adapter native, Digital/Analog/Mixed-Signal, model/license/provenance | Hardware giám sát worker pin; Remote chọn release set; Contracts sở hữu schema công khai | Giữ tương thích worker cũ và rollback đến khi qua cổng Lab-First §7.2; không cấp quyền vật lý. |
 
 ## Công cụ phát triển, tính toán và mở rộng
 
@@ -57,7 +60,7 @@ khi tác vụ vượt một trong các ranh giới đó. Mũi tên chỉ chiều
 | `cirnet-cli` | `ecosystem` | Trải nghiệm dòng lệnh | Lệnh và binary có phiên bản | CLI → API Project, Toolchains, Devices và Lab tùy tác vụ | Gọi API của miền. Gọi lệnh không làm phát sinh quyền thiết bị hoặc Lab. |
 | `cirnet-toolchains` | `ecosystem` | Môi trường build đã ghim | Registry compiler/SDK, adapter/spec build, manifest, đầu ra và log | IDE và CLI với nguồn và profile Devices → Toolchains → artifact build | Giới hạn và cô lập build nguồn chưa tin cậy. Nạp firmware cần quyền thiết bị riêng. |
 | `cirnet-devices` | `ecosystem` | Loại thiết bị đích, profile bo và adapter | Danh mục bo, khả năng chân/nguồn, adapter nạp/debug | Profile Devices → Toolchains. IDE và CLI → thao tác Devices. | Kiểm quyền theo thiết bị đích và thao tác. IoT sở hữu các thiết bị trong fleet. Remote sở hữu lease Lab và Hardware sở hữu bảo vệ trạm. |
-| `cirnet-numerics` | `ecosystem` | Nhân tính toán khoa học dùng chung | API thư viện, đại số tuyến tính, FFT, thống kê, ODE, độ chính xác và benchmark | Numerics → Analyze, Robotics và job tương thích | Analyze sở hữu trải nghiệm. Simulator sở hữu ngữ nghĩa mạch điện tử. Bảo toàn đơn vị và độ chính xác. |
+| `cirnet-numerics` | `ecosystem` | Nhân tính toán khoa học dùng chung | API thư viện, đại số tuyến tính, FFT, thống kê, ODE, độ chính xác và benchmark | Numerics → Analyze, Robotics và job tương thích | Analyze sở hữu trải nghiệm. NHSPICE sở hữu ngữ nghĩa mạch điện tử đích. Bảo toàn đơn vị và độ chính xác. |
 | `cirnet-integrations` | `ecosystem` | Adapter nhà cung cấp ngoài | Connector LMS, Git, EDA, dữ liệu có phiên bản và fixture tương thích | Nhà cung cấp ngoài ↔ Integrations ↔ miền CIRNET tương ứng | Giới hạn thông tin xác thực connector và đồng bộ. Miền nội bộ giữ thẩm quyền. |
 | `cirnet-extensions` | `ecosystem` | Hợp đồng host và vòng đời tiện ích mở rộng | SDK/ABI, manifest, kiểm gói, chính sách tin cậy, khả năng và sandbox | Người phát hành tiện ích → Extensions → ứng dụng host hỗ trợ | Cưỡng chế quyền tường minh và cách ly. Dịch vụ được bảo vệ giữ thẩm quyền phê duyệt. |
 
@@ -65,10 +68,10 @@ khi tác vụ vượt một trong các ranh giới đó. Mũi tên chỉ chiều
 
 | Repository | Kiến trúc | Phạm vi trách nhiệm | Giao diện và artifact sở hữu | Trao đổi trực tiếp | Ranh giới cần bảo vệ |
 | --- | --- | --- | --- | --- | --- |
-| `cirnet-robotics` | `ecosystem` | Mô hình hóa và điều khiển robot | Model, động học, hợp đồng chuyển động/điều khiển và thí nghiệm, adapter mô phỏng | Numerics và Devices → Robotics → Studio hoặc thiết bị đích được phép | Yêu cầu an toàn chuyển động độc lập. Numerics sở hữu nhân dùng chung và Toolchains sở hữu build. |
+| `cirnet-robotics` | `ecosystem` | Mô hình hóa và điều khiển robot | Model, động học, hợp đồng chuyển động/điều khiển và thí nghiệm, adapter mô phỏng | Numerics và Devices → Robotics → Lab hoặc thiết bị đích được phép | Yêu cầu an toàn chuyển động độc lập. Numerics sở hữu nhân dùng chung và Toolchains sở hữu build. |
 | `cirnet-iot` | `ecosystem` | Instance thiết bị và đội thiết bị được quản lý | Cấp phát, vòng đời thông tin xác thực, twin, telemetry, API lệnh và cảnh báo | Thiết bị đã ghi danh ↔ IoT → client App và Analyze được phép | Kiểm lệnh theo tenant và thông tin xác thực. Devices sở hữu danh mục và Hardware sở hữu trạm Lab được bảo vệ. |
 | `cirnet-silicon` | `ecosystem` | Luồng ASIC giáo dục | RTL sang ASIC, luồng tổng hợp/STA/EDA/PDK và artifact thiết kế đã xác minh | Project và Toolchains đã ghim → Silicon → tham chiếu của Analyze hoặc LMS | Bảo vệ giấy phép PDK và bằng chứng sign-off. FPGA sở hữu RTL điều khiển Lab. |
-| `cirnet-ai` | `ecosystem` | Trợ giảng và hỗ trợ kỹ thuật mang tính tư vấn | Truy xuất theo quyền, đề xuất, giải thích và dữ liệu audit | Nguồn miền được cấp quyền → AI → người hoặc client rà soát | Quyền chấm điểm, nạp firmware, cấp nguồn và định tuyến thuộc bên sở hữu. Giới hạn truy xuất theo chủ thể và tài nguyên. |
+| `cirnet-ai` | `ecosystem` | AI Agent runtime và MCP dùng chung | Model adapter, MCP Host/Clients, tool discovery, audit | MCP tool adapter của chủ miền ↔ AI qua API được cấp quyền | Không tự cấp quyền điểm, flash, power, route hoặc an toàn. |
 
 Ecosystem §3 còn giao nhiệm vụ tổ chức cho `cirnet-rules` về chỉ dẫn và phân
 phối agent và kiến trúc chuẩn, `about-cirnetlab` về lưu trữ độc lập, và
@@ -87,4 +90,4 @@ hợp đồng tài sản Three.js và quyết định nghiệm thu sản phẩm.
 cho việc chọn đối tượng, chỉnh sửa và lưu trạng thái trong workbench tương tác.
 
 <!-- source: en/references/architecture-routing.md -->
-<!-- source-sha256: 97e48105438b0463d2114be551b08bebd3bf15f597e74d66bb54b7df039d9d3a -->
+<!-- source-sha256: a5f57f573bd4e3d074a5a322105b37eb639e65d03bc39e2339615d67a94d2d2f -->

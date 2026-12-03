@@ -27,13 +27,10 @@ report actual results and limits.
 
 ## Development priority
 
-`LAB_FIRST_PRIMARY` is the default. Prioritize `cirnet-interface`, `cirnet-remote`,
-`cirnet-contracts`, `cirnet-hardware`, `cirnet-simulator` and `cirnet-embedded-hardware`.
-First prove the real path Web → Rust Remote → Rust Hardware → C++ Simulator →
-Web. Within the platform's production scope, use Rust for Backend, Contracts
-runtime and Hardware, C++ for the default Simulator, TypeScript for Web and
-Verilog/SystemVerilog for FPGA. Use Python for testing, benchmarks and isolated
-historical verification.
+The approved target retains the eight principles in Ecosystem §2.2.
+`LAB_FIRST_PRIMARY` is the default. Prioritize `cirnet-interface`, `cirnet-remote`, `cirnet-contracts`, `cirnet-hardware`, `cirnet-nhspice` and `cirnet-embedded-hardware` (the historical FPGA architecture identifier is cirnet-fpga).
+First prove the real path Web → Rust Remote → Rust Hardware → selected native simulation worker → Web. NHSPICE is the target owner with ngspice/XSPICE and a thin supervised worker/adapter. Existing pinned C++ worker sets remain valid only within their verified scope; retain old source, fixtures and rollback until the migration gates in Lab-First §7.2 pass. Never assume that a target document changes runtime or permits deletion.
+Use Rust for Backend, Contracts runtime and Hardware, native C/C++ integration for ngspice/XSPICE, TypeScript for Web and Verilog/SystemVerilog for FPGA. Use Python for testing, benchmarks and isolated historical verification.
 
 - Integrate through owner-published contracts and exact artifact pins. Verify
   compatibility and provenance across the selected set. Keep the
@@ -46,7 +43,7 @@ historical verification.
   Never substitute fabricated readings or outcomes.
 - Use [Lab-First §19 testing responsibilities](../../docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md#19-verification-strategy-and-definition-of-done).
   Remote owns authorization, planning and operation lifecycle checks. Hardware
-  and Simulator verify real worker Stop and negative paths. Remote, Hardware
+  and the selected simulation owner verify real worker Stop and negative paths. Remote, Hardware
   and FPGA verify observed bindings and infrastructure-only routing at their
   boundaries. Hardware and FPGA need board HIL and owner approval for physical
   operation. A static check covers only documentation or source properties.
@@ -58,7 +55,7 @@ the real execution chain, Stop/cancellation, negative tests and exact artifact
 provenance. Record the evidenced scope and limits. This is a development gate.
 Record each VD result separately against §6.5 and the selected artifacts.
 Use `LAB_FIRST_PRIMARY` for the currently inspected product set.
-Independent IDE, LMS, Studio, scientific or other Ecosystem work may proceed
+Independent CAD, IDE, Blocks, LMS, scientific and AI integration work may proceed
 within its own bounds while Lab-First remains primary, provided it keeps the
 Lab path intact, respects existing owners and preserves one authority per domain.
 
@@ -75,9 +72,7 @@ archive with its own provenance.
 The EN/VI Ecosystem and Lab-First pairs under `docs/tai-lieu-kien-tuc-he-thong/`
 are canonical for this toolkit. See the [source revision and checksums](../../docs/architecture-sources.tsv).
 Preserve the four same-named EN/VI variants
-found under `docs/tai-lieu-kien-tuc-chuyen-biet/` in the source checkout. The
-variants share core decisions and record different levels of specification.
-Use the canonical policy for routing and refer proposed changes to the owners.
+found under `docs/tai-lieu-kien-tuc-chuyen-biet/` in the source checkout. These variants are historical source material; do not apply superseded simulation ownership or workspace composition from them. Retain their unique safety, migration and evidence detail where compatible. Use the current canonical policy for routing and refer conflicts to the owners.
 
 | Decision | Canonical system copy | Specialist copy |
 | --- | --- | --- |
