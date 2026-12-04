@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module (Join-Path $repo 'scripts/shared/Bundle.psm1') -Force
+Import-Module (Join-Path $repo 'scripts/continuity/Repository.psm1')
 
 $target = Resolve-CirnetPath -Root $repo -Relative 'target'
 $fixture = Resolve-CirnetPath -Root $target -Relative ('changed-docs-test-' + [guid]::NewGuid().ToString('N'))
@@ -38,6 +39,55 @@ function Invoke-Bridge([string]$Base, [int]$ExpectedCode, [int]$GitTimeoutSecond
     $output
 }
 
+function Assert-OwnedStopped {
+    $child = Get-Process -Id ([int][IO.File]::ReadAllText($env:CIRNET_FIXTURE_GIT_PID)) -ErrorAction SilentlyContinue
+    if ($null -ne $child) {
+        try { if (-not $child.WaitForExit(500)) { throw 'An owned Git fixture was still running.' } }
+        finally { $child.Dispose() }
+    }
+}
+
+function Assert-ConsumerFailure([scriptblock]$Action, [string]$Reason, [int]$Bound) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $failure = try { & $Action | Out-Null; '' } catch { $_.Exception.Message }
+    if ($failure -notlike "*$Reason*" -or $clock.Elapsed.TotalSeconds -gt $Bound) {
+        throw "Expected Git failure '$Reason' within $Bound seconds. Received '$failure' after $($clock.Elapsed)."
+    }
+}
+
+function Assert-PackageGitLifetime([string]$Bin) {
+    $package = Join-Path $repo 'scripts/package.ps1'
+    $destination = Join-Path $Bin 'incomplete.zip'
+    $plan = { & $package -Source $fixture -Output $destination -AllowDirty -Apply }
+    $otherInfo = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+    foreach ($arg in @('-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 90')) {
+        $otherInfo.ArgumentList.Add($arg)
+    }
+    $otherInfo.UseShellExecute = $false
+    $other = [Diagnostics.Process]::Start($otherInfo)
+    try {
+        $env:CIRNET_FIXTURE_GIT_COMMAND = 'rev-parse'
+        foreach ($case in @(
+            @{ Mode = 'nonzero'; Reason = 'exit 17'; Bound = 12 },
+            @{ Mode = 'inherited-streams'; Reason = 'DescendantsOutlivedParent'; Bound = 12 },
+            @{ Mode = 'timeout-long'; Reason = 'TimedOut'; Bound = 45 }
+        )) {
+            $env:CIRNET_FIXTURE_GIT_MODE = $case.Mode
+            $env:CIRNET_FIXTURE_GIT_PID = Join-Path $Bin "package-$($case.Mode).pid"
+            Assert-ConsumerFailure $plan $case.Reason $case.Bound
+            if ($case.Mode -ne 'nonzero') { Assert-OwnedStopped }
+            if ($other.HasExited -or [IO.File]::Exists($destination)) {
+                throw 'Failed package Git execution affected an unrelated process or produced an archive.'
+            }
+            Write-Host "PASS Package Git $($case.Mode)"
+        }
+    }
+    finally {
+        if (-not $other.HasExited) { $other.Kill(); $null = $other.WaitForExit(1000) }
+        $other.Dispose()
+    }
+}
+
 function Assert-GitLifetime([string]$Base) {
     $bin = Join-Path $fixture '.git/lifetime-bin'
     New-Item -ItemType Directory -Path $bin | Out-Null
@@ -48,9 +98,13 @@ function Assert-GitLifetime([string]$Base) {
     $oldGit = $env:CIRNET_FIXTURE_GIT_REAL
     $oldMode = $env:CIRNET_FIXTURE_GIT_MODE
     $oldPid = $env:CIRNET_FIXTURE_GIT_PID
+    $oldCommand = $env:CIRNET_FIXTURE_GIT_COMMAND
+    $oldArm = $env:CIRNET_FIXTURE_GIT_ARM
     try {
         $env:CIRNET_FIXTURE_GIT_REAL = (Get-Command git -CommandType Application | Select-Object -First 1).Path
         $env:PATH = "$bin$([IO.Path]::PathSeparator)$oldPath"
+        $env:CIRNET_FIXTURE_GIT_COMMAND = 'diff'
+        $env:CIRNET_FIXTURE_GIT_ARM = $null
         foreach ($case in @(
             @{ Mode = 'nonzero'; Timeout = 0; Reason = 'exit 17' },
             @{ Mode = 'timeout'; Timeout = 1; Reason = 'TimedOut' },
@@ -68,20 +122,39 @@ function Assert-GitLifetime([string]$Base) {
                 throw "Git fixture exceeded bounded return ($($case.Mode))."
             }
             if ($case.Timeout) {
-                $child = Get-Process -Id ([int][IO.File]::ReadAllText($env:CIRNET_FIXTURE_GIT_PID)) -ErrorAction SilentlyContinue
-                if ($null -ne $child) {
-                    try { if (-not $child.WaitForExit(500)) { throw "An owned Git fixture was still running ($($case.Mode))." } }
-                    finally { $child.Dispose() }
-                }
+                Assert-OwnedStopped
             }
             Write-Host "PASS Git $($case.Mode) ($($clock.ElapsedMilliseconds) ms)"
         }
+
+        $repository = Get-Module Repository
+        $env:CIRNET_FIXTURE_GIT_COMMAND = 'status'
+        $env:CIRNET_FIXTURE_GIT_MODE = 'nonzero'
+        $allowed = & $repository { param($Root) Invoke-ContinuityGit $Root @('status') @(0, 17) } $fixture
+        if ($allowed.Code -ne 17 -or $allowed.Text -cne '') { throw 'Continuity rejected an allowed Git exit.' }
+        Assert-ConsumerFailure { & $repository { param($Root) Invoke-ContinuityGit $Root @('status') } $fixture } 'exit 17' 12
+
+        $env:CIRNET_FIXTURE_GIT_COMMAND = 'check-attr'
+        $env:CIRNET_FIXTURE_GIT_MODE = 'timeout-long'
+        $env:CIRNET_FIXTURE_GIT_PID = Join-Path $bin 'blocked-check-attr.pid'
+        Assert-ConsumerFailure {
+            & $repository {
+                param($Root)
+                Invoke-ContinuityGit -Root $Root -GitArgs @('check-attr', '-z', '--stdin', 'filter') `
+                    -StandardInput ('fixture.txt' + ([char]0) + ('x' * 4MB))
+            } $fixture
+        } 'check-attr, TimedOut' 45
+        Assert-OwnedStopped
+        Write-Host 'PASS Continuity allowed Git exits and bounded blocked input'
+        Assert-PackageGitLifetime $bin
     }
     finally {
         $env:PATH = $oldPath
         $env:CIRNET_FIXTURE_GIT_REAL = $oldGit
         $env:CIRNET_FIXTURE_GIT_MODE = $oldMode
         $env:CIRNET_FIXTURE_GIT_PID = $oldPid
+        $env:CIRNET_FIXTURE_GIT_COMMAND = $oldCommand
+        $env:CIRNET_FIXTURE_GIT_ARM = $oldArm
     }
 }
 

@@ -2,6 +2,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../shared/Bundle.psm1')
+Import-Module (Join-Path $PSScriptRoot '../shared/ControlledProcess.psm1')
 
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $pathComparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -37,7 +38,6 @@ function Invoke-ContinuityGit {
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $info.StandardOutputEncoding = $utf8
     $info.RedirectStandardInput = $PSBoundParameters.ContainsKey('StandardInput')
     foreach ($name in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE',
             'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT')) {
@@ -51,27 +51,20 @@ function Invoke-ContinuityGit {
     foreach ($arg in $options + $GitArgs) {
         $info.ArgumentList.Add($arg)
     }
-    $process = [Diagnostics.Process]::Start($info)
+    $inputArgs = @{}
+    if ($info.RedirectStandardInput) { $inputArgs.InputBytes = $utf8.GetBytes($StandardInput) }
+    $result = Invoke-CirnetControlledProcess -Info $info -TimeoutSeconds 30 -StdoutLimit 64MB @inputArgs
+    if ($result.State -ne 'Finished') { throw "Read-only Git failed ($($GitArgs[0]), $($result.State))." }
+    if ($result.ExitCode -notin $Allowed) {
+        throw "Read-only Git failed ($($GitArgs[0]), exit $($result.ExitCode))."
+    }
+    if ($result.StdoutOverflow) { throw "Read-only Git output exceeded the capture limit ($($GitArgs[0]))." }
+    $stream = [IO.MemoryStream]::new($result.Stdout)
+    $reader = [IO.StreamReader]::new($stream, $utf8)
     try {
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-        if ($info.RedirectStandardInput) {
-            $bytes = $utf8.GetBytes($StandardInput)
-            $inputWrite = $process.StandardInput.BaseStream.WriteAsync($bytes, 0, $bytes.Length)
-            if (-not $inputWrite.Wait(30000)) { throw 'Git input timed out.' }
-            $process.StandardInput.Close()
-        }
-        if (-not $process.WaitForExit(30000)) { throw "Read-only Git timed out ($($GitArgs[0]))." }
-        if ($process.ExitCode -notin $Allowed) {
-            throw "Read-only Git failed ($($GitArgs[0]), exit $($process.ExitCode))."
-        }
-        $null = $stderr.GetAwaiter().GetResult()
-        @{ Text = $stdout.GetAwaiter().GetResult(); Code = $process.ExitCode }
+        @{ Text = $reader.ReadToEnd(); Code = $result.ExitCode }
     }
-    finally {
-        try { if (-not $process.HasExited) { $process.Kill($true) } }
-        finally { $process.Dispose() }
-    }
+    finally { $reader.Dispose() }
 }
 
 function Get-GitLine($Result) {

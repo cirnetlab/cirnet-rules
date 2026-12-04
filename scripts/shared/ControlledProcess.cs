@@ -26,7 +26,7 @@ namespace Cirnet
         public enum Outcome
         {
             Finished, TimedOut, DescendantsOutlivedParent, Cancelled, StartFailed,
-            CleanupUnconfirmed, OutputIncomplete
+            CleanupUnconfirmed, OutputIncomplete, InputIncomplete
         }
 
         public sealed class Result
@@ -46,16 +46,16 @@ namespace Cirnet
         }
 
         public ControlledProcess(ProcessStartInfo info, int seconds, int stdoutLimit, int stderrLimit,
-            string shell, string worker)
+            string shell, string worker, string workerType, string workerAssembly, byte[] input)
         {
             work = Task.Run(() =>
             {
                 try
                 {
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                        return RunWindows(info, seconds * 1000, stdoutLimit, stderrLimit, cancellation.Token);
+                        return RunWindows(info, seconds * 1000, stdoutLimit, stderrLimit, input, cancellation.Token);
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-                        return RunLinux(info, seconds * 1000, stdoutLimit, stderrLimit, shell, worker, cancellation.Token);
+                        return RunLinux(info, seconds * 1000, stdoutLimit, stderrLimit, shell, worker, workerType, workerAssembly, input, cancellation.Token);
                     return new Result(Outcome.StartFailed);
                 }
                 catch
@@ -110,18 +110,29 @@ namespace Cirnet
             }
         }
 
-        private static Result Collect(Result result, Capture stdout, Capture stderr)
+        private static Task SendInput(Stream stream, byte[] bytes)
+        {
+            if (stream == null) return Task.CompletedTask;
+            // Schedule writes separately. A full pipe must not block the thread
+            // enforcing the process deadline. Containment closes its readers.
+            return Task.Run(async () =>
+            {
+                using (stream)
+                    await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+            });
+        }
+
+        private static Result Collect(Result result, Capture stdout, Capture stderr, Task input)
         {
             if (result.State != Outcome.Finished) return result;
             try
             {
-                if (!Task.WhenAll(stdout.Read, stderr.Read).Wait(OutputGraceMilliseconds))
-                    return new Result(Outcome.OutputIncomplete);
+                Task.WhenAll(input, stdout.Read, stderr.Read).Wait(OutputGraceMilliseconds);
             }
-            catch (AggregateException)
-            {
+            catch (AggregateException) { } // Classify the failed stream below.
+            if (!input.IsCompletedSuccessfully) return new Result(Outcome.InputIncomplete);
+            if (!stdout.Read.IsCompletedSuccessfully || !stderr.Read.IsCompletedSuccessfully)
                 return new Result(Outcome.OutputIncomplete);
-            }
             result.Stdout = stdout.Bytes;
             result.Stderr = stderr.Bytes;
             result.StdoutOverflow = stdout.Overflow;
@@ -132,12 +143,12 @@ namespace Cirnet
         // Windows assigns the job at process creation, before any executable code can run.
         // The handle allowlist prevents unrelated inheritable handles entering the job.
         private static Result RunWindows(ProcessStartInfo info, int timeout, int stdoutLimit, int stderrLimit,
-            CancellationToken cancel)
+            byte[] input, CancellationToken cancel)
         {
             using (var job = Windows.CreateJobObject(IntPtr.Zero, null))
             {
                 if (job.IsInvalid || !Windows.KillOnClose(job)) return new Result(Outcome.StartFailed);
-                using (var stdin = new Windows.ChildStream(-10, false))
+                using (var stdin = new Windows.ChildStream(-10, info.RedirectStandardInput))
                 using (var stdout = new Windows.ChildStream(-11, info.RedirectStandardOutput))
                 using (var stderr = new Windows.ChildStream(-12, info.RedirectStandardError))
                 {
@@ -154,6 +165,7 @@ namespace Cirnet
                         var clock = Stopwatch.StartNew();
                         var output = new Capture(stdout.Parent, stdoutLimit);
                         var error = new Capture(stderr.Parent, stderrLimit);
+                        var delivery = SendInput(stdin.Parent, input);
                         long? rootExited = null;
                         Outcome reason;
                         while (true)
@@ -164,7 +176,7 @@ namespace Cirnet
                             {
                                 int active = Windows.ActiveCount(job);
                                 if (active == 0 && Windows.GetExitCodeProcess(root, out int code))
-                                    return Collect(new Result(Outcome.Finished, code), output, error);
+                                    return Collect(new Result(Outcome.Finished, code), output, error, delivery);
                                 if (active < 0) { reason = Outcome.CleanupUnconfirmed; break; }
                                 if (rootExited == null) rootExited = clock.ElapsedMilliseconds;
                                 if (clock.ElapsedMilliseconds - rootExited >= ExitGraceMilliseconds ||
@@ -198,12 +210,13 @@ namespace Cirnet
             public string[] Arguments { get; set; }
             public string[] Environment { get; set; }
             public int Timeout { get; set; }
+            public bool RedirectInput { get; set; }
         }
 
         // The Linux worker inherits the original stdio, with optional output pipes. A
         // separate control pipe carries only setup and the outcome, and closes on host exit.
         private static Result RunLinux(ProcessStartInfo info, int timeout, int stdoutLimit, int stderrLimit,
-            string shell, string workerPath, CancellationToken cancel)
+            string shell, string workerPath, string workerType, string workerAssembly, byte[] input, CancellationToken cancel)
         {
             // Linux domain sockets have a short path limit. The private control
             // socket uses a randomized absolute path so the target keeps its TMPDIR.
@@ -216,9 +229,13 @@ namespace Cirnet
                 {
                     WorkingDirectory = info.WorkingDirectory,
                     UseShellExecute = false,
+                    RedirectStandardInput = info.RedirectStandardInput,
                     RedirectStandardOutput = info.RedirectStandardOutput,
                     RedirectStandardError = info.RedirectStandardError
                 };
+                if (info.RedirectStandardInput) worker.StartInfo.StandardInputEncoding = new UTF8Encoding(false);
+                worker.StartInfo.Environment["CIRNET_PROCESS_WORKER_TYPE"] = workerType;
+                worker.StartInfo.Environment["CIRNET_PROCESS_WORKER_ASSEMBLY"] = workerAssembly;
                 foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-File", workerPath, "-PipeName", name })
                     worker.StartInfo.ArgumentList.Add(argument);
 
@@ -245,7 +262,8 @@ namespace Cirnet
                     Path = info.FileName,
                     Arguments = info.ArgumentList.ToArray(),
                     Environment = info.Environment.Select(entry => entry.Key + "=" + entry.Value).ToArray(),
-                    Timeout = timeout
+                    Timeout = timeout,
+                    RedirectInput = info.RedirectStandardInput
                 };
                 byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n");
                 try
@@ -255,6 +273,7 @@ namespace Cirnet
                         exchange.CancelAfter(Math.Max(1, StartupMilliseconds - (int)startup.ElapsedMilliseconds));
                         control.WriteAsync(payload, 0, payload.Length, exchange.Token).GetAwaiter().GetResult();
                     }
+                    var delivery = SendInput(info.RedirectStandardInput ? worker.StandardInput.BaseStream : null, input);
                     var reply = ReadReply(control, cancel);
                     var elapsed = Stopwatch.StartNew();
                     while (!reply.IsCompleted && !cancel.IsCancellationRequested &&
@@ -264,7 +283,7 @@ namespace Cirnet
                     {
                         var result = reply.Result;
                         if (!worker.WaitForExit(OutputGraceMilliseconds)) return new Result(Outcome.CleanupUnconfirmed);
-                        return Collect(result, output, error);
+                        return Collect(result, output, error, delivery);
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -334,6 +353,7 @@ namespace Cirnet
             [DllImport("libc", SetLastError = true)] private static extern int kill(int pid, int signal);
             [DllImport("libc")] private static extern int posix_spawn(out int pid,
                 [MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr actions, IntPtr attributes, IntPtr argv, IntPtr envp);
+            [DllImport("libc")] private static extern int close(int fd);
 
             private sealed class Utf8Vector : IDisposable
             {
@@ -407,6 +427,9 @@ namespace Cirnet
                     if (posix_spawn(out root, request.Path, IntPtr.Zero, IntPtr.Zero, argv.Pointer, envp.Pointer) != 0)
                         return new Result(Outcome.StartFailed);
                 }
+                // Only the target tree should hold the read end. Otherwise the
+                // controller could keep writing after the target exits.
+                if (request.RedirectInput) close(0);
                 int? exitCode = null;
                 long? rootExited = null;
                 var reason = Outcome.CleanupUnconfirmed;
@@ -536,6 +559,8 @@ namespace Cirnet
             [DllImport("kernel32.dll", SetLastError = true)]
             private static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, ref SecurityAttributes attributes, uint size);
             [DllImport("kernel32.dll", SetLastError = true)]
+            private static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
+            [DllImport("kernel32.dll", SetLastError = true)]
             private static extern IntPtr GetStdHandle(int kind);
             [DllImport("kernel32.dll")]
             private static extern IntPtr GetCurrentProcess();
@@ -581,8 +606,14 @@ namespace Cirnet
                     {
                         if (!CreatePipe(out var read, out var write, ref inheritable, 0))
                             throw new IOException("Could not allocate redirected pipes.");
-                        Child = write;
-                        try { Parent = new FileStream(read, FileAccess.Read, 4096, false); }
+                        bool input = kind == -10;
+                        Child = input ? read : write;
+                        var parent = input ? write : read;
+                        try
+                        {
+                            if (!SetHandleInformation(parent, 1, 0)) throw new IOException("Could not isolate a pipe handle.");
+                            Parent = new FileStream(parent, input ? FileAccess.Write : FileAccess.Read, input ? 1 : 4096, false);
+                        }
                         catch { read.Dispose(); write.Dispose(); throw; }
                         return;
                     }

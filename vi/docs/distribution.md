@@ -7,6 +7,8 @@ là candidate vì đổi tên skill mặc định và thêm định dạng phân
 ## Chuẩn bị bundle local
 
 Chạy checker toolkit trước. Dùng PowerShell 7, Git và thư mục output do bạn sở hữu.
+Lệnh tạo bundle dùng trình chạy Git có quản lý trên Windows và Linux. Lệnh dừng
+nếu trình chạy chưa xác nhận được Git đã kết thúc và đã thu đầy đủ đầu ra.
 Với bundle release, chọn revision đã review trùng HEAD sạch của checkout.
 Ví dụ thứ hai tạo bundle development từ checkout dirty.
 Script mặc định preview. Thêm `-Apply` để tạo archive.
@@ -679,10 +681,14 @@ home và Codex home ban đầu. Xem trước rồi mới áp dụng phục hồi
 ```
 
 Lệnh kiểm tra receipt và các byte đã sao lưu, đối chiếu từng đích với hash
-trước và sau cài đặt, rồi phục hồi trạng thái trước khi cài. Nếu phát hiện
-chỉnh sửa ngoài dự kiến, lệnh dừng để rà soát. Chạy lại sau khi đã phục hồi
-sẽ không ghi thêm thay đổi. Giao dịch đang chờ có thể chặn một home khác dùng
-chung đích. Hãy giữ receipt và xử lý giao dịch đó trước lần apply tiếp theo.
+trước và sau cài đặt, rồi phục hồi trạng thái trước khi cài. Lệnh dừng để rà
+soát nếu dữ liệu tại đích hoặc trong tệp giao dịch khác dự kiến. Giữ receipt,
+dấu giao dịch đang chờ và các bản lưu được nêu trong lỗi để kiểm tra dữ liệu.
+Trên Linux, hệ thống tệp chứa đích và bản sao lưu phải hỗ trợ đổi tên nguyên tử
+không ghi đè. Việc thay đích đã tồn tại cũng cần hỗ trợ hoán đổi nguyên tử.
+Chạy lại sau khi đã phục hồi sẽ không ghi thêm thay đổi. Giao dịch đang chờ có
+thể chặn một home khác dùng chung đích. Hãy giữ receipt và xử lý giao dịch đó
+trước lần apply tiếp theo.
 Một khóa tuần tự hóa các lần apply cài đặt, restore và phục hồi trong cùng
 namespace runtime cục bộ, kể cả giữa các home độc lập. Dùng
 `-LockTimeoutSeconds` để thay đổi thời hạn chờ khóa mặc định 10 giây. Phục hồi
@@ -695,4 +701,4 @@ vẫn nhận receipt định dạng 1 khi tất cả đích khớp với trạng
 đã thử trước đó để phục hồi.
 
 <!-- source: en/docs/distribution.md -->
-<!-- source-sha256: aeb5e767d97b3fe6d19afadee693d7ba6e811ce57ba418b70acf68864fa408d3 -->
+<!-- source-sha256: 877b8ba7f61bc49e0c3733752caf4f57e2866dc643534bb23ea51d6dbbd618b4 -->

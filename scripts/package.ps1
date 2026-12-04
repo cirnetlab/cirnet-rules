@@ -15,6 +15,8 @@ Import-Module (Join-Path $PSScriptRoot 'shared/Bundle.psm1') -Force
 
 if ($Verify) { return Read-CirnetBundle -Source $Source }
 
+Import-Module (Join-Path $PSScriptRoot 'shared/ControlledProcess.psm1')
+
 function Invoke-SourceGit([string[]]$GitArgs) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = (Get-Command git -CommandType Application | Select-Object -First 1).Path
@@ -22,7 +24,6 @@ function Invoke-SourceGit([string[]]$GitArgs) {
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
     # Older Git releases do not recognize --no-lazy-fetch. Deny transports on
     # every version and opt out of lazy fetching where Git supports it.
     $info.Environment['GIT_NO_LAZY_FETCH'] = '1'
@@ -32,27 +33,20 @@ function Invoke-SourceGit([string[]]$GitArgs) {
             '-c', 'core.quotepath=false') + $GitArgs) {
         $info.ArgumentList.Add($arg)
     }
-    $process = [Diagnostics.Process]::Start($info)
+    $result = Invoke-CirnetControlledProcess -Info $info -TimeoutSeconds 30 -StdoutLimit 64MB
+    if ($result.State -ne 'Finished') {
+        throw "Git could not read the package source ($($GitArgs[0]), $($result.State))."
+    }
+    if ($result.ExitCode -ne 0) {
+        throw "Git could not read the package source ($($GitArgs[0]), exit $($result.ExitCode))."
+    }
+    if ($result.StdoutOverflow) { throw "Git package source output exceeded the capture limit ($($GitArgs[0]))." }
+    $stream = [IO.MemoryStream]::new($result.Stdout)
+    $text = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false, $true))
     try {
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-        if (-not $process.WaitForExit(30000) -or
-            -not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 5000)) {
-            throw "Git package source read timed out ($($GitArgs[0]))."
-        }
-        if ($process.ExitCode -ne 0) {
-            throw "Git could not read the package source ($($GitArgs[0]), exit $($process.ExitCode))."
-        }
-        $text = [IO.StringReader]::new($stdout.GetAwaiter().GetResult())
-        try {
-            while ($null -ne ($line = $text.ReadLine())) { $line }
-        }
-        finally { $text.Dispose() }
+        while ($null -ne ($line = $text.ReadLine())) { $line }
     }
-    finally {
-        try { if (-not $process.HasExited) { $process.Kill($true) } }
-        finally { $process.Dispose() }
-    }
+    finally { $text.Dispose() }
 }
 
 function Get-ReleaseBlobId([byte[]]$Bytes) {

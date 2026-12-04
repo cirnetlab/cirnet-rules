@@ -511,6 +511,51 @@ $childCommand = '[IO.File]::WriteAllText(".local/handoff-started", [string]$PID)
     $headDrift = & $manager verify @codex
     Assert-True ($LASTEXITCODE -eq 1 -and -not $headDrift.Ready -and
         $headDrift.Git.Changes.Fields -ccontains 'head') 'Verify did not reject the changed Git HEAD with exit code 1.'
+
+    $null = & $manager save @crashTask -ConfirmScope -AcceptGitDrift
+    $bin = Join-Path $fixture 'snapshot-git'
+    $null = [IO.Directory]::CreateDirectory($bin)
+    $shim = Join-Path $bin $(if ($IsWindows) { 'git.exe' } else { 'git' })
+    & rustc --edition=2021 -o $shim (Join-Path $PSScriptRoot '../validation/git-lifetime-fixture.rs')
+    Assert-True ($LASTEXITCODE -eq 0) 'Could not compile the post-measurement Git fixture.'
+    $marker = Join-Path $fixture 'measurement-complete'
+    $pidFile = Join-Path $fixture 'snapshot-git.pid'
+    $shimEnv = @{
+        PATH = "$bin$([IO.Path]::PathSeparator)$env:PATH"
+        CIRNET_FIXTURE_GIT_REAL = (Get-Command git -CommandType Application | Select-Object -First 1).Path
+        CIRNET_FIXTURE_GIT_COMMAND = 'status'
+        CIRNET_FIXTURE_GIT_MODE = 'inherited-streams'
+        CIRNET_FIXTURE_GIT_PID = $pidFile
+        CIRNET_FIXTURE_GIT_ARM = $marker
+    }
+    $savedEnv = @{}
+    foreach ($name in $shimEnv.Keys) { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
+    try {
+        foreach ($name in $shimEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $shimEnv[$name]) }
+        $command = "[IO.File]::WriteAllText('$($marker.Replace("'", "''"))', 'finished'); exit 0"
+        Assert-Rejected {
+            & $manager run @crashTask -ConfirmScope -Kind test -EvidenceId snapshot-failure -Executable $powershell `
+                -Arguments @('-NoProfile', '-Command', $command)
+        } 'status, DescendantsOutlivedParent'
+        Assert-True ([IO.File]::ReadAllText($marker) -ceq 'finished') 'Git failed before the measurement completed.'
+        $owned = Get-Process -Id ([int][IO.File]::ReadAllText($pidFile)) -ErrorAction SilentlyContinue
+        if ($owned) {
+            try { Assert-True ($owned.WaitForExit(500)) 'The snapshot Git descendant survived the failed capture.' }
+            finally { $owned.Dispose() }
+        }
+    }
+    finally { foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name]) } }
+    $snapshotResume = & $manager resume @crashTask -ConfirmScope -ConfirmContinuation
+    $observation = $snapshotResume.Checks | Where-Object Id -CEQ 'snapshot-failure'
+    Assert-True ($snapshotResume.IntegrityStatus -ceq 'PASS' -and -not $snapshotResume.CanCorrect -and
+        $observation.Phase -ceq 'running' -and $observation.Status -ceq 'NOT_RUN' -and
+        $null -eq $observation.ExitCode) 'Failed post-measurement capture published completed evidence.'
+    $null = & $manager save @crashTask -ConfirmScope -ConfirmStopped
+    $snapshotRetry = & $manager run @crashTask -ConfirmScope -Kind test -EvidenceId snapshot-failure -Executable $powershell `
+        -Arguments @('-NoProfile', '-Command', 'exit 0')
+    Assert-True ($snapshotRetry.Status -ceq 'PASS') 'The task could not safely remeasure after restoring Git reads.'
+    Write-Host 'PASS: Failed post-measurement Git snapshot keeps evidence unfinished and permits a safe retry'
+
     Set-FixtureUnmerged $worktree 'source.txt'
     $null = & $manager save @crashTask -ConfirmScope -AcceptGitDrift
     $unmergedIndex = (Get-FileHash -LiteralPath $index).Hash

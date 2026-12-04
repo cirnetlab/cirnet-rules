@@ -1,6 +1,9 @@
 #requires -Version 7.0
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Simulate a shell that already ran the previous toolkit checkout.
+Add-Type -TypeDefinition 'namespace Cirnet { public sealed class ControlledProcess {} }'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module (Join-Path $repo 'scripts/shared/Bundle.psm1')
 $verification = Import-Module (Join-Path $repo 'scripts/continuity/Verification.psm1') -PassThru -Force
@@ -35,6 +38,8 @@ if (mode === 'leaf') {
 } else if (mode === 'oversized') {
   process.stdout.write(Buffer.alloc(1048576, 97));
   process.stderr.write(Buffer.alloc(1048576, 98));
+} else if (mode === 'input') {
+  process.stdin.pipe(process.stdout);
 } else if (mode === 'temp') {
   process.stdout.write(process.env.TMPDIR ?? '<unset>');
 } else {
@@ -147,6 +152,33 @@ function Assert-PipelineCancellation {
     finally { $pipeline.Dispose() }
 }
 
+function Assert-Input {
+    Import-Module (Join-Path $repo 'scripts/shared/ControlledProcess.psm1')
+    $payload = [byte[]]@(0, 255, 13, 10, 127, 0)
+    $info = [Diagnostics.ProcessStartInfo]::new($node)
+    $info.WorkingDirectory = $fixture
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardInput = $true
+    $info.ArgumentList.Add($script)
+    $info.ArgumentList.Add('input')
+    $result = Invoke-CirnetControlledProcess -Info $info -TimeoutSeconds 5 -StdoutLimit 128 -InputBytes $payload
+    if ($result.State -cne 'Finished' -or $result.ExitCode -ne 0 -or
+        ($result.Stdout -join ',') -cne ($payload -join ',')) {
+        throw 'Controlled stdin did not deliver exact bytes followed by EOF.'
+    }
+
+    $marker = Join-Path $fixture 'blocked-input.pid'
+    $info.ArgumentList[1] = 'timeout'
+    $info.ArgumentList.Add($marker)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $result = Invoke-CirnetControlledProcess -Info $info -TimeoutSeconds 1 -InputBytes ([byte[]]::new(4MB))
+    if ($result.State -cne 'TimedOut' -or $null -ne $result.ExitCode -or $clock.ElapsedMilliseconds -gt 12000) {
+        throw "The blocked stdin writer did not stop within the bound ($($result.State))."
+    }
+    Assert-Stopped $marker
+    Write-Host 'PASS exact stdin, EOF and blocked stdin cleanup'
+}
+
 function Assert-LongLinuxTemp {
     if (-not $IsLinux) { Write-Host 'NOT_RUN long-linux-temp (Linux socket path fixture)'; return }
     $longTemp = Join-Path $fixture ('temp-' + ('a' * 90))
@@ -200,6 +232,7 @@ try {
     Assert-Measurement 'normal-exit' 0 finished PASS 5
     Assert-Measurement 'failure-exit' 7 finished FAIL 5
     Assert-Output
+    Assert-Input
     Assert-PipelineCancellation
     Assert-LongLinuxTemp
     if ($unrelated.HasExited) { throw 'Controlled execution stopped an unrelated process.' }

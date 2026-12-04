@@ -8,6 +8,8 @@ the local distribution format.
 ## Prepare a local bundle
 
 Run the toolkit checker first. Use PowerShell 7, Git and an output directory you own.
+Package creation uses the managed Git runner on Windows and Linux. If the
+runner cannot confirm completion and output collection, packaging stops.
 For a release bundle, select a reviewed revision equal to the clean checkout
 HEAD. The second example creates a development bundle from a dirty checkout.
 The scripts default to preview. Add `-Apply` to create the archive.
@@ -689,8 +691,12 @@ agent, home and Codex home. Preview recovery, then apply it.
 
 Recovery verifies the receipt and saved bytes, classifies each destination
 against its recorded before and after hashes, and restores the pre-install
-state. An unexpected edit stops recovery for review. Repeating recovery on
-the restored state makes no changes. A pending transaction can block a second
+state. Unexpected destination or transaction artifact bytes stop recovery for
+review. Keep the receipt, pending markers and captured files named in the error
+so the affected bytes can be inspected. On Linux, the destination and backup
+filesystems must support atomic no-replace renames. Replacing an existing
+destination also requires atomic exchange. Repeating recovery on the restored
+state makes no changes. A pending transaction can block a second
 home that shares the same destination. Keep the receipt and resolve that
 transaction before applying another one. A single bounded lock serializes
 install, restore and recovery applies inside the local runtime namespace,
