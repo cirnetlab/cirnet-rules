@@ -79,15 +79,27 @@ function Get-GitRecords($Result) {
 function Get-ContinuityRepository([string]$Path) {
     $root = Resolve-CirnetRoot -Path $Path
     if (-not [IO.Directory]::Exists($root)) { throw 'The selected worktree is unavailable.' }
-    $gitRoot = Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--show-toplevel'))
-    if (-not $root.Equals([IO.Path]::GetFullPath($gitRoot), $pathComparison)) {
+    $identity = Invoke-ContinuityGit $root @('rev-parse', '--path-format=absolute', '--show-toplevel',
+        '--absolute-git-dir', '--git-common-dir', '--git-path', 'index')
+    $paths = (Get-GitLine $identity) -split '\r?\n'
+    if ($paths.Count -ne 4 -or ($paths | Where-Object { -not [IO.Path]::IsPathFullyQualified($_) })) {
+        # Git emits raw paths. A Git administrative path can contain newlines,
+        # so use individual controlled reads when the record boundaries are ambiguous.
+        $paths = @(
+            Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--show-toplevel'))
+            Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--absolute-git-dir'))
+            Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--path-format=absolute', '--git-common-dir'))
+            Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--path-format=absolute', '--git-path', 'index'))
+        )
+    }
+    if (-not $root.Equals([IO.Path]::GetFullPath($paths[0]), $pathComparison)) {
         throw 'Repository must select the Git worktree root.'
     }
     @{
         root = $root
-        gitDirectory = [IO.Path]::GetFullPath((Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--absolute-git-dir'))))
-        commonDirectory = [IO.Path]::GetFullPath((Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--path-format=absolute', '--git-common-dir'))))
-        index = [IO.Path]::GetFullPath((Get-GitLine (Invoke-ContinuityGit $root @('rev-parse', '--path-format=absolute', '--git-path', 'index'))))
+        gitDirectory = [IO.Path]::GetFullPath($paths[1])
+        commonDirectory = [IO.Path]::GetFullPath($paths[2])
+        index = [IO.Path]::GetFullPath($paths[3])
     }
 }
 

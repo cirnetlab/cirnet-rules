@@ -63,7 +63,16 @@ try {
     Invoke-FixtureGit @('update-ref', 'HEAD', $head)
     [IO.File]::WriteAllText($untracked, 'old')
     [IO.File]::WriteAllText($ignored, 'old')
-    $repository = Get-ContinuityRepository $root
+    $identity = @{ Calls = 0 }
+    $countIdentity = { $identity.Calls++ }.GetNewClosure()
+    $identityBreakpoint = Set-PSBreakpoint -Script $module -Command Invoke-ContinuityGit -Action $countIdentity
+    try { $repository = Get-ContinuityRepository $root }
+    finally { Remove-PSBreakpoint -Breakpoint $identityBreakpoint }
+    Assert-True ($identity.Calls -eq 1) "Worktree identification used $($identity.Calls) Git invocations instead of one."
+    $gitDirectory = Join-Path $root '.git'
+    Assert-True ($repository.root -ceq $root -and $repository.gitDirectory -ceq $gitDirectory -and
+        $repository.commonDirectory -ceq $gitDirectory -and
+        $repository.index -ceq (Join-Path $gitDirectory 'index')) 'An ordinary checkout did not resolve all Git paths.'
 
     $first = Get-ContinuityGitSnapshot $repository
     Assert-True ((Get-ContinuityGitFingerprint $first) -ceq
@@ -110,6 +119,26 @@ try {
     $renameUntracked = { [IO.File]::Move($addedFile, $renamed) }.GetNewClosure()
     Assert-CaptureRace Read-GitSnapshot 2 $renameUntracked 'state changed during capture'
     Write-Host 'PASS: Content, metadata and inventory capture races'
+
+    $linked = Join-Path $root 'linked worktree'
+    Invoke-FixtureGit @('worktree', 'add', '--quiet', '--detach', $linked)
+    $linkedRepository = Get-ContinuityRepository $linked
+    $linkedGit = & git -C $linked rev-parse --absolute-git-dir
+    Assert-True ($LASTEXITCODE -eq 0 -and $linkedRepository.root -ceq $linked -and
+        $linkedRepository.gitDirectory -ceq [IO.Path]::GetFullPath($linkedGit) -and
+        $linkedRepository.gitDirectory -cne $gitDirectory -and $linkedRepository.commonDirectory -ceq $gitDirectory -and
+        $linkedRepository.index -ceq (Join-Path $linkedRepository.gitDirectory 'index')) 'The linked checkout resolved a wrong Git path.'
+    if ($IsLinux) {
+        $separate = Join-Path $root 'separate worktree'
+        $admin = Join-Path $root "admin`nwith newline"
+        Invoke-FixtureGit @('init', '--quiet', '--template=', '--separate-git-dir', $admin, $separate)
+        $separateRepository = Get-ContinuityRepository $separate
+        Assert-True ($separateRepository.root -ceq $separate -and $separateRepository.gitDirectory -ceq $admin -and
+            $separateRepository.commonDirectory -ceq $admin -and
+            $separateRepository.index -ceq (Join-Path $admin 'index')) 'A multiline Git directory lost its path boundaries.'
+    }
+    else { Write-Host 'NOT_RUN: multiline Git directory fixture uses Linux paths' }
+    Write-Host 'PASS: Worktree identity, Git invocation count and linked paths'
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($root)
