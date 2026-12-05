@@ -38,6 +38,10 @@ Tối thiểu cần: File được phép sửa, hành vi đích, interface của
 5. Sửa trong luồng hiện có ở mức nhỏ nhất đủ đáp ứng yêu cầu. Giữ xử lý lỗi
    và các biện pháp an toàn cần thiết. Sinh đầu ra dẫn xuất từ đầu vào của bên
    sở hữu.
+   Với mã mới hoặc thay đổi, áp dụng quy ước chú thích trong
+   `en/rules/coding.md` từ checkout `cirnet-rules` cục bộ đã duyệt.
+   Ghi lý do khó nhận ra và hợp đồng áp dụng. Dùng tên rõ ràng và cấu trúc
+   mạch lạc để thể hiện những chi tiết đã có trong mã.
 6. Bổ sung coverage có ý nghĩa khi cần và cập nhật cặp tài liệu bị ảnh hưởng.
    Kiểm chứng hành vi cùng ranh giới sở hữu, vị trí và phụ thuộc bị thay đổi
    bằng các phép kiểm tra áp dụng của chủ sở hữu.
@@ -57,4 +61,4 @@ Mở [Ví dụ kỹ thuật](references/engineering-examples.md#ví-dụ-kỹ-th
 thể tham khảo ca tương tự về API, Vue, testbench RTL hoặc kiểm thử hồi quy.
 
 <!-- source: en/skills/cirnet-implementation/SKILL.md -->
-<!-- source-sha256: 8ed53ea31a770d3b7a02649825c98112198de3a058f1d14007e0441c7e3fbb40 -->
+<!-- source-sha256: 23eb310f32f4bad4c46c31fd83698e6325bea74f60a4ceee91fe9453f4f1977b -->

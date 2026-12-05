@@ -17,6 +17,10 @@ Minimum inputs: Current behavior, callers, boundaries, covered invariants and pe
    dynamic use. Leave pre-existing dead code and unrelated formatting in place.
    When removing an import or helper, remove the blank separator that belonged only to the declaration.
    Review the scoped diff including whitespace and preserve neighboring bytes.
+   Apply the commenting convention in `en/rules/coding.md` from the
+   approved local `cirnet-rules` checkout. Preserve accurate rationale,
+   contracts, invariants and functional directives. Update or remove
+   affected stale comments within the scoped edit.
 4. Compare before/after behavior with the same inputs and assertions. Keep public
    names, persisted formats and fixture meaning stable where promised.
    Preserve error types, codes and documented message text. Treat message text

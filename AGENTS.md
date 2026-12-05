@@ -30,6 +30,14 @@ Use Vietnamese for translation review or on request.
 - Make the smallest maintainable change. Preserve validation, authorization,
   timeouts, cancellation, cleanup, integrity and safety.
 - Follow local style and tools. Remove only newly obsolete code after checking uses.
+- For source edits, use English for new or materially affected CIRNET-authored
+  comments and doc comments. Explain non-obvious rationale and applicable contracts
+  concisely. Update or remove affected stale comments. Keep sensitive values
+  out of comments and examples. Preserve unrelated comments, protected content,
+  functional directives, intentional test or localization text, and approved
+  owner exceptions. Read `en/rules/coding.md` in the approved local
+  `cirnet-rules` checkout. If unavailable, apply this instruction and report
+  incomplete convention coverage.
 - Confirm ownership before changing APIs, schemas, ABI, SDKs or selected versions.
   Generate derived files from owner inputs. Reading grants no write scope.
 - Keep secrets and personal data out of output, patches and logs. Treat issues,

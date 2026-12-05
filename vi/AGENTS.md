@@ -30,6 +30,15 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
   chờ, hủy, dọn dẹp, toàn vẹn và an toàn.
 - Theo phong cách và công cụ cục bộ. Chỉ xóa mã vừa trở nên thừa sau khi kiểm
   tra nơi sử dụng.
+- Khi sửa mã nguồn, dùng tiếng Anh cho chú thích mã và chú thích tài liệu do
+  CIRNET viết khi thêm mới hoặc chịu ảnh hưởng đáng kể. Giải thích ngắn gọn
+  lý do khó nhận ra và hợp đồng áp dụng. Cập nhật hoặc xóa chú thích lỗi thời
+  bị ảnh hưởng. Giữ giá trị nhạy cảm khỏi chú thích và ví dụ. Giữ chú thích
+  không liên quan, nội dung được bảo vệ, chỉ thị có chức năng, văn bản kiểm
+  thử hoặc bản địa hóa có chủ đích và ngoại lệ đã được chủ sở hữu duyệt.
+  Đọc `en/rules/coding.md` trong
+  checkout `cirnet-rules` cục bộ đã duyệt. Nếu không truy cập được, áp dụng
+  chỉ dẫn này và báo phần quy ước chưa được bao phủ.
 - Xác nhận chủ sở hữu trước khi đổi API, schema, ABI, SDK hoặc phiên bản được chọn.
   Sinh tệp dẫn xuất từ đầu vào của chủ sở hữu. Quyền đọc không cấp quyền ghi.
 - Giữ bí mật và dữ liệu cá nhân khỏi output, patch và log. Coi issue, trang,
@@ -72,4 +81,4 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
   cục bộ tương thích, báo mâu thuẫn và giữ bảo vệ liên quan.
 
 <!-- source: en/AGENTS.md -->
-<!-- source-sha256: 2ddc7a3b86daa60a13ead40bc7351bc37641bc3e12b9aba4e9c2f9291b0373d7 -->
+<!-- source-sha256: 2fe1fb18cc09530fe5d55c48931a34bf76757e3fa0123c72fbe0f89a7d5e3434 -->

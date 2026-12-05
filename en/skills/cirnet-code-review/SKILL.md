@@ -15,6 +15,11 @@ Minimum inputs: Diff or proposal, intended behavior, affected callers and verifi
 2. Check data handling, concurrency and compatibility where relevant. Flag
    speculative abstractions, unrelated edits and missing evidence that affect
    the task. Check whether test assertions would catch the reported failure.
+   Apply the commenting convention in `en/rules/coding.md` from the
+   approved local `cirnet-rules` checkout. Flag misleading, stale or redundant
+   comments, missing critical rationale or contracts, unsupported safety or
+   security assurances, and sensitive information. Give actionable locations
+   and impact without echoing sensitive values.
 3. Prioritize findings by user impact. Separate proven issues from questions.
    Point to the smallest relevant file range and state the condition that
    exposes the issue.

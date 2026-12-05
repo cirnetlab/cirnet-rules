@@ -16,6 +16,11 @@ Tối thiểu cần: Diff hoặc đề xuất, hành vi đích, caller bị ản
 2. Kiểm tra xử lý dữ liệu, đồng thời và tương thích khi liên quan. Chỉ ra
    các lớp trừu tượng chưa có nhu cầu, thay đổi không liên quan và bằng chứng
    còn thiếu có ảnh hưởng đến nhiệm vụ. Xem assertion có bắt được lỗi đã báo.
+   Áp dụng quy ước chú thích trong `en/rules/coding.md` từ checkout
+   `cirnet-rules` cục bộ đã duyệt. Nêu chú thích gây hiểu sai, lỗi thời hoặc
+   dư thừa, lý do hoặc hợp đồng quan trọng bị thiếu, bảo đảm an toàn hay bảo
+   mật thiếu căn cứ và thông tin nhạy cảm. Chỉ rõ vị trí và tác động để có
+   thể xử lý, đồng thời tránh chép lại giá trị nhạy cảm.
 3. Ưu tiên theo tác động tới người dùng. Tách lỗi có chứng cứ khỏi câu hỏi.
    Chỉ đoạn file nhỏ nhất liên quan và nêu điều kiện làm lộ lỗi.
 
@@ -27,4 +32,4 @@ Interceptor thử lại cả thao tác ghi không idempotent. Nêu tình huống
 dụng lặp và nơi gọi bị ảnh hưởng.
 
 <!-- source: en/skills/cirnet-code-review/SKILL.md -->
-<!-- source-sha256: eaa99729f85baf3de68064d2855ad2a954e99428206e4ee326c0512753563512 -->
+<!-- source-sha256: 6d491b144f2210809ec616981cb8944ce2563842469bd44ce4d2c4287da1712e -->

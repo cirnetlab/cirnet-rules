@@ -19,6 +19,10 @@ Tối thiểu cần: Hành vi hiện tại, caller, ranh giới, bất biến c�
    và định dạng không liên quan.
    Khi xóa import hoặc helper, xóa dòng trống chỉ dùng để ngăn cách khai báo đó.
    Rà diff trong phạm vi, kể cả khoảng trắng, và giữ nguyên các byte lân cận.
+   Áp dụng quy ước chú thích trong `en/rules/coding.md` từ checkout
+   `cirnet-rules` cục bộ đã duyệt. Giữ lý do còn đúng, hợp đồng, bất biến
+   và chỉ thị có chức năng. Cập nhật hoặc xóa chú thích lỗi thời bị ảnh
+   hưởng trong phạm vi sửa.
 4. So hành vi trước và sau bằng cùng đầu vào và assertion. Giữ tên công khai,
    dạng lưu dữ liệu và ý nghĩa fixture theo cam kết.
    Giữ loại lỗi, mã lỗi và nguyên văn thông báo được tài liệu hóa. Xem thông
@@ -32,4 +36,4 @@ Khi tách helper cho parser, đối chiếu lỗi đầu vào không hợp lệ 
 cùng các fixture đã có.
 
 <!-- source: en/skills/cirnet-refactoring/SKILL.md -->
-<!-- source-sha256: 53bcbab35e15dbb9fe9bae5ccfcbc1841886bf6226c92ecd12cd73c7a8b4e2b3 -->
+<!-- source-sha256: abb99173db522499e634d9883b8297a321eaef37cdbc205b58eb74ddd9ebbc5b -->
