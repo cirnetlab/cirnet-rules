@@ -7,6 +7,8 @@ description: Dùng khi kiểm tra revision hoặc artifact producer so với dep
 
 Dùng để so producer và consumer trực tiếp. Dùng contract change khi sửa định dạng chuẩn thuộc quyền sở hữu.
 
+Với [việc ngừng hỗ trợ nội bộ trước phát hành](https://github.com/cirnetlab/cirnet-rules/blob/master/vi/docs/compatibility.md), ghi lựa chọn thay thế chính xác, tham chiếu lịch sử còn lại, phạm vi phụ thuộc và bằng chứng consumer thực tế từ chối dữ liệu đã ngừng hỗ trợ.
+
 Tối thiểu cần: Owner và consumer, revision/hash artifact được chọn, ranh giới bị ảnh hưởng và repository được phép.
 
 1. Với ranh giới CIRNET, dùng `en/policies/architecture.md` và bảng định tuyến
@@ -21,4 +23,4 @@ Báo artifact producer, pin consumer, chiều, kết quả, migration và phần
 Ví dụ: UI pin SDK cũ trong khi producer có candidate mới. Kiểm tra SDK đang pin và server được chọn riêng với candidate.
 
 <!-- source: en/skills/cirnet-cross-repo-compatibility/SKILL.md -->
-<!-- source-sha256: c41727b2bcd8e36b5c30962635359bc8d499412ce103812e815a28f27a8c137a -->
+<!-- source-sha256: 34455cee8c5d3d5e024adadebf69342169bd70af460135a9c0bc69461caa21a3 -->

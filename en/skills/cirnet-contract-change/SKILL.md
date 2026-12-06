@@ -7,6 +7,8 @@ description: Use when evolving a canonical schema, serialization format, protoco
 
 Use for producer-owned data or wire changes. Use API compatibility for HTTP operation semantics.
 
+Apply the [internal prerelease retirement policy](https://github.com/cirnetlab/cirnet-rules/blob/master/en/docs/compatibility.md) when the owner selects a single replacement. Keep the canonical shape and retained capabilities. Test retired readers and selectors through explicit rejection cases.
+
 Minimum inputs: Canonical source and owner, current and proposed formats, selected readers/writers and codegen commands.
 
 1. For a CIRNET contract, use `en/policies/architecture.md` and its routing table

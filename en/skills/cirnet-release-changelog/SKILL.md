@@ -8,6 +8,8 @@ description: Use when proposing a version or preparing changelog, upgrade and ro
 Use for release preparation. Use implementation when the task only changes
 code. Publication requires its own authorization.
 
+Under [internal prerelease retirement](https://github.com/cirnetlab/cirnet-rules/blob/master/en/docs/compatibility.md), record the owner decision, canonical selections, retired runtime behavior and separately authorized data recovery. Apply the existing compatibility policy to published external releases.
+
 Minimum inputs: Last published version, owner policy, user-visible changes, tested artifacts and open limitations.
 
 1. Classify user impact and identify the version domain affected. Propose a bump consistent with owner policy.
