@@ -16,6 +16,7 @@ chỉ dẫn áp dụng của repo đích và kiến trúc CIRNET Lab-First.
 | Find the architecture and repository owner / Tìm kiến trúc và repo sở hữu | [Policy](en/policies/architecture.md) · [Routing](en/references/architecture-routing.md) | [Chính sách](vi/policies/architecture.md) · [Định tuyến](vi/references/architecture-routing.md) |
 | Implement and verify within scope / Triển khai và kiểm chứng trong phạm vi | [Skills](en/skills/README.md) · [Testing](en/rules/testing.md) | [Skills](vi/skills/README.md) · [Kiểm thử](vi/rules/testing.md) |
 | Set up Codex, Claude Code or Antigravity / Thiết lập client | [Setup](en/docs/setup.md) · [Distribution](en/docs/distribution.md) | [Thiết lập](vi/docs/setup.md) · [Phân phối](vi/docs/distribution.md) |
+| Read staged development records / Tra cứu hồ sơ quản lý đã chuẩn bị | [Development management](en/docs/development-management.md) | [Quản lý phát triển](vi/docs/development-management.md) |
 
 Run the core toolkit checks offline / Chạy phép kiểm cốt lõi ở chế độ offline
 
