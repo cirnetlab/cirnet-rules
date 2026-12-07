@@ -1,4 +1,13 @@
-//! Isolated task-readiness proof of concept.
+//! CIRNET native planning and task management.
+
+pub mod fixture;
+pub mod planning;
+pub mod queries;
+#[path = "../../../hooks/sha256.rs"]
+mod sha256;
+pub mod snapshot;
+pub mod transaction;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy)]
@@ -57,6 +66,7 @@ impl Readiness {
     }
 }
 
+#[derive(Clone)]
 struct Task<'a> {
     id: &'a str,
     status: &'a str,
@@ -240,7 +250,7 @@ fn parse(input: Input<'_>) -> Result<Task<'_>, AssessError<'_>> {
     })
 }
 
-fn verify_graph<'a>(tasks: &BTreeMap<&'a str, Task<'a>>) -> Result<(), AssessError<'a>> {
+fn verify_graph<'a>(tasks: &BTreeMap<&'a str, Task<'a>>) -> Result<Vec<&'a str>, AssessError<'a>> {
     let mut remaining = BTreeMap::new();
     let mut dependents = BTreeMap::<&str, Vec<&str>>::new();
     for task in tasks.values() {
@@ -264,9 +274,9 @@ fn verify_graph<'a>(tasks: &BTreeMap<&'a str, Task<'a>>) -> Result<(), AssessErr
         .iter()
         .filter_map(|(&id, &count)| (count == 0).then_some(id))
         .collect::<VecDeque<_>>();
-    let mut removed = 0;
+    let mut order = Vec::with_capacity(tasks.len());
     while let Some(id) = queue.pop_front() {
-        removed += 1;
+        order.push(id);
         if let Some(children) = dependents.get(id) {
             for child in children {
                 let count = remaining
@@ -279,10 +289,10 @@ fn verify_graph<'a>(tasks: &BTreeMap<&'a str, Task<'a>>) -> Result<(), AssessErr
             }
         }
     }
-    if removed != tasks.len() {
+    if order.len() != tasks.len() {
         return Err(AssessError::Cycle);
     }
-    Ok(())
+    Ok(order)
 }
 
 /// Adapted from Backlog.md's getTaskReadiness at 236629be. See LICENSE-BACKLOG.
@@ -296,7 +306,13 @@ pub fn assess<'a>(inputs: &[Input<'a>]) -> Result<Assessment<'a>, AssessError<'a
             return Err(AssessError::DuplicateId(id));
         }
     }
-    verify_graph(&tasks)?;
+    assess_index(&tasks)
+}
+
+fn assess_index<'a>(
+    tasks: &BTreeMap<&'a str, Task<'a>>,
+) -> Result<Assessment<'a>, AssessError<'a>> {
+    verify_graph(tasks)?;
 
     let mut rows = Vec::with_capacity(tasks.len());
     for task in tasks.values() {

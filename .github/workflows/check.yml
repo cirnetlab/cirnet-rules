@@ -52,6 +52,14 @@ jobs:
         shell: pwsh
         run: ./tests/benchmark/rtl.tests.ps1
       - run: cargo test --offline --locked
+      - name: Check native Task Engine
+        shell: pwsh
+        run: |
+          cargo fmt --manifest-path management/task-engine-poc/Cargo.toml -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --offline --locked --manifest-path management/task-engine-poc/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --offline --locked --manifest-path management/task-engine-poc/Cargo.toml --all-targets -- -D warnings
       - name: Check documentation and added Markdown files
         shell: pwsh
         env:
