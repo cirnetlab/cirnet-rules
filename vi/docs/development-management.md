@@ -26,6 +26,24 @@ python -I -B management/records.py validate --verify-import
 
 Mỗi ID phân giải đến đúng một hồ sơ. Lệnh kiểm tra đối chiếu vị trí theo vòng đời, liên kết cục bộ và mã băm kho lịch sử. Tùy chọn kiểm tra nhập liệu đối chiếu thêm mã băm ban đầu của hồ sơ đang hoạt động. Các phép kiểm chạy trên cây tệp cục bộ. Context CLI gốc kiểm tra snapshot đã commit của chính nó.
 
+## Ranh giới Task Engine
+
+[PoC Rust](../../management/task-engine-poc/Cargo.toml) đánh giá các nhiệm vụ giả lập đi kèm. Context lưu trong Git đã được chuẩn bị làm đầu vào khi áp dụng chính thức. Công cụ Python hiện có tiếp tục cung cấp tra cứu chỉ đọc cho hồ sơ chuẩn và kho lưu trữ đã niêm phong. [Nguồn upstream và thông báo giấy phép](../../management/task-engine-poc/PROVENANCE.md)
+
+| Ranh giới | Hợp đồng |
+| --- | --- |
+| Hồ sơ đã duyệt | Mỗi ID CIRNET ổn định phân giải đến đúng một hồ sơ Markdown trong kho đang hoạt động và kho lịch sử. Hồ sơ giữ liên kết repository, milestone, phạm vi, vòng đời, phụ thuộc, tiêu chí nghiệm thu và tham chiếu bằng chứng. Hồ sơ lịch sử giữ danh tính và nguồn gốc chỉ đọc. |
+| Thực thi và nghiệm thu | Task Continuity quản lý tiến độ thực thi. Kiểm thử và claim cung cấp bằng chứng kiểm chứng. Chủ dự án phê duyệt phạm vi và nghiệm thu rõ ràng. Điều kiện phụ thuộc chỉ được thỏa khi kết quả hoàn thành đã được nghiệm thu tường minh và gắn với bằng chứng đã xác minh. Nhiệm vụ bị hủy vẫn tra cứu được theo ID lịch sử và không đáp ứng điều kiện phụ thuộc. |
+| Trạng thái sẵn sàng | Đánh giá toàn bộ tập hồ sơ được phép đọc trước khi lọc để hiển thị. Nhiệm vụ đang hoạt động đã được duyệt chỉ sẵn sàng khi mọi công việc tiên quyết đã nghiệm thu. Từ chối ID trùng, metadata sai, phụ thuộc thiếu, tự phụ thuộc và chu trình trước khi trả về bất kỳ kết quả có thể thực thi nào. |
+| Kết quả cho bên sử dụng | PoC xuất JSON có phiên bản schema, thứ tự theo ID, vòng đời, liên kết, tham chiếu nghiệm thu, trạng thái sẵn sàng và các ID đang chặn. CLI, MCP và Qt có thể dùng ranh giới Rust chỉ đọc sau này. Adapter production phải xác minh mã băm snapshot và kho lịch sử, quyền đọc, tính toàn vẹn tham chiếu và thẩm quyền nghiệm thu trước khi tạo đầu vào. |
+
+PoC đọc metadata giả lập theo bố cục Context. Tham chiếu bằng chứng giả lập minh họa cú pháp và điều kiện nghiệm thu. Chạy hai ca đi kèm từ Rules với thư mục đích Cargo bên ngoài kho. Ràng buộc token và fixture trong PoC chỉ áp dụng cho thử nghiệm này.
+
+```powershell
+cargo run --offline --locked --manifest-path management/task-engine-poc/Cargo.toml -- before
+cargo run --offline --locked --manifest-path management/task-engine-poc/Cargo.toml -- after
+```
+
 ## Lộ trình
 
 1. Nền tảng sạch và lưu trữ Context.
@@ -36,4 +54,4 @@ Mỗi ID phân giải đến đúng một hồ sơ. Lệnh kiểm tra đối chi
 6. Thí điểm và chuyển đổi cuối.
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: c1204b4a4e0c6bcf44a064d252f511b867de60ae63c2e72f0a415841d1e8f6db -->
+<!-- source-sha256: 93ef8934ca177172861c61e776c849de887b6b8c6a3ffc25520f3af1469219d5 -->

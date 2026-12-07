@@ -26,6 +26,24 @@ python -I -B management/records.py validate --verify-import
 
 Lookup resolves exactly one record per ID. Validation checks lifecycle placement, local links and sealed archive digests. The import option also compares initial operational file digests. These checks run on the local tree. The original Context CLI verifies its own committed snapshot.
 
+## Task Engine boundary
+
+The [Rust proof of concept](../../management/task-engine-poc/Cargo.toml) evaluates bundled synthetic tasks. The staged Git-backed Context remains the input for future adoption. The existing Python reader continues to manage read-only access to canonical records and sealed archives. [Upstream provenance and notices](../../management/task-engine-poc/PROVENANCE.md)
+
+| Boundary | Contract |
+| --- | --- |
+| Approved records | Each stable CIRNET ID resolves to exactly one Markdown record across the operational and historical stores. Records carry repository and milestone associations, scope, lifecycle, dependencies, acceptance criteria and evidence references. Archives retain their original identity and read-only provenance. |
+| Execution and acceptance | Task Continuity owns execution progress. Tests and claims provide verification evidence. The owner explicitly approves scope and accepts completed work. A prerequisite satisfies a dependency only when its completion is explicitly accepted and bound to verified evidence. Cancellation leaves a resolvable historical ID without satisfying its dependents. |
+| Readiness | Evaluate the full authorized corpus before filtering a view. An approved operational task is ready when every prerequisite is accepted. Reject duplicate IDs, invalid metadata, unresolved dependencies, self-edges and cycles before returning any actionable rows. |
+| Consumer results | The prototype emits schema-versioned, ID-ordered JSON with lifecycle, associations, acceptance reference, readiness and blocking IDs. Future CLI, MCP and Qt consumers can use a read-only Rust boundary. The production adapter must verify snapshot and archive digests, permission, reference integrity and authoritative acceptance before building its input. |
+
+The prototype recognizes fixture metadata in the Context section layout. Its synthetic evidence locators serve to demonstrate syntax and the acceptance gate. Run the two bundled cases from Rules with an external Cargo target directory. Token and fixture constraints in the PoC are provisional.
+
+```powershell
+cargo run --offline --locked --manifest-path management/task-engine-poc/Cargo.toml -- before
+cargo run --offline --locked --manifest-path management/task-engine-poc/Cargo.toml -- after
+```
+
 ## Roadmap
 
 1. Clean Foundation & Context Archive.
