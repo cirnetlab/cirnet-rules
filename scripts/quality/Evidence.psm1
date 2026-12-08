@@ -9,12 +9,16 @@ Import-Module (Join-Path $PSScriptRoot '../continuity/Repository.psm1')
 function Read-CirnetQualityArtifact([string]$Path, [string]$Sha256) {
     if ($Sha256 -cnotmatch '^[a-f0-9]{64}\z') { throw 'Supply the externally pinned artifact SHA-256.' }
     $resolved = Resolve-CirnetRoot -Path $Path
-    $file = [IO.FileInfo]::new($resolved)
-    if (!$file.Exists -or $file.LinkType -or ($file.Attributes -band [IO.FileAttributes]::Device)) {
+    $file = Get-Item -LiteralPath $resolved -Force -ErrorAction SilentlyContinue
+    if ($file -isnot [IO.FileInfo] -or $file.LinkType -or
+        ($file.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device))) {
         throw 'Quality artifact is unavailable or is not a regular file.'
     }
-    if (!$IsWindows -and [string]$file.UnixStat.ItemType -cne 'File') {
-        throw 'Quality artifact has an unsupported filesystem type.'
+    if (!$IsWindows) {
+        $stat = $file.PSObject.Properties['UnixStat']
+        if (!$stat -or !$stat.Value -or [string]$stat.Value.ItemType -cne 'File' -or $stat.Value.HardlinkCount -ne 1) {
+            throw 'Quality artifact has an unsupported filesystem type.'
+        }
     }
     $content = Read-ContinuityBytes $resolved 8MB
     if ((Get-CirnetPayloadHash $content) -cne $Sha256) { throw 'Quality artifact SHA-256 mismatch.' }

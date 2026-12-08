@@ -63,3 +63,47 @@ $obligation.criterionIds = @('AC-04')
 $saved.Git.Current.head = '3'*40
 if ((Read-ClaimProjection).applicability -cne 'stale') { throw 'A mismatched candidate was treated as current.' }
 Write-Output 'PASS strict claim mapping, basis shape and provenance checks'
+
+$artifact = Join-Path (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName ('cirnet-quality-artifact-' + [guid]::NewGuid().ToString('N'))
+$payload = [Text.Encoding]::UTF8.GetBytes('{"schemaVersion":1}')
+try {
+    [void][IO.Directory]::CreateDirectory($artifact)
+    $file = Join-Path $artifact 'report.json'
+    [IO.File]::WriteAllBytes($file, $payload)
+    $digest = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
+    if ([Convert]::ToBase64String((Read-CirnetQualityArtifact $file $digest)) -cne [Convert]::ToBase64String($payload)) {
+        throw 'Reading the pinned regular file changed its bytes.'
+    }
+    foreach ($case in @(
+        @{Path=$file; Digest=('a'*64); Reason='SHA-256 mismatch'},
+        @{Path=$artifact; Digest=$digest; Reason='not a regular file'}
+    )) {
+        try {
+            $null = Read-CirnetQualityArtifact $case.Path $case.Digest
+            throw 'Unsafe quality artifact was accepted.'
+        }
+        catch {
+            if ($_.Exception.Message -cnotlike "*$($case.Reason)*") { throw }
+        }
+    }
+    if (!$IsWindows) {
+        $alias = Join-Path $artifact 'alias.json'
+        try {
+            $null = New-Item -ItemType HardLink -Path $alias -Target $file
+            try {
+                $null = Read-CirnetQualityArtifact $alias $digest
+                throw 'A Unix hardlink was accepted as a quality artifact.'
+            }
+            catch {
+                if ($_.Exception.Message -cnotlike '*not a regular file*' -and
+                    $_.Exception.Message -cnotlike '*unsupported filesystem type*') { throw }
+            }
+        }
+        finally { [IO.File]::Delete($alias) }
+    }
+    Write-Output 'PASS pinned regular artifact, mismatched digest and directory rejection'
+}
+finally {
+    [IO.File]::Delete((Join-Path $artifact 'report.json'))
+    [IO.Directory]::Delete($artifact)
+}
