@@ -1,6 +1,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../shared/Bundle.psm1')
+Import-Module (Join-Path $PSScriptRoot 'OperationalPackage.psm1')
 
 $script:Utf8 = [Text.UTF8Encoding]::new($false, $true)
 $script:BeginMarker = '<!-- CIRNET TOOLKIT BEGIN -->'
@@ -110,6 +111,10 @@ function ConvertTo-FileJson($Data) {
 }
 
 function Test-OwnedRelative($Layout, [string]$Relative) {
+    if ($Layout.Agent -ceq 'operational-windows-x64') {
+        return $Relative.StartsWith('app/', [StringComparison]::Ordinal) -and
+            (Test-CirnetOperationalPath $Relative.Substring(4))
+    }
     if ($Layout.Common -and $Relative -ceq $Layout.Common) { return $true }
     $prefix = [regex]::Escape($Layout.Skills)
     return $Relative -cmatch "^$prefix/cirnet-[a-z0-9]+(?:-[a-z0-9]+)*/.+$"
@@ -238,6 +243,63 @@ function Write-ScopeWarnings($Layout, [string[]]$Skills) {
 function Test-ContainedPath([string]$Root, [string]$Path) {
     $relative = [IO.Path]::GetRelativePath($Root, $Path).Replace('\', '/')
     return ($relative -ne '..' -and -not $relative.StartsWith('../') -and -not [IO.Path]::IsPathRooted($relative))
+}
+
+function Get-CirnetOperationalLayout {
+    param([Parameter(Mandatory)][string]$InstallRoot)
+    if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+        throw 'Operational installation currently requires Windows x64.'
+    }
+    $root = Resolve-CirnetRoot -Path $InstallRoot
+    [pscustomobject]@{
+        Agent = 'operational-windows-x64'; Home = $root; Client = $root
+        Baseline = ''; BaselineScope = 'home'
+        State = '.cirnet-operational/state.json'; Backups = '.cirnet-operational/backups'
+    }
+}
+
+function Get-CirnetOperationalInstallPlan {
+    param([string]$Source, [string]$ManifestSha256, $Layout, [switch]$CheckPending)
+    $bundle = Read-CirnetOperationalPackage -Source $Source -ManifestSha256 $ManifestSha256
+    if ((Test-ContainedPath $bundle.Root $Layout.Home) -or (Test-ContainedPath $Layout.Home $bundle.Root)) {
+        throw 'Operational installation and package roots must not overlap.'
+    }
+    $state = Get-TargetPath $Layout 'home' $Layout.State
+    if ($CheckPending) { Assert-TransactionMarkers @($state) }
+    $beforeState = Read-FileBytes $state
+    $owned = Read-Ownership $Layout $beforeState $state
+    $entries = [Collections.Generic.List[object]]::new()
+    $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $app = Get-TargetPath $Layout 'home' 'app'
+    if ([IO.Directory]::Exists($app)) {
+        foreach ($item in Get-ChildItem -LiteralPath $app -Force -Recurse) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Operational installation contains a reparse point: '$($item.FullName)'."
+            }
+            if ($item.PSIsContainer) { continue }
+            $relative = [IO.Path]::GetRelativePath($Layout.Home, $item.FullName).Replace('\', '/')
+            if (!$owned.ContainsKey($relative)) { throw "Operational installation contains an unowned file: '$relative'." }
+        }
+    }
+    foreach ($path in $bundle.Files.Keys) { $expected.Add("app/$path", $bundle.Files[$path]) }
+    foreach ($relative in (@($expected.Keys) + @($owned.Keys) | Sort-Object -Unique)) {
+        $target = Get-TargetPath $Layout 'home' $relative
+        $before = Read-FileBytes $target
+        if ((Get-BytesHash $before) -cne $owned[$relative]) { throw "Operational installation ownership differs at '$relative'." }
+        $after = $null
+        if ($expected.ContainsKey($relative)) {
+            $path = Resolve-CirnetPath -Root $bundle.Root -Relative $relative.Substring(4)
+            $after = Read-FileBytes $path
+            if ((Get-BytesHash $after) -cne $expected[$relative]) { throw "Operational package changed while reading '$path'." }
+        }
+        $entries.Add((New-Change 'home' $relative $target $before $after))
+    }
+    $files = @(foreach ($relative in ($expected.Keys | Sort-Object -CaseSensitive)) {
+        [ordered]@{ relative = $relative; hash = $expected[$relative] }
+    })
+    $afterState = ConvertTo-FileJson ([ordered]@{ format = 1; agent = $Layout.Agent; files = $files })
+    $entries.Add((New-Change 'home' $Layout.State $state $beforeState $afterState))
+    [pscustomobject]@{ Layout = $Layout; Entries = $entries; Manifest = $bundle.Manifest }
 }
 
 function Get-CirnetInstallPlan {
@@ -380,13 +442,17 @@ function Save-CirnetInstall {
         }
         throw "Install failed. Backup receipt destination was '$receipt'. $cause"
     }
+    if ($layout.Agent -ceq 'operational-windows-x64') {
+        Write-Host 'Installed the CIRNET Windows operational package.'
+        return [pscustomobject]@{ Backup = $receipt; InstallRoot = $layout.Home; Revision = $Plan.Manifest.revision }
+    }
     Write-Host 'Installed selected CIRNET rules and skills.'
 }
 
 function Write-InstallBackup($Plan, [object[]]$Changes, [string]$Backup, [string]$Receipt, [string]$Id) {
     $layout = $Plan.Layout
     [void][IO.Directory]::CreateDirectory((Resolve-CirnetRoot -Path $Backup))
-    $baseline = Get-TargetPath $layout $layout.BaselineScope $layout.Baseline
+    $baseline = if ($layout.Baseline) { Get-TargetPath $layout $layout.BaselineScope $layout.Baseline }
     $records = @(for ($index = 0; $index -lt $Changes.Count; $index++) {
         $entry = $Changes[$index]
         $oldFile = if ($null -ne $entry.Before) { Write-BackupCopy $Backup "file-$index.bin" $entry.Before $entry.BeforeHash }
@@ -513,7 +579,8 @@ function Get-CirnetRestorePlan {
         $record = $data['files'][$index]
         if ($record -isnot [Collections.IDictionary] -or $record['scope'] -isnot [string] -or $record['relative'] -isnot [string] -or
             -not $record.Contains('before') -or -not (Test-OptionalHash $record['before']) -or
-            $record['after'] -isnot [string] -or -not (Test-OptionalHash $record['after'])) {
+            -not $record.Contains('after') -or -not (Test-OptionalHash $record['after']) -or
+            ($null -eq $record['after'] -and ($Layout.Agent -cne 'operational-windows-x64' -or $null -eq $record['before']))) {
             throw "Invalid backup record $index in $receipt."
         }
         $scope = $record['scope']
@@ -998,4 +1065,5 @@ function Invoke-CirnetChanges {
     if ($null -ne $cause) { throw "Write failed ($cause). Target changes rolled back ($($applied.Count) files)." }
 }
 
-Export-ModuleMember -Function Enter-CirnetInstallGuard, Get-CirnetInstallLayout, Get-CirnetInstallPlan, Show-CirnetInstallPlan, Save-CirnetInstall, Get-CirnetRestorePlan, Save-CirnetRestore
+Export-ModuleMember -Function Enter-CirnetInstallGuard, Get-CirnetInstallLayout, Get-CirnetInstallPlan, Show-CirnetInstallPlan,
+    Save-CirnetInstall, Get-CirnetRestorePlan, Save-CirnetRestore, Get-CirnetOperationalLayout, Get-CirnetOperationalInstallPlan

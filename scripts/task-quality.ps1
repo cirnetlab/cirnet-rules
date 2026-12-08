@@ -24,6 +24,8 @@ param(
     [string]$ProgressBindingsFile,
     [ValidateSet('codex','claude-code')][string]$AgentFamily='codex',
     [string]$ManagementRevision,
+    [string]$ManagementRepository,
+    [ValidatePattern('^[a-f0-9]{64}\z')][string]$ExpectedExecutionSha256,
     [string]$TaskId,
     [string]$ClaimResultPath,
     [string]$ClaimResultSha256,
@@ -127,7 +129,14 @@ function Read-QualityContexts {
     }
     $task = if ($ManagementRevision -or ($TaskId -and !$ClaimResultPath)) {
         if (!$TaskId -or $ManagementRevision -cnotmatch '^[a-f0-9]{40}$') { throw 'Supply an exact staged management revision and Task ID.' }
-        Read-QualityNative @('--repo',$rules,'--rev',$ManagementRevision,'context',$TaskId.ToUpperInvariant())
+        $management = if ($ManagementRepository) { Resolve-CirnetRoot -Path $ManagementRepository } else { $rules }
+        $context = Read-QualityNative @('--repo',$management,'--rev',$ManagementRevision,'context',$TaskId.ToUpperInvariant())
+        if ($context.authority -cne 'staged-read-only' -or $context.revision -cne $ManagementRevision -or
+            $context.result.task.id -cne $TaskId.ToUpperInvariant() -or
+            ($ExpectedExecutionSha256 -and $context.result.task.executionSha256 -cne $ExpectedExecutionSha256)) {
+            throw 'The selected staged task identity changed. Refresh the task before verification preview.'
+        }
+        $context
     }
     @{progress=$progress;task=$task}
 }
@@ -285,6 +294,9 @@ function Invoke-QualityAction {
 }
 
 try {
+    if (($ManagementRepository -or $ExpectedExecutionSha256) -and ($Action -cne 'Report' -or !$ManagementRevision -or !$TaskId)) {
+        throw 'The management repository and execution digest require a pinned Report task.'
+    }
     $workspace = if ($Repository) { (Get-Item -LiteralPath (Resolve-CirnetRoot -Path $Repository)).FullName } else { $rules }
     $enginePath = if ($Engine) { Resolve-CirnetRoot -Path $Engine } else { $null }
     $result = Invoke-QualityAction

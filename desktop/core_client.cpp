@@ -1,5 +1,6 @@
 #include "core_client.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -76,7 +77,13 @@ void CoreClient::request(const DashboardConnection &connection, const QString &q
 {
     cancel();
     const auto repository = QDir::toNativeSeparators(QDir::cleanPath(connection.repository));
-    const auto script = QDir(repository).filePath(QStringLiteral("desktop/read-core.ps1"));
+    const auto applicationRoot = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("..");
+    const auto bridgeRoot = connection.installed ? applicationRoot : repository;
+    if (connection.installed && !QFileInfo(QDir(applicationRoot).filePath("operational.json")).isFile()) {
+        fail(tr("The installed Dashboard manifest is unavailable."));
+        return;
+    }
+    const auto script = QDir(bridgeRoot).absoluteFilePath(QStringLiteral("desktop/read-core.ps1"));
     static const QRegularExpression revisionPattern(QStringLiteral("\\A[a-f0-9]{40}\\z"));
     if (!localAbsolute(connection.repository) || !localAbsolute(connection.shell)
         || !localAbsolute(connection.engine)

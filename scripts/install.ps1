@@ -1,11 +1,14 @@
 #requires -Version 7.0
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Toolkit')]
 param(
     [Parameter(Mandatory)][string]$Source,
-    [Parameter(Mandatory)][ValidateSet('Codex', 'Claude', 'Antigravity')][string]$Agent,
-    [string]$HomeRoot,
-    [string]$CodexHome,
-    [AllowEmptyCollection()][string[]]$Skills,
+    [Parameter(Mandatory, ParameterSetName = 'Toolkit')][ValidateSet('Codex', 'Claude', 'Antigravity')][string]$Agent,
+    [Parameter(ParameterSetName = 'Toolkit')][string]$HomeRoot,
+    [Parameter(ParameterSetName = 'Toolkit')][string]$CodexHome,
+    [Parameter(ParameterSetName = 'Toolkit')][AllowEmptyCollection()][string[]]$Skills,
+    [Parameter(Mandatory, ParameterSetName = 'Operational')][switch]$Operational,
+    [Parameter(Mandatory, ParameterSetName = 'Operational')][string]$InstallRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Operational')][string]$ManifestSha256,
     [switch]$Apply,
     [ValidateRange(1, 300)][int]$LockTimeoutSeconds = 10
 )
@@ -15,13 +18,19 @@ Import-Module (Join-Path $PSScriptRoot 'distribution/InstallSupport.psm1')
 $guard = $null
 try {
     if ($Apply -and -not $WhatIfPreference) { $guard = Enter-CirnetInstallGuard -TimeoutSeconds $LockTimeoutSeconds }
-    $layout = Get-CirnetInstallLayout -Agent $Agent -HomeRoot $HomeRoot -CodexHome $CodexHome
-    $plan = Get-CirnetInstallPlan -Source $Source -Layout $layout -Skills $Skills -CheckPending:($null -ne $guard)
+    if ($Operational) {
+        $layout = Get-CirnetOperationalLayout -InstallRoot $InstallRoot
+        $plan = Get-CirnetOperationalInstallPlan -Source $Source -ManifestSha256 $ManifestSha256 -Layout $layout -CheckPending:($null -ne $guard)
+    } else {
+        $layout = Get-CirnetInstallLayout -Agent $Agent -HomeRoot $HomeRoot -CodexHome $CodexHome
+        $plan = Get-CirnetInstallPlan -Source $Source -Layout $layout -Skills $Skills -CheckPending:($null -ne $guard)
+    }
     $changes = @($plan.Entries | Where-Object { $_.BeforeHash -cne $_.AfterHash })
     Show-CirnetInstallPlan -Plan $plan -Action 'install'
     if ($changes.Count -eq 0) {
-        Write-Host 'The selected rules and skills are already installed.'
-    } elseif ($Apply -and $PSCmdlet.ShouldProcess($layout.Home, "Install CIRNET for $Agent")) {
+        if ($Operational) { Write-Host 'The selected operational package is already installed.' }
+        else { Write-Host 'The selected rules and skills are already installed.' }
+    } elseif ($Apply -and $PSCmdlet.ShouldProcess($layout.Home, "Install CIRNET for $($layout.Agent)")) {
         Save-CirnetInstall -Plan $plan -Changes $changes
     } else {
         Write-Host 'Preview complete. No files changed.'

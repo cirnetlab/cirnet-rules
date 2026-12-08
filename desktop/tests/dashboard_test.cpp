@@ -1,5 +1,6 @@
 #include "dashboard.h"
 
+#include <QAction>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -26,6 +27,7 @@ private slots:
     void navigationAndFiltering();
     void failedSectionClearsCounts();
     void nativeSession();
+    void taskOperationPreviews();
 
 private:
     QTemporaryDir root_;
@@ -57,6 +59,7 @@ void DashboardTest::backendFailures_data()
     QTest::newRow("exit") << "Crash";
     QTest::newRow("timeout") << "Slow";
     QTest::newRow("missing shell") << "Missing";
+    QTest::newRow("missing installed manifest") << "MissingManifest";
 }
 
 void DashboardTest::backendFailures()
@@ -67,10 +70,14 @@ void DashboardTest::backendFailures()
     auto settings = connection_;
     if (query == "Missing")
         settings.shell += "-missing";
+    if (query == "MissingManifest")
+        settings.installed = true;
     client.request(settings, query);
     QTRY_COMPARE(results.size(), 1);
     QVERIFY(results.at(0).at(0).toJsonObject().isEmpty());
     QVERIFY(!results.at(0).at(1).toString().isEmpty());
+    if (query == "MissingManifest")
+        QVERIFY(results.at(0).at(1).toString().contains("installed Dashboard manifest"));
 }
 
 void DashboardTest::supersededRequest()
@@ -116,6 +123,11 @@ void DashboardTest::navigationAndFiltering()
     auto *related = window.findChild<QPushButton *>("related");
     QTest::mouseClick(related, Qt::LeftButton);
     QTRY_VERIFY(detail->toPlainText().contains("Requirements from test snapshot"));
+    QVERIFY(window.findChild<QPushButton *>("taskOperations")->isVisible());
+    window.findChild<QAction *>("previewHandoff")->trigger();
+    QTRY_VERIFY(detail->toPlainText().contains("TaskHandoff selected task"));
+    window.findChild<QAction *>("previewVerification")->trigger();
+    QTRY_VERIFY(detail->toPlainText().contains("TaskVerification selected task"));
 
     auto *refresh = window.findChild<QPushButton *>("refresh");
     QTest::mouseClick(refresh, Qt::LeftButton);
@@ -262,6 +274,44 @@ void DashboardTest::nativeSession()
     QCOMPARE(table->item(0, 1)->text(), "continuity");
     QVERIFY(fixture.findChild<QLabel *>("source")->text().contains("ISOLATED FIXTURE"));
     QVERIFY(capture(fixture, "07-fixture-after.png"));
+}
+
+void DashboardTest::taskOperationPreviews()
+{
+    const auto output = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    if (output.isEmpty())
+        QSKIP("No actual desktop evidence session selected.");
+    QVERIFY(QGuiApplication::platformName() != "offscreen");
+    const DashboardConnection actual{
+        qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ACTUAL_PROFILE"), false
+    };
+    QSettings preferences(QDir(output).filePath("native-preview-ui.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    Dashboard window(actual, preferences);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.findChild<QListWidget *>("navigation")->setCurrentRow(3);
+    auto *filter = window.findChild<QLineEdit *>("filter");
+    filter->setText("NV-010");
+    auto *table = window.findChild<QTableWidget *>("records");
+    QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(), 1, 46000);
+    QVERIFY(window.findChild<QPushButton *>("taskOperations")->isVisible());
+
+    auto *details = window.findChild<QPlainTextEdit *>("detail");
+    window.findChild<QAction *>("previewHandoff")->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(details->toPlainText().contains("handoff-only")
+                             && details->toPlainText().contains("staged-read-only"), 46000);
+    auto *verification = window.findChild<QAction *>("previewVerification");
+    verification->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(details->toPlainText().contains("Selected task verification")
+                             && details->toPlainText().contains("ownerAccepted"), 46000);
+    const auto capture = window.screen()->grabWindow(window.winId());
+    QVERIFY(!capture.isNull());
+    QVERIFY(capture.save(QDir(output).filePath("task-verification-preview.png")));
 }
 
 QTEST_MAIN(DashboardTest)

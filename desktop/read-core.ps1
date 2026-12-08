@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Overview','Repositories','Roadmap','Tasks','Task','Agents',
+    [Parameter(Mandatory)][ValidateSet('Overview','Repositories','Roadmap','Tasks','Task','TaskHandoff','TaskVerification','Agents',
         'Continuity','Quality','Benchmark','Evidence','Rules','Archive','Document')][string]$Query,
     [Parameter(Mandatory)][string]$Repository,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}\z')][string]$Revision,
@@ -104,12 +104,16 @@ function Read-Repository([string]$Path) {
     @{ path=$binding.root; head=$head; origin=$origin }
 }
 
-function Read-Execution([string]$Action,[string]$Family) {
+function Read-Execution([string]$Action,[string]$Family,$Task = $null) {
     $arguments = @{Action=$Action;AgentFamily=$Family}
     if ($Action -eq 'Handoff') {
         $arguments.Engine = $Engine
         $arguments.Repository = $Repository
         $arguments.Revision = $Revision
+        if ($Task) {
+            $arguments.TaskId = $Task.id
+            $arguments.ExpectedExecutionSha256 = $Task.executionSha256
+        }
     }
     if ($Action -eq 'Progress') {
         $arguments.Engine = $Engine
@@ -118,13 +122,18 @@ function Read-Execution([string]$Action,[string]$Family) {
     }
     $response = & (Join-Path $scripts 'task-execution.ps1') @arguments | ConvertFrom-Json -AsHashtable -Depth 42
     if ($response.schemaVersion -ne 1 -or $response.agentFamily -cne $Family -or
-        ($Action -eq 'Handoff' -and $response.managementRevision -cne $Revision)) {
+        ($Action -eq 'Handoff' -and ($response.managementRevision -cne $Revision -or
+            $response.result.managementAuthority -cne 'staged-read-only'))) {
         throw 'Unsupported execution schema, family or revision.'
+    }
+    if ($Task -and ($response.result.state -cne 'handoff-only' -or $response.result.taskId -cne $Task.id -or
+        $response.result.context.task.executionSha256 -cne $Task.executionSha256)) {
+        throw 'Execution handoff disagrees with the selected staged task.'
     }
     $response
 }
 
-function Read-Quality([string]$Action) {
+function Read-Quality([string]$Action,$Task = $null) {
     $binding = if ($options['qualityRepository']) { Read-LocalPath $options['qualityRepository'] } else { $Repository }
     $arguments = @{Action=$Action;Engine=(Read-LocalPath $Engine);Repository=$binding}
     if ($Action -ne 'Tools') {
@@ -138,14 +147,27 @@ function Read-Quality([string]$Action) {
         }
     }
     if ($Action -eq 'Report') {
-        foreach ($key in 'SoftwareReportPath','AgentSessionPath','ArtifactPath','ClaimResultPath','ClaimCheckpointRoot') {
+        foreach ($key in 'SoftwareReportPath','AgentSessionPath','ArtifactPath','ClaimCheckpointRoot') {
             if ($options[$key]) { $arguments[$key] = Read-LocalPath $options[$key] }
+        }
+        if ($options['ClaimResultPath']) {
+            $null = Resolve-ContinuityFile $binding $options['ClaimResultPath']
+            $arguments.ClaimResultPath = $options['ClaimResultPath']
         }
         foreach ($key in 'SoftwareReportSha256','AgentManifestSha256','AgentSummarySha256',
             'AgentEvidenceIndexSha256','AgentQualityReportSha256','ArtifactSha256','Tool',
             'ClaimResultSha256','ClaimCheckpointId','ClaimEvidenceId','ClaimCheckId','TaskId','ManagementRevision') {
             if ($options[$key]) { $arguments[$key] = $options[$key] }
         }
+    }
+    if ($Task) {
+        if ($arguments['ClaimResultPath'] -and $arguments['TaskId'] -cne $Task.id) {
+            throw 'The selected evidence profile binds a claim to another task.'
+        }
+        $arguments.TaskId = $Task.id
+        $arguments.ManagementRevision = $Revision
+        $arguments.ManagementRepository = $Repository
+        $arguments.ExpectedExecutionSha256 = $Task.executionSha256
     }
     $response = & (Join-Path $scripts 'task-quality.ps1') @arguments | ConvertFrom-Json -AsHashtable -Depth 48
     if ($response.schemaVersion -ne 1 -or $response.authority -cne 'quality-read-model') {
@@ -157,6 +179,21 @@ function Read-Quality([string]$Action) {
         throw 'Quality result disagrees with the requested revisions.'
     }
     $response
+}
+
+function Read-CurrentTaskPreview([scriptblock]$Preview) {
+    if ($Record -cnotmatch '^(NV-[0-9]{3})@([a-f0-9]{64})\z') {
+        throw 'Select a task from an exact committed observation.'
+    }
+    $identity = @{id=$Matches[1];executionSha256=$Matches[2]}
+    if ((Get-ContinuityHead $worktree) -cne $Revision) {
+        throw 'The Rules worktree HEAD differs from the selected management revision.'
+    }
+    $result = & $Preview $identity
+    if ((Get-ContinuityHead $worktree) -cne $Revision) {
+        throw 'The Rules worktree changed while the preview was loading.'
+    }
+    $result
 }
 
 function Read-Continuity {
@@ -212,7 +249,7 @@ function Read-Document {
 }
 
 try {
-    $null = Get-ContinuityRepository (Read-LocalPath $Repository)
+    $worktree = Get-ContinuityRepository (Read-LocalPath $Repository)
     $commit = (Invoke-ContinuityGit -Root $Repository -GitArgs @('rev-parse','--verify',"$Revision^{commit}")).Text.Trim()
     if ($commit -cne $Revision) { throw 'Select the exact commit object for the Rules snapshot.' }
     $expectedGeneration = ''
@@ -279,6 +316,16 @@ try {
                 $response
             }
             Get-Section 'Task source' { Get-RecordSource $taskId }
+        }
+        'TaskHandoff' {
+            Get-Section 'Selected task handoff' {
+                Read-CurrentTaskPreview { param($task) Read-Execution Handoff 'codex' $task }
+            }
+        }
+        'TaskVerification' {
+            Get-Section 'Selected task verification' {
+                Read-CurrentTaskPreview { param($task) Read-Quality Report $task }
+            }
         }
         'Agents' {
             Get-Section 'Codex' { Read-Execution Providers 'codex' }

@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -225,7 +226,21 @@ QWidget *Dashboard::makeRecords()
     rightLayout->addWidget(detail_, 1);
     related_ = new QPushButton;
     related_->setObjectName("related");
-    rightLayout->addWidget(related_, 0, Qt::AlignRight);
+    auto *operations = new QHBoxLayout;
+    taskOperations_ = new QPushButton;
+    taskOperations_->setObjectName("taskOperations");
+    auto *menu = new QMenu(taskOperations_);
+    handoff_ = menu->addAction(QString{});
+    handoff_->setObjectName("previewHandoff");
+    verification_ = menu->addAction(QString{});
+    verification_->setObjectName("previewVerification");
+    taskOperations_->setMenu(menu);
+    connect(handoff_, &QAction::triggered, this, [this] { previewTaskOperation("TaskHandoff"); });
+    connect(verification_, &QAction::triggered, this, [this] { previewTaskOperation("TaskVerification"); });
+    operations->addStretch();
+    operations->addWidget(related_);
+    operations->addWidget(taskOperations_);
+    rightLayout->addLayout(operations);
     split->addWidget(right);
     split->setSizes({560, 400});
     body->addWidget(split, 1);
@@ -295,7 +310,7 @@ void Dashboard::applySettings()
 {
     connection_ = {repositoryField_->text().trimmed(), revisionField_->text().trimmed(),
                    engineField_->text().trimmed(), shellField_->text().trimmed(),
-                   profileField_->text().trimmed(), fixtureField_->isChecked()};
+                   profileField_->text().trimmed(), fixtureField_->isChecked(), connection_.installed};
     const bool automatic = autoRefreshField_->isChecked();
     if (automatic)
         refreshTimer_.start();
@@ -342,6 +357,9 @@ void Dashboard::updateLabels()
     table_->setHorizontalHeaderLabels({label("Record", "Hồ sơ"), label("State", "Trạng thái")});
     refresh_->setText(busy_ ? label("Cancel refresh", "Hủy làm mới") : label("Refresh", "Làm mới"));
     apply_->setText(label("Apply settings", "Áp dụng cài đặt"));
+    taskOperations_->setText(label("Preview task action", "Xem trước thao tác"));
+    handoff_->setText(label("Agent handoff", "Bàn giao Agent"));
+    verification_->setText(label("Verification and evidence", "Kiểm chứng và bằng chứng"));
     appearanceField_->setItemText(0, label("Dark", "Tối"));
     appearanceField_->setItemText(1, label("Light", "Sáng"));
     metricLabels_[0]->setText(label("Context records", "Hồ sơ Context"));
@@ -621,6 +639,7 @@ void Dashboard::showRow(int index)
     if (!name) {
         detail_->setPlainText(observed_.isEmpty() ? QString{} : label("No matching records.", "Không có hồ sơ phù hợp."));
         related_->hide();
+        taskOperations_->hide();
         return;
     }
     const auto &row = rows_.at(name->data(Qt::UserRole).toLongLong());
@@ -630,6 +649,8 @@ void Dashboard::showRow(int index)
                            ? label("No evidence available.", "Chưa có bằng chứng.") : readable(row.data)));
     related_->setText(label("Open source details", "Mở chi tiết nguồn"));
     related_->setVisible(!row.query.isEmpty());
+    taskOperations_->setVisible(!connection_.fixture && row.query == "Task"
+                                && row.data.toObject().value("executionSha256").isString());
 }
 
 void Dashboard::openRelated()
@@ -644,6 +665,19 @@ void Dashboard::openRelated()
                             ? row.record + "@" + row.revision : row.record;
         detailClient_.request(connection_, row.query, record);
     }
+}
+
+void Dashboard::previewTaskOperation(const QString &query)
+{
+    const auto *item = table_->item(table_->currentRow(), 0);
+    if (!item || connection_.fixture)
+        return;
+    const auto &row = rows_.at(item->data(Qt::UserRole).toLongLong());
+    const auto digest = row.data.toObject().value("executionSha256").toString();
+    if (row.query != "Task" || digest.isEmpty())
+        return;
+    detail_->setPlainText(label("Loading task preview…", "Đang tải bản xem trước…"));
+    detailClient_.request(connection_, query, row.record + "@" + digest);
 }
 
 void Dashboard::showNotice(const QString &message)
@@ -683,13 +717,13 @@ void Dashboard::applyAppearance()
         QListWidget#navigation::item { min-height: 35px; border-radius: 6px; padding-left: 8px; }
         QListWidget::item:hover { background: %2; }
         QListWidget::item:selected, QTableWidget::item:selected { background: %8; color: %5; }
-        QLineEdit, QTableWidget, QPlainTextEdit, QComboBox, QPushButton {
+        QLineEdit, QTableWidget, QPlainTextEdit, QComboBox, QPushButton, QMenu {
             background: %2; border: 1px solid %4; border-radius: 6px; padding: 7px;
             selection-background-color: %8; selection-color: %5;
         }
         QTableWidget { alternate-background-color: %3; padding: 0; }
         QHeaderView::section { background: %3; border: 0; border-bottom: 1px solid %4; padding: 8px; }
-        QPushButton:hover { background: %8; }
+        QPushButton:hover, QMenu::item:selected { background: %8; }
         QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QPushButton:focus,
         QListWidget::item:focus, QTableWidget:focus { border: 1px solid %7; }
         QSplitter::handle { background: %4; }

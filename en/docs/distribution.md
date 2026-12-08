@@ -56,6 +56,45 @@ The Windows and Ubuntu checks verify the package manifest, payload hashes and
 round trips through isolated Codex, Claude Code and Antigravity file layouts.
 For evidence of actual client discovery, follow [setup](setup.md).
 
+## Qualify the Windows operational package
+
+The operational composition adds the Windows x64 Dashboard, Task Engine,
+local bridge, Rules and verification entrypoints to the existing format 1
+toolkit bundle. Use a trusted reviewed checkout and the local component
+staging directory. Its components.json pins the Git revision, format, platform,
+toolchain, source fingerprints, build evidence hashes and SHA-256 of each
+approved runtime or notice file. Get-CirnetOperationalBuildIdentity in the
+distribution module computes the current Core and Dashboard fingerprints.
+Keep the component lock and build logs with the qualification evidence.
+
+```powershell
+./scripts/package.ps1 -Output $output -Revision $reviewedRevision -Components $stage -ComponentsSha256 $componentHash -Apply
+./scripts/package.ps1 -Verify -Operational -Source $expanded -ManifestSha256 $manifestHash
+./scripts/install.ps1 -Operational -Source $expanded -InstallRoot $isolated -ManifestSha256 $manifestHash -Apply
+./scripts/verify-install.ps1 -Operational -Source $expanded -InstallRoot $isolated -ManifestSha256 $manifestHash
+& "$isolated/app/Start-Dashboard.ps1" -Repository $checkout -Revision $managementRevision -ManifestSha256 $manifestHash
+```
+
+Use the manifest SHA-256 from the reviewed package result. Launch with
+PowerShell 7.2+ and an approved local Git checkout. The launcher resolves the
+packaged Core and Qt runtime relative to the installed application. The host
+must provide Git and the Windows runtime dependencies for the native Core.
+The launcher stores UI preferences under data/dashboard.ini by default and
+accepts a local evidence profile. Checkpoints and canonical records retain
+their existing storage and authority. Benchmark workloads and strict pinned
+claim review use the approved originating checkout when their engines or
+retained evidence require its Git and verifier identities.
+
+For an upgrade, use the same install root and the reviewed new manifest.
+Keep the backup receipt printed by the installer. To reverse an authorized
+upgrade, pass that receipt to restore.ps1 with -Operational, -InstallRoot
+and -Apply. Use -RecoverInterrupted for a supported incomplete transaction.
+Verify the restored installation against its original package manifest.
+
+The bundle is for local qualification. Before broader distribution, review
+the exact Qt and toolchain notices, runtime replacement, and corresponding
+source obligations for the kit in use. [Qt LGPL guidance](https://www.qt.io/development/open-source-lgpl-obligations)
+
 ## Task Continuity
 
 Run `scripts/task-continuity.ps1` and its modules with PowerShell 7 from an

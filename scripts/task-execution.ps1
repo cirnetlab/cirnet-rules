@@ -9,6 +9,7 @@ param(
     [string]$Repository,
     [string]$Revision,
     [string]$TaskId,
+    [ValidatePattern('^[a-f0-9]{64}\z')][string]$ExpectedExecutionSha256,
     [string]$HandoffFile,
     [string]$ExpectedSha256,
     [switch]$ConfirmStopped,
@@ -248,6 +249,9 @@ function Invoke-FixtureCycle([string]$EnginePath) {
 }
 
 function Invoke-ExecutionAction {
+    if ($ExpectedExecutionSha256 -and ($Action -cne 'Handoff' -or !$TaskId)) {
+        throw 'An expected task execution digest requires a selected Handoff task.'
+    }
     if ($Action -ceq 'Providers') {
         return Get-CirnetAgentProvider -AgentFamily $AgentFamily -WorkingDirectory $rulesRoot
     }
@@ -261,12 +265,20 @@ function Invoke-ExecutionAction {
         $arguments = @('--repo',(Resolve-CirnetRoot -Path $Repository),'--rev',$Revision)
         $arguments += if ($TaskId) { @('context',$TaskId) } else { @('execution') }
         $read = Invoke-ExecutionEngine $enginePath $rulesRoot $arguments
+        if ($read.revision -cne $Revision -or $read.authority -cne 'staged-read-only') {
+            throw 'The handoff result does not identify the requested staged snapshot.'
+        }
         $script:sourceRevision = $read.revision
-        $provider = Get-CirnetAgentProvider -AgentFamily $AgentFamily -WorkingDirectory $rulesRoot
         $context = if ($TaskId) { $read.result } else { $read.result.selected }
+        if ($ExpectedExecutionSha256 -and (!$context -or $context.task.id -cne $TaskId -or
+            $context.task.executionSha256 -cne $ExpectedExecutionSha256)) {
+            throw 'The selected task execution digest changed. Refresh the task before handoff.'
+        }
+        $provider = Get-CirnetAgentProvider -AgentFamily $AgentFamily -WorkingDirectory $rulesRoot
         $result = New-ExecutionResult 'handoff-only' 'review-current-authorization' $provider.reason
         if ($context) { $result.taskId = $context.task.id }
         $result.provider = $provider
+        $result.managementAuthority = $read.authority
         $result.context = $context
         if ($HandoffFile -or $ExpectedSha256) {
             if (!$HandoffFile -or !$ExpectedSha256) { throw 'Supply the handoff file and its trusted expected SHA-256 together.' }

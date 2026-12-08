@@ -171,7 +171,9 @@ An optional version 1 local JSON profile selected with --profile supplies:
 - qualityRepository, qualityBaseline and qualityCandidate for the existing
   quality plan and report. The Rules checkout and selected snapshot are
   defaults for the quality repository and candidate. Pinned Requirements and
-  Claim inputs follow the quality CLI fields documented above.
+  Claim inputs follow the quality CLI fields documented above. ClaimResultPath
+  is relative to the selected quality repository. Run strict claim review from
+  the original pinned verifier checkout when the checkpoint binds its path.
 - SoftwareReportPath and SoftwareReportSha256, AgentSessionPath and
   AgentManifestSha256 with optional AgentSummarySha256, AgentEvidenceIndexSha256
   and AgentQualityReportSha256. Select existing evidence with its exact hashes.
@@ -192,6 +194,36 @@ local UI preferences and connection settings.
 The historical Qt shell at commit 52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c
 informed the sidebar, content pane and appearance controls. The implementation
 and assets in desktop were independently authored for this checkout.
+
+## Phase 7 pilot and governance gates
+
+In the Dashboard's Tasks view, **Preview task action** opens **Agent handoff**
+or **Verification and evidence** for the selected task. These previews use the
+task's exact committed revision and execution SHA-256. If the worktree HEAD
+has advanced, select the new revision and reload the task. Handoff uses the
+existing Codex provider probe and leaves execution authorization with the
+operator. Verification uses the selected quality baseline, candidate and
+available evidence from the local profile. The task and the quality
+comparison retain separate source identities.
+
+The proposed initial pilot is supervised Windows work in Rules to install and
+recover the operational package. A pilot owner must approve the exact plan,
+record scope, execution authority, and independent review process. Staged
+Context reports eligibility and blockers through the Task Engine. The
+Dashboard previews remain available for existing records while live changes
+and native dispatch require separate activation. A technical result does not
+record acceptance. The pilot remains open until independent review and owner
+acceptance are recorded through their owning boundaries.
+
+Review the reversible migration sequence before taking any identity-changing
+step. Keep Context authoritative through preparation and rehearsal. Preserve
+DEC-001, DEC-003 and DEC-008 pending explicit owner decisions. Check both
+the local destination and the GitHub repository identity before approval.
+Verify checkpoint seals, Task Keys, repository bindings and artifact paths
+before moving storage or worktrees. Approve governance activation,
+publication, rename, relocation and Context retirement independently.
+Use an isolated rehearsal and maintain one writable canonical record store
+during any authorized cutover.
 
 ## Roadmap
 

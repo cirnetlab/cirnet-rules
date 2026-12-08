@@ -44,12 +44,19 @@ int main(int argc, char **argv)
     if (query == "Tasks") {
         entries.append(QJsonObject{{"id", "Tasks"}, {"status", "PASS"}, {"data", QJsonArray{
             QJsonObject{{"id", "NV-001"}, {"title", "Preparation"}, {"state", "blocked"}},
-            QJsonObject{{"id", "NV-002"}, {"title", "Integration"}, {"state", "in-review"}}
+            QJsonObject{{"id", "NV-002"}, {"title", "Integration"}, {"state", "in-review"},
+                        {"executionSha256", QString(64, 'b')}}
         }}});
     }
     if (query == "Task") {
         entries.append(QJsonObject{{"id", "Task source"}, {"status", "PASS"},
                                    {"data", QJsonObject{{"text", "Requirements from test snapshot"}}}});
+    }
+    if (query == "TaskHandoff" || query == "TaskVerification") {
+        const auto expected = QStringLiteral("NV-002@") + QString(64, 'b');
+        const auto result = get("-Record") == expected ? query + " selected task" : "Mismatched task digest";
+        entries.append(QJsonObject{{"id", query}, {"status", "PASS"},
+                                   {"data", QJsonObject{{"text", result}}}});
     }
     const QJsonObject response{
         {"schemaVersion", query == "Unsupported" ? 2 : 1},

@@ -171,7 +171,9 @@ Hồ sơ JSON cục bộ phiên bản 1 có thể được chọn qua --profile 
 - qualityRepository, qualityBaseline và qualityCandidate cho kế hoạch và báo cáo
   chất lượng hiện có. Mặc định dùng checkout Rules và snapshot đã chọn cho kho
   mã và candidate. Trường Requirements và Claim đã ghim theo tham số CLI
-  chất lượng ở phần trên.
+  chất lượng ở phần trên. ClaimResultPath là đường dẫn tương đối trong kho
+  chất lượng đã chọn. Review claim nghiêm ngặt từ checkout chứa trình kiểm
+  chứng gốc nếu checkpoint đã ghim đường dẫn đó.
 - SoftwareReportPath và SoftwareReportSha256, AgentSessionPath và
   AgentManifestSha256 cùng các trường tùy chọn AgentSummarySha256,
   AgentEvidenceIndexSha256 và AgentQualityReportSha256. Chọn bằng chứng hiện có
@@ -193,6 +195,33 @@ Giao diện Qt lịch sử tại commit 52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c
 tham chiếu cho thanh bên, vùng nội dung và thiết lập giao diện. Mã và tài nguyên
 trong desktop được viết độc lập cho checkout này.
 
+## Pilot Phase 7 và các cổng quản trị
+
+Trong màn hình Nhiệm vụ, **Xem trước thao tác** mở **Bàn giao Agent** hoặc
+**Kiểm chứng và bằng chứng** cho nhiệm vụ đang chọn. Bản xem trước dùng đúng
+revision đã commit và SHA-256 thực thi của nhiệm vụ. Nếu HEAD của worktree đã
+thay đổi, hãy chọn revision mới và tải lại nhiệm vụ. Bàn giao dùng phép thăm dò
+nhà cung cấp Codex hiện có và để người vận hành xác nhận quyền thực thi.
+Kiểm chứng dùng baseline, candidate và bằng chứng khả dụng trong hồ sơ cục bộ.
+Nhiệm vụ và phép so sánh chất lượng giữ định danh nguồn riêng.
+
+Pilot đề xuất là cài đặt và phục hồi gói vận hành Rules trên Windows dưới
+giám sát. Chủ pilot cần duyệt chính xác kế hoạch, phạm vi hồ sơ, quyền thực
+thi và quy trình review độc lập. Context chuẩn bị báo điều kiện bắt đầu và
+blocker qua Task Engine. Dashboard cho xem trước hồ sơ hiện có. Thay đổi
+chính thức và điều phối Agent native cần kích hoạt riêng. Kết quả kỹ thuật
+và nghiệm thu là hai sự kiện riêng. Pilot tiếp tục mở cho đến khi cơ chế chủ
+quản ghi nhận review độc lập và nghiệm thu của chủ dự án.
+
+Rà soát trình tự migration có thể hoàn nguyên trước khi đổi định danh. Giữ
+Context làm nguồn thẩm quyền trong lúc chuẩn bị và diễn tập. DEC-001, DEC-003
+và DEC-008 giữ hiệu lực đến khi chủ dự án quyết định rõ. Kiểm tra đích cục bộ
+và định danh kho GitHub trước khi phê duyệt. Kiểm chứng seal của checkpoint,
+Task Key, liên kết kho mã và đường dẫn artifact trước khi di chuyển kho lưu
+trữ hoặc worktree. Duyệt riêng việc kích hoạt quản trị, phát hành, đổi tên,
+di chuyển và ngừng dùng Context. Diễn tập trong môi trường cô lập và duy
+trì một kho hồ sơ chuẩn có quyền ghi khi chuyển giao được phê duyệt.
+
 ## Lộ trình
 
 1. Nền tảng sạch và lưu trữ Context.
@@ -204,4 +233,4 @@ trong desktop được viết độc lập cho checkout này.
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 33d439359b14bcbe73bd6e81d580fa620aafe7752bfb22f21e7558265c7a89cc -->
+<!-- source-sha256: 2af92495bf14abf5682fda18a8c789ddeb9637ceba44b3f10c6a71105cca6f55 -->

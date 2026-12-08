@@ -12,6 +12,7 @@ struct DashboardConnection {
     QString shell;
     QString profile;
     bool fixture = false;
+    bool installed = false;
 };
 
 class CoreClient final : public QObject {

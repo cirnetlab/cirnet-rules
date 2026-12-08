@@ -1,0 +1,222 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '../shared/Bundle.psm1')
+
+$script:Utf8 = [Text.UTF8Encoding]::new($false, $true)
+$script:Platform = 'windows-x64-mingw'
+$script:Components = @(
+    'bin/cirnet-task.exe', 'bin/cirnet-dashboard.exe',
+    'bin/Qt6Core.dll', 'bin/Qt6Gui.dll', 'bin/Qt6Widgets.dll',
+    'bin/libgcc_s_seh-1.dll', 'bin/libstdc++-6.dll', 'bin/libwinpthread-1.dll',
+    'bin/platforms/qwindows.dll', 'bin/styles/qmodernwindowsstyle.dll',
+    'notices/Qt-LICENSE.txt', 'notices/QtBase.spdx.json',
+    'notices/MinGW-runtime.txt', 'notices/GCC-GPL-3.0.txt', 'notices/GCC-Runtime-Exception.txt',
+    'notices/Winpthreads.txt', 'notices/Rust-COPYRIGHT-library.html',
+    'notices/Rust-MIT.txt', 'notices/Rust-Apache-2.0.txt'
+)
+$script:EntryPoints = @(
+    'desktop/read-core.ps1', 'scripts/task-continuity.ps1', 'scripts/task-execution.ps1',
+    'scripts/task-quality.ps1', 'scripts/report-claim.ps1', 'scripts/verify-claim.ps1',
+    'scripts/preview-owner-checks.mjs', 'scripts/eval-codex.ps1', 'scripts/eval-codex-model-smoke.ps1',
+    'scripts/distribution/OperationalPackage.psm1',
+    'management/task-engine-poc/LICENSE-BACKLOG', 'management/task-engine-poc/PROVENANCE.md',
+    'AGENTS.md', 'LICENSE', 'LICENSING.md', 'THIRD_PARTY_NOTICES.md', 'VERSION'
+)
+$script:SourceGroups = @(
+    'scripts/(?:benchmark|continuity|execution|quality|shared|verification)/.+',
+    'tests/(?:benchmark|quality/fixtures)/.+',
+    'en/(?:AGENTS\.md|docs/.+|policies/.+|references/.+|rules/.+|skills/.+)',
+    'docs/(?:architecture-sources\.tsv|cirnetlab-FPGA-architecture-(?:en|vi)\.md|tai-lieu-kien-tuc-he-thong/.+-(?:en|vi)\.md)',
+    'LICENSES/.+'
+)
+$script:SourcePattern = '^(?:' + ($script:SourceGroups -join '|') + ')\z'
+$script:RequiredReferences = @(
+    'scripts/shared/Bundle.psm1', 'scripts/shared/ControlledProcess.psm1', 'scripts/shared/ControlledProcess.cs',
+    'scripts/continuity/Repository.psm1', 'scripts/continuity/Checkpoint.psm1', 'scripts/continuity/Verification.psm1',
+    'scripts/continuity/Handoff.psm1', 'scripts/continuity/Discovery.psm1',
+    'scripts/execution/Binding.psm1', 'scripts/execution/Providers.psm1', 'scripts/execution/Progress.psm1',
+    'scripts/execution/FixtureStep.ps1', 'scripts/quality/Evidence.psm1', 'scripts/quality/Impact.psm1',
+    'scripts/quality/Adapters.psm1', 'scripts/quality/Benchmarks.psm1', 'scripts/quality/Fixture.psm1',
+    'scripts/benchmark/run.ps1', 'scripts/benchmark/role.ps1', 'scripts/benchmark/Scenarios.psm1',
+    'scripts/benchmark/report.mjs', 'scripts/benchmark/inspect-source.mjs', 'scripts/benchmark/rtl-observer.mjs',
+    'tests/benchmark/cases.json', 'tests/benchmark/checks.mjs', 'tests/benchmark/fixtures/E01/accounts.mjs',
+    'en/docs/context.md', 'en/docs/distribution.md', 'en/docs/development-management.md',
+    'en/docs/behavioral-evaluation.md', 'en/docs/task-continuity.md', 'en/policies/architecture.md',
+    'en/references/architecture-routing.md', 'docs/architecture-sources.tsv',
+    'docs/cirnetlab-FPGA-architecture-en.md', 'docs/cirnetlab-FPGA-architecture-vi.md',
+    'docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-en.md',
+    'docs/tai-lieu-kien-tuc-he-thong/cirnetlab-architecture-vi.md',
+    'docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-en.md',
+    'docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md',
+    'LICENSES/Apache-2.0.txt', 'LICENSES/GPL-3.0.txt'
+)
+
+function Read-OperationalJson([string]$Path, [string]$ExpectedHash, [string]$Label) {
+    if (![IO.File]::Exists($Path)) { throw "$Label is missing: '$Path'." }
+    if ([IO.FileInfo]::new($Path).Length -gt 1MB) { throw "$Label exceeds the metadata size limit." }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $hash = Get-CirnetPayloadHash -Bytes $bytes
+    if ($ExpectedHash -cnotmatch '^[0-9a-fA-F]{64}\z' -or $hash -ne $ExpectedHash) {
+        throw "$Label SHA-256 does not match the expected identity."
+    }
+    try { $value = $script:Utf8.GetString($bytes) | ConvertFrom-Json -AsHashtable -Depth 8 }
+    catch { throw "$Label contains invalid JSON." }
+    if ($value -isnot [Collections.IDictionary] -or $value['format'] -isnot [long] -or $value['format'] -ne 1) {
+        throw "$Label has an unsupported format."
+    }
+    [pscustomobject]@{ Data = $value; Bytes = $bytes; Sha256 = $hash }
+}
+
+function Test-CirnetOperationalPath([string]$Relative) {
+    return $Relative -cin ($script:EntryPoints + $script:Components + @(
+        'operational.json', 'components.json', 'bin/qt.conf', 'Start-Dashboard.ps1'
+    )) -or $Relative -cmatch $script:SourcePattern -or $Relative -cmatch '^toolkit/.+\z'
+}
+
+function Get-OperationalFiles($Rows, [string]$Root) {
+    if ($Rows -isnot [array] -or !$Rows.Count -or $Rows.Count -gt 2048) { throw 'Invalid operational file manifest.' }
+    $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $Rows) {
+        if ($row -isnot [Collections.IDictionary] -or $row['path'] -isnot [string] -or
+            $row['sha256'] -isnot [string] -or $row['sha256'] -cnotmatch '^[0-9a-f]{64}\z' -or
+            !(Test-CirnetOperationalPath $row['path']) -or $row['path'] -ceq 'operational.json' -or
+            !$files.TryAdd($row['path'], $row['sha256'])) { throw 'Invalid or duplicate operational file manifest entry.' }
+        $path = Resolve-CirnetPath -Root $Root -Relative $row['path']
+        if (![IO.File]::Exists($path) -or (Get-CirnetHash -Path $path) -cne $row['sha256']) {
+            throw "Operational file is missing or its SHA-256 changed: '$($row['path'])'."
+        }
+    }
+    return $files
+}
+
+function Read-OperationalComponents([string]$Root, [string]$ExpectedHash) {
+    $path = Resolve-CirnetPath -Root $Root -Relative 'components.json'
+    $manifest = Read-OperationalJson $path $ExpectedHash 'Operational component manifest'
+    $data = $manifest.Data
+    if ($data['platform'] -cne $script:Platform -or $data['revision'] -cnotmatch '^[0-9a-f]{40}\z' -or
+        $data['qtVersion'] -cnotmatch '^6\.\d+\.\d+\z' -or $data['mingwVersion'] -cnotmatch '^\d+\.\d+\.\d+\z') {
+        throw 'Unsupported operational component platform or provenance.'
+    }
+    foreach ($name in @('core', 'dashboard')) {
+        $build = $data[$name]
+        if ($build -isnot [Collections.IDictionary] -or $build['sourceSha256'] -cnotmatch '^[0-9a-f]{64}\z' -or
+            $build['evidenceSha256'] -cnotmatch '^[0-9a-f]{64}\z' -or $build['toolchain'] -isnot [string] -or
+            $build['toolchain'] -cnotmatch '^[a-zA-Z0-9 ._+()/-]{1,100}\z') {
+            throw "Operational $name build provenance is absent or invalid."
+        }
+    }
+    $files = Get-OperationalFiles $data['files'] $Root
+    if ($files.Count -ne $script:Components.Count -or @($files.Keys | Where-Object { $_ -cnotin $script:Components }).Count) {
+        throw 'Operational components differ from the reviewed Windows x64 runtime selection.'
+    }
+    $manifest | Add-Member -NotePropertyName Files -NotePropertyValue $files -PassThru
+}
+
+function Get-CirnetOperationalBuildIdentity {
+    param([Parameter(Mandatory)][string]$Source)
+    $root = Resolve-CirnetRoot -Path $Source
+    $coreRoot = Resolve-CirnetPath -Root $root -Relative 'management/task-engine-poc/src'
+    $corePaths = @('management/task-engine-poc/Cargo.toml', 'management/task-engine-poc/Cargo.lock') +
+        @(Get-ChildItem -LiteralPath $coreRoot -Recurse -File -Filter '*.rs' | ForEach-Object {
+            [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/')
+        })
+    $groups = [ordered]@{
+        core = $corePaths
+        dashboard = @('desktop/CMakeLists.txt', 'desktop/main.cpp', 'desktop/core_client.cpp',
+            'desktop/core_client.h', 'desktop/dashboard.cpp', 'desktop/dashboard.h')
+    }
+    foreach ($name in @('core', 'dashboard')) {
+        $paths = [string[]]$groups[$name]
+        [Array]::Sort($paths, [StringComparer]::Ordinal)
+        $rows = foreach ($path in $paths) {
+            "$path`t$(Get-CirnetHash -Path (Resolve-CirnetPath -Root $root -Relative $path))"
+        }
+        $groups[$name] = Get-CirnetPayloadHash -Bytes ($script:Utf8.GetBytes(($rows -join "`n") + "`n"))
+    }
+    [pscustomobject]$groups
+}
+
+function Get-CirnetOperationalSourcePaths {
+    param([string[]]$TrackedPaths)
+    return $script:EntryPoints + @($TrackedPaths | Where-Object { $_ -cmatch $script:SourcePattern })
+}
+
+function Get-CirnetOperationalPayload {
+    param([string]$Root, [string]$Components, [string]$ComponentsSha256, [string[]]$SourcePaths,
+        $ToolkitPayload, $ToolkitManifest)
+
+    $componentRoot = Resolve-CirnetRoot -Path $Components
+    $component = Read-OperationalComponents $componentRoot $ComponentsSha256
+    $identity = Get-CirnetOperationalBuildIdentity -Source $Root
+    if ($component.Data['revision'] -cne $ToolkitManifest.revision -or
+        $component.Data['core']['sourceSha256'] -cne $identity.core -or
+        $component.Data['dashboard']['sourceSha256'] -cne $identity.dashboard) {
+        throw 'Operational component build provenance does not match the selected source revision and bytes.'
+    }
+    $files = [ordered]@{ 'components.json' = $component.Bytes }
+    $files['bin/qt.conf'] = $script:Utf8.GetBytes("[Paths]`nPrefix=.`nPlugins=.`n")
+    $files['Start-Dashboard.ps1'] = [IO.File]::ReadAllBytes((Resolve-CirnetPath -Root $Root -Relative 'scripts/distribution/Start-Dashboard.ps1'))
+    foreach ($path in $SourcePaths) {
+        $files[$path] = [IO.File]::ReadAllBytes((Resolve-CirnetPath -Root $Root -Relative $path))
+    }
+    foreach ($path in $script:Components) {
+        $bytes = [IO.File]::ReadAllBytes((Resolve-CirnetPath -Root $componentRoot -Relative $path))
+        if ((Get-CirnetPayloadHash -Bytes $bytes) -cne $component.Files[$path]) {
+            throw "Operational component changed during collection: '$path'."
+        }
+        $files[$path] = $bytes
+    }
+    foreach ($path in $ToolkitPayload.Keys) { $files["toolkit/$path"] = $ToolkitPayload[$path] }
+    $files['toolkit/bundle.json'] = $script:Utf8.GetBytes(($ToolkitManifest | ConvertTo-Json -Depth 5) + "`n")
+    $paths = [string[]]@($files.Keys)
+    [Array]::Sort($paths, [StringComparer]::Ordinal)
+    $records = @(foreach ($path in $paths) { [ordered]@{ path = $path; sha256 = Get-CirnetPayloadHash -Bytes $files[$path] } })
+    $manifest = [ordered]@{
+        format = 1; platform = $script:Platform; version = $ToolkitManifest.version; revision = $ToolkitManifest.revision
+        dirty = $ToolkitManifest.dirty; componentsSha256 = $component.Sha256; distribution = 'local-qualification-only'
+        files = $records
+    }
+    $files['operational.json'] = $script:Utf8.GetBytes(($manifest | ConvertTo-Json -Depth 5) + "`n")
+    return $files
+}
+
+function Read-CirnetOperationalPackage {
+    param([string]$Source, [string]$ManifestSha256)
+    $root = Resolve-CirnetRoot -Path $Source
+    $metadata = Read-OperationalJson (Resolve-CirnetPath -Root $root -Relative 'operational.json') $ManifestSha256 'Operational manifest'
+    $data = $metadata.Data
+    if ($data['platform'] -cne $script:Platform -or $data['distribution'] -cne 'local-qualification-only' -or
+        $data['version'] -isnot [string] -or !(Test-CirnetVersion $data['version']) -or
+        $data['revision'] -cnotmatch '^[0-9a-f]{40}\z' -or $data['dirty'] -isnot [bool]) {
+        throw 'Operational manifest has invalid version, platform, revision or distribution metadata.'
+    }
+    $files = Get-OperationalFiles $data['files'] $root
+    $components = Read-OperationalComponents $root $data['componentsSha256']
+    if ($components.Data['revision'] -cne $data['revision']) { throw 'Operational component revision mismatch.' }
+    foreach ($path in $components.Files.Keys) {
+        if ($components.Files[$path] -cne $files[$path]) { throw "Operational component manifest mismatch: '$path'." }
+    }
+    foreach ($path in ($script:EntryPoints + $script:RequiredReferences + @('components.json', 'bin/qt.conf', 'Start-Dashboard.ps1', 'toolkit/bundle.json'))) {
+        if (!$files.ContainsKey($path)) { throw "Operational package is missing required file '$path'." }
+    }
+    $toolkit = Read-CirnetBundle -Source (Resolve-CirnetPath -Root $root -Relative 'toolkit')
+    if ($toolkit.Manifest.version -cne $data['version'] -or $toolkit.Manifest.revision -cne $data['revision'] -or
+        $toolkit.Manifest.dirty -ne $data['dirty']) { throw 'Operational and Toolkit manifest provenance differ.' }
+    foreach ($row in $toolkit.Manifest.files) {
+        if ($files["toolkit/$($row.path)"] -cne $row.sha256) {
+            throw "Operational manifest does not cover Toolkit payload '$($row.path)'."
+        }
+    }
+    $files.Add('operational.json', $metadata.Sha256)
+    $directoryCount = 0
+    foreach ($item in Get-ChildItem -LiteralPath $root -Force -Recurse) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Operational package contains a reparse point.' }
+        if ($item.PSIsContainer) { if (++$directoryCount -gt 2048) { throw 'Operational package contains too many directories.' }; continue }
+        $relative = [IO.Path]::GetRelativePath($root, $item.FullName).Replace('\', '/')
+        if (!$files.ContainsKey($relative)) { throw "Unexpected operational package file '$relative'." }
+    }
+    [pscustomobject]@{ Root = $root; Manifest = $data; ManifestSha256 = $metadata.Sha256; Files = $files }
+}
+
+Export-ModuleMember -Function Get-CirnetOperationalBuildIdentity, Get-CirnetOperationalPayload,
+    Get-CirnetOperationalSourcePaths, Read-CirnetOperationalPackage, Test-CirnetOperationalPath

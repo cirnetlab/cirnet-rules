@@ -51,6 +51,43 @@ tra trên Windows và Ubuntu đối chiếu manifest, hash payload và chu trìn
 đặt rồi khôi phục trên layout tệp cô lập của Codex, Claude Code và Antigravity.
 Để kiểm tra client thực sự phát hiện nội dung đã cài, xem [thiết lập](setup.md).
 
+## Kiểm chứng gói vận hành Windows
+
+Gói vận hành bổ sung Dashboard và Task Engine Windows x64, cầu nối cục bộ,
+Rules và các điểm vào kiểm chứng vào bundle toolkit định dạng 1 hiện có.
+Dùng checkout tin cậy đã review và thư mục thành phần cục bộ. Tệp components.json
+ghim revision Git, định dạng, nền tảng, toolchain, fingerprint mã nguồn, hash
+bằng chứng build và SHA-256 của từng tệp runtime hoặc thông báo đã duyệt.
+Hàm Get-CirnetOperationalBuildIdentity trong mô-đun phân phối tính fingerprint
+Core và Dashboard hiện tại. Lưu danh sách thành phần và log build với bằng chứng.
+
+```powershell
+./scripts/package.ps1 -Output $output -Revision $reviewedRevision -Components $stage -ComponentsSha256 $componentHash -Apply
+./scripts/package.ps1 -Verify -Operational -Source $expanded -ManifestSha256 $manifestHash
+./scripts/install.ps1 -Operational -Source $expanded -InstallRoot $isolated -ManifestSha256 $manifestHash -Apply
+./scripts/verify-install.ps1 -Operational -Source $expanded -InstallRoot $isolated -ManifestSha256 $manifestHash
+& "$isolated/app/Start-Dashboard.ps1" -Repository $checkout -Revision $managementRevision -ManifestSha256 $manifestHash
+```
+
+Dùng SHA-256 manifest từ kết quả tạo gói đã review. Khởi chạy bằng PowerShell
+7.2+ với checkout Git cục bộ được duyệt. Trình khởi chạy tìm Core và Qt theo
+đường dẫn tương đối trong ứng dụng đã cài. Máy phải có Git và các runtime
+Windows mà Core native cần. Tùy chọn giao diện mặc định lưu ở data/dashboard.ini.
+Trình khởi chạy nhận hồ sơ bằng chứng cục bộ. Checkpoint và hồ sơ chuẩn giữ nơi
+lưu trữ và thẩm quyền hiện có. Workload benchmark và review claim đã ghim
+dùng checkout gốc được duyệt khi engine hoặc bằng chứng đòi hỏi giữ đúng
+định danh Git và trình kiểm chứng.
+
+Khi nâng cấp, dùng lại thư mục cài đặt và manifest mới đã review. Giữ biên
+nhận sao lưu do lệnh cài đặt trả về. Để hoàn nguyên bản nâng cấp đã được duyệt,
+truyền biên nhận vào restore.ps1 cùng -Operational, -InstallRoot và -Apply.
+Dùng -RecoverInterrupted cho giao dịch dang dở được hỗ trợ. Kiểm chứng bản đã
+phục hồi bằng manifest gói ban đầu.
+
+Gói phục vụ kiểm chứng cục bộ. Trước khi phân phối rộng hơn, rà soát thông báo
+Qt và toolchain, khả năng thay thế runtime và nghĩa vụ cung cấp mã nguồn tương
+ứng của bộ công cụ đang dùng. [Hướng dẫn LGPL của Qt](https://www.qt.io/development/open-source-lgpl-obligations)
+
 ## Task Continuity
 
 Chạy `scripts/task-continuity.ps1` cùng các module bằng PowerShell 7 từ checkout
@@ -701,4 +738,4 @@ vẫn nhận receipt định dạng 1 khi tất cả đích khớp với trạng
 đã thử trước đó để phục hồi.
 
 <!-- source: en/docs/distribution.md -->
-<!-- source-sha256: 877b8ba7f61bc49e0c3733752caf4f57e2866dc643534bb23ea51d6dbbd618b4 -->
+<!-- source-sha256: 0b67febf690289128c2900cc8b42b77face25a11f3d91539fe01101ef8547036 -->

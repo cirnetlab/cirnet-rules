@@ -5,6 +5,7 @@
 #include <QMainWindow>
 #include <QVector>
 
+class QAction;
 class QCheckBox;
 class QComboBox;
 class QFrame;
@@ -42,6 +43,7 @@ private:
     void addSection(const QJsonObject &section);
     void showRow(int index);
     void openRelated();
+    void previewTaskOperation(const QString &query);
     void fillTable();
     QWidget *makeRecords();
     QWidget *makeSettings();
@@ -75,6 +77,9 @@ private:
     QPushButton *collapse_;
     QPushButton *refresh_;
     QPushButton *related_;
+    QPushButton *taskOperations_;
+    QAction *handoff_;
+    QAction *verification_;
     QStackedWidget *pages_;
     QWidget *statistics_;
     QLabel *metrics_[3];

@@ -10,14 +10,14 @@ $revision = (git -C $Repository rev-parse HEAD).Trim()
 $bridge = Join-Path $PSScriptRoot '../read-core.ps1'
 $pwsh = (Get-Process -Id $PID).Path
 $arguments = @('-NoProfile','-NonInteractive','-File',$bridge,
-    '-Repository',$Repository,'-Revision',$revision,'-Engine',$Engine)
+    '-Repository',$Repository,'-Engine',$Engine)
 if ($Profile) { $arguments += @('-Profile',$Profile) }
-function Read-Dashboard([string]$Query, [string]$Record = '') {
-    $selection = @('-Query',$Query)
+function Read-Dashboard([string]$Query, [string]$Record = '', [string]$SourceRevision = $revision) {
+    $selection = @('-Query',$Query,'-Revision',$SourceRevision)
     if ($Record) { $selection += @('-Record',$Record) }
     $response = & $pwsh @arguments @selection | ConvertFrom-Json -AsHashtable -Depth 48
     if ($LASTEXITCODE -ne 0 -or $response.schemaVersion -ne 1 -or
-        $response.repository -cne $Repository -or $response.revision -cne $revision -or
+        $response.repository -cne $Repository -or $response.revision -cne $SourceRevision -or
         $response.mode -cne 'actual' -or $response.query -cne $Query -or $response.record -cne $Record) {
         throw "Dashboard response identity mismatch for $Query."
     }
@@ -31,15 +31,40 @@ $task = Read-Dashboard Task NV-010
 if ($task[0].data.result.task.id -cne 'NV-010' -or $task[1].data.text -notmatch 'Acceptance criteria') {
     throw 'Pinned task detail or verified source content missing.'
 }
+$operationsId = 'NV-010@' + $task[0].data.result.task.executionSha256
+$handoff = Read-Dashboard TaskHandoff $operationsId
+if ($handoff.status -cne 'PASS' -or $handoff.data.managementRevision -cne $revision -or
+    $handoff.data.result.taskId -cne 'NV-010' -or $handoff.data.result.state -cne 'handoff-only' -or
+    $handoff.data.result.managementAuthority -cne 'staged-read-only' -or
+    $handoff.data.result.context.task.executionSha256 -cne $task[0].data.result.task.executionSha256) {
+    throw 'The selected task handoff does not preserve the exact staged identity.'
+}
+foreach ($operation in 'TaskHandoff','TaskVerification') {
+    $bad = Read-Dashboard $operation ('NV-010@' + ('0' * 64))
+    if ($bad.status -cne 'BLOCKED') { throw "Stale task selection was accepted by $operation." }
+}
+$parent = (git -C $Repository rev-parse "HEAD^").Trim()
+$staleRevision = Read-Dashboard TaskHandoff $operationsId $parent
+if ($staleRevision.status -cne 'BLOCKED' -or $staleRevision.reason -notmatch 'worktree HEAD differs') {
+    throw 'A stale management revision was accepted for handoff.'
+}
+if ($Profile) {
+    $verification = Read-Dashboard TaskVerification $operationsId
+    if ($verification.status -cne 'PASS' -or $verification.data.result.task.revision -cne $revision -or
+        $verification.data.result.task.result.task.id -cne 'NV-010' -or
+        $verification.data.result.acceptance.ownerAccepted) {
+        throw 'The verification preview lost its selected task, revision, or external acceptance gate.'
+    }
+}
 $archive = Read-Dashboard Archive
 if (!($archive.data | Where-Object path -CEQ 'decisions/dec-008.md')) { throw 'Imported decision missing.' }
 $unknown = Read-Dashboard Task NV-999
 if (!$unknown -or ($unknown | Where-Object status -CNE 'BLOCKED')) { throw 'Unavailable task escaped the read boundary.' }
 $invalid = Read-Dashboard Task '../AGENTS.md'
 if (!$invalid -or ($invalid | Where-Object status -CNE 'BLOCKED')) { throw 'Traversal argument was accepted.' }
-foreach ($query in 'Step','Execute','save','publish') {
-    & $pwsh @arguments -Query $query 2>$null
+foreach ($query in 'Step','Execute','Apply','save','publish') {
+    & $pwsh @arguments -Revision $revision -Query $query 2>$null
     if ($LASTEXITCODE -eq 0) { throw "Dashboard exposed a write operation ($query)." }
 }
-'PASS actual committed records, task detail, import index, blocked input and read-only operation list'
+'PASS committed records, pinned task operation previews, stale-ref/digest rejection, archive and read-only boundary'
 exit 0

@@ -6,14 +6,27 @@ param(
     [Parameter(ParameterSetName = 'Package')][string]$Revision,
     [Parameter(ParameterSetName = 'Package')][switch]$AllowDirty,
     [Parameter(ParameterSetName = 'Package')][switch]$Apply,
-    [Parameter(Mandatory, ParameterSetName = 'Verify')][switch]$Verify
+    [Parameter(ParameterSetName = 'Package')][string]$Components,
+    [Parameter(ParameterSetName = 'Package')][string]$ComponentsSha256,
+    [Parameter(Mandatory, ParameterSetName = 'Verify')][switch]$Verify,
+    [Parameter(ParameterSetName = 'Verify')][switch]$Operational,
+    [Parameter(ParameterSetName = 'Verify')][string]$ManifestSha256
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'shared/Bundle.psm1') -Force
 
-if ($Verify) { return Read-CirnetBundle -Source $Source }
+if ($Operational -or $Components) { Import-Module (Join-Path $PSScriptRoot 'distribution/OperationalPackage.psm1') }
+if ($Verify) {
+    if ($Operational) { return Read-CirnetOperationalPackage -Source $Source -ManifestSha256 $ManifestSha256 }
+    if ($ManifestSha256) { throw '-ManifestSha256 requires -Verify -Operational.' }
+    return Read-CirnetBundle -Source $Source
+}
+if ([bool]$Components -ne [bool]$ComponentsSha256) { throw '-Components and -ComponentsSha256 must be used together.' }
+if ($Components -and (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64')) {
+    throw 'Operational packaging currently requires Windows x64.'
+}
 
 Import-Module (Join-Path $PSScriptRoot 'shared/ControlledProcess.psm1')
 
@@ -132,8 +145,30 @@ $manifest = [ordered]@{ format = 1; version = $version; revision = $head; dirty 
 $suffixedRevision = $head.Substring(0, 12)
 if ($dirty) { $suffixedRevision += '-dirty' }
 $outputRoot = Resolve-CirnetRoot -Path $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
-$archive = Resolve-CirnetPath -Root $outputRoot -Relative "cirnet-rules-$version-$suffixedRevision.zip"
+$manifestHash = $null
+$name = "cirnet-rules-$version-$suffixedRevision"
+if ($Components) {
+    $sourcePaths = @(Get-CirnetOperationalSourcePaths -TrackedPaths @(Invoke-SourceGit @('ls-tree', '-r', '--name-only', $head)))
+    $payload = Get-CirnetOperationalPayload -Root $root -Components $Components -ComponentsSha256 $ComponentsSha256 `
+        -SourcePaths $sourcePaths -ToolkitPayload $payload -ToolkitManifest $manifest
+    if (-not $dirty) {
+        foreach ($relative in $sourcePaths) {
+            $expected = Invoke-SourceGit @('rev-parse', '--verify', '--quiet', '--end-of-options', "$head`:$relative")
+            if ($expected -cne (Get-ReleaseBlobId $payload[$relative])) { throw "Checkout bytes differ at '$relative'." }
+        }
+        $launcher = Invoke-SourceGit @('rev-parse', '--verify', '--quiet', '--end-of-options', "$head`:scripts/distribution/Start-Dashboard.ps1")
+        if ($launcher -cne (Get-ReleaseBlobId $payload['Start-Dashboard.ps1'])) { throw 'Checkout launcher bytes differ.' }
+    }
+    if ($head -cne (Invoke-SourceGit @('rev-parse', '--verify', 'HEAD^{commit}')) -or
+        $dirty -ne [bool](Invoke-SourceGit $statusArgs)) { throw 'The operational source changed during collection.' }
+    $paths = [string[]]@($payload.Keys)
+    [Array]::Sort($paths, [StringComparer]::Ordinal)
+    $manifestHash = Get-CirnetPayloadHash -Bytes $payload['operational.json']
+    $name += "-operational-windows-x64-$($manifestHash.Substring(0, 12))"
+}
+$archive = Resolve-CirnetPath -Root $outputRoot -Relative "$name.zip"
 $report = [pscustomobject]@{ Archive = $archive; Version = $version; Revision = $head; Dirty = $dirty; Applied = $false }
+if ($Components) { $report | Add-Member -NotePropertyName ManifestSha256 -NotePropertyValue $manifestHash }
 Write-Host "Package destination: $archive"
 if (-not $Apply -or -not $PSCmdlet.ShouldProcess($archive, 'Create local bundle')) { return $report }
 if (Test-Path -LiteralPath $archive) { throw "Package destination already exists: '$archive'." }
@@ -146,8 +181,10 @@ try {
         $zip = [IO.Compression.ZipArchive]::new($handle, [IO.Compression.ZipArchiveMode]::Create, $true, [Text.Encoding]::UTF8)
         try {
             foreach ($path in $paths) { Write-ZipEntry $zip $path $payload[$path] }
-            $manifestBytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json -Depth 5) + "`n")
-            Write-ZipEntry $zip 'bundle.json' $manifestBytes
+            if (!$Components) {
+                $manifestBytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json -Depth 5) + "`n")
+                Write-ZipEntry $zip 'bundle.json' $manifestBytes
+            }
         }
         finally { $zip.Dispose() }
     }
