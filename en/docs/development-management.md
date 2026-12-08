@@ -138,6 +138,61 @@ An optional `-RequirementsPath` and `-RequirementsSha256` pins a v1 object with 
 
 Use `applicable`, `stale`, `incompatible`, `incomplete` and `unavailable` separately from the original technical verdict. Confirmed selective reuse requires the measured check, criterion coverage, relevant inputs, tool and environment. A changed source revision can keep relevant inputs equivalent. Acceptance is a separate management record. Reports preserve the original owner evidence in place and refer to it by digest or current Task Continuity identity.
 
+## Qt Dashboard
+
+The Dashboard reads an exact Rules snapshot, including its staged Context import.
+Use a trusted CIRNET Rules checkout, an existing build of cirnet-task, and
+PowerShell 7.2 or later. Build with Qt 6.5+ Widgets, C++20 and CMake 3.22+.
+Enable testing when the Qt Test component is available.
+
+```powershell
+cmake -S desktop -B $build "-DCMAKE_PREFIX_PATH=$qt" -DBUILD_TESTING=ON
+cmake --build $build --config Release
+ctest --test-dir $build -C Release --output-on-failure
+./desktop/tests/read-core.tests.ps1 -Engine $binary
+& $dashboard --repository $repo --revision $head --engine $binary --pwsh $pwsh
+```
+
+Use the Qt runtime that matches the build compiler. On Windows, add its bin
+directory to the session PATH, then launch cirnet-dashboard.exe from the build
+output. The base Qt directory, output directory, executable paths and exact
+Rules commit in the example refer to local selections.
+
+Settings accepts local paths, English or Vietnamese, light or dark appearance,
+text size and active-view refresh. Use Ctrl+B to collapse the sidebar, Ctrl+F
+to filter the current table, and F5 to refresh. Double-click a row with an
+available source action to read its detail. Failed refreshes retain the last
+observation with a stale-data notice. Cancel refresh to stop the current request.
+
+An optional version 1 local JSON profile selected with --profile supplies:
+
+- contextRepository, checkpointRoot and checkpointTask for local binding and
+  read-only Continuity discovery and verification.
+- qualityRepository, qualityBaseline and qualityCandidate for the existing
+  quality plan and report. The Rules checkout and selected snapshot are
+  defaults for the quality repository and candidate. Pinned Requirements and
+  Claim inputs follow the quality CLI fields documented above.
+- SoftwareReportPath and SoftwareReportSha256, AgentSessionPath and
+  AgentManifestSha256 with optional AgentSummarySha256, AgentEvidenceIndexSha256
+  and AgentQualityReportSha256. Select existing evidence with its exact hashes.
+  Tool, ArtifactPath and ArtifactSha256 optionally select a normalized adapter
+  artifact under the current quality contract.
+- fixture and fixtureBindings for the engine's isolated fixture and existing
+  execution bindings. Select --fixture explicitly for each application session.
+
+Keep profile files in approved local storage. The read-only bridge accepts a
+fixed query list and returns versioned JSON with repository, revision, mode,
+record and observation time. The Task Engine owns planning, dependencies,
+eligibility and staged records. Task Continuity owns checkpoint status.
+The execution and quality entrypoints own provider probes and evidence
+interpretation. Publication, owner acceptance, applicability, verification and
+execution progress remain separate source fields. The dashboard stores only
+local UI preferences and connection settings.
+
+The historical Qt shell at commit 52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c
+informed the sidebar, content pane and appearance controls. The implementation
+and assets in desktop were independently authored for this checkout.
+
 ## Roadmap
 
 1. Clean Foundation & Context Archive.
@@ -146,5 +201,3 @@ Use `applicable`, `stale`, `incompatible`, `incomplete` and `unavailable` separa
 4. Testing, Benchmark & Evidence.
 5. Qt Dashboard.
 6. Pilot & Final Migration.
-
-The [historical Qt shell](https://github.com/cirnetlab/cirnet-rules/tree/52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c/desktop) remains a design reference for the dashboard phase.

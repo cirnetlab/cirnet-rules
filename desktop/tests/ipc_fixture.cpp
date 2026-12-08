@@ -1,0 +1,66 @@
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QThread>
+
+#include <cstdio>
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    const auto arguments = app.arguments();
+    const auto get = [&](const QString &key) {
+        const int index = arguments.indexOf(key);
+        return index < 0 ? QString{} : arguments.value(index + 1);
+    };
+    const auto query = get("-Query");
+    if (query == "Slow") {
+        QThread::msleep(5000);
+        return 0;
+    }
+    if (query == "Crash")
+        return 12;
+    if (query == "Large") {
+        const QByteArray data(3 * 1024 * 1024, 'x');
+        std::fwrite(data.constData(), 1, data.size(), stdout);
+        return 0;
+    }
+    if (query == "Malformed") {
+        std::fputs("{", stdout);
+        return 0;
+    }
+    QJsonArray entries;
+    const auto profile = get("-Profile");
+    if (query == "Overview" && !profile.isEmpty()) {
+        if (QFileInfo::exists(profile)) {
+            entries.append(QJsonObject{{"id", "Validation"}, {"status", "BLOCKED"}, {"reason", "Engine unavailable"}});
+        } else {
+            entries.append(QJsonObject{{"id", "Validation"}, {"status", "PASS"},
+                {"data", QJsonObject{{"recordCount", 5}, {"taskCount", 2}, {"readyCount", 1}}}});
+        }
+    }
+    if (query == "Tasks") {
+        entries.append(QJsonObject{{"id", "Tasks"}, {"status", "PASS"}, {"data", QJsonArray{
+            QJsonObject{{"id", "NV-001"}, {"title", "Preparation"}, {"state", "blocked"}},
+            QJsonObject{{"id", "NV-002"}, {"title", "Integration"}, {"state", "in-review"}}
+        }}});
+    }
+    if (query == "Task") {
+        entries.append(QJsonObject{{"id", "Task source"}, {"status", "PASS"},
+                                   {"data", QJsonObject{{"text", "Requirements from test snapshot"}}}});
+    }
+    const QJsonObject response{
+        {"schemaVersion", query == "Unsupported" ? 2 : 1},
+        {"repository", get("-Repository")},
+        {"revision", query == "Mismatch" ? "old" : get("-Revision")},
+        {"query", query},
+        {"mode", arguments.contains("-FixtureMode") ? "fixture" : "actual"},
+        {"record", get("-Record")},
+        {"observedUtc", "2026-12-08T01:02:03.456Z"},
+        {"sections", entries},
+    };
+    const auto json = QJsonDocument(response).toJson(QJsonDocument::Compact);
+    std::fwrite(json.constData(), 1, json.size(), stdout);
+}

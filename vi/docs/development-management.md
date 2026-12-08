@@ -138,6 +138,61 @@ Tùy chọn `-RequirementsPath` và `-RequirementsSha256` ghim đối tượng v
 
 Các giá trị `applicable`, `stale`, `incompatible`, `incomplete` và `unavailable` tách khỏi kết quả kỹ thuật gốc. Muốn dùng lại bằng chứng, phải xác minh đúng phép kiểm, các tiêu chí được bao phủ, đầu vào, công cụ và môi trường. Khi revision nguồn đổi, đầu vào liên quan vẫn có thể tương đương. Nghiệm thu nằm ở hồ sơ quản lý riêng. Báo cáo giữ bằng chứng ở vị trí do chủ sở hữu quản lý và tham chiếu bằng mã băm hoặc danh tính Task Continuity hiện hành.
 
+## Bảng điều khiển Qt
+
+Bảng điều khiển đọc một snapshot Rules chính xác cùng bản nhập Context đang
+ở trạng thái chuẩn bị. Dùng checkout CIRNET Rules đáng tin cậy, bản build
+cirnet-task hiện có và PowerShell 7.2 trở lên. Build với Qt 6.5+ Widgets,
+C++20 và CMake 3.22+. Bật kiểm thử khi có thành phần Qt Test.
+
+```powershell
+cmake -S desktop -B $build "-DCMAKE_PREFIX_PATH=$qt" -DBUILD_TESTING=ON
+cmake --build $build --config Release
+ctest --test-dir $build -C Release --output-on-failure
+./desktop/tests/read-core.tests.ps1 -Engine $binary
+& $dashboard --repository $repo --revision $head --engine $binary --pwsh $pwsh
+```
+
+Dùng bộ Qt runtime tương ứng với trình biên dịch đã build. Trên Windows, thêm
+thư mục bin của Qt vào PATH của phiên làm việc rồi mở cirnet-dashboard.exe từ
+thư mục đầu ra. Chọn thư mục Qt, thư mục đầu ra, đường dẫn tệp thực thi và commit
+Rules chính xác trên máy cục bộ cho các biến trong ví dụ.
+
+Cài đặt hỗ trợ đường dẫn cục bộ, tiếng Anh và tiếng Việt, giao diện sáng và tối,
+cỡ chữ và làm mới màn hình đang mở. Dùng Ctrl+B để thu gọn thanh bên, Ctrl+F
+để lọc bảng và F5 để làm mới. Nhấp đúp vào hàng có thao tác xem nguồn để đọc
+chi tiết. Khi làm mới lỗi, kết quả trước đó được giữ cùng thông báo dữ liệu cũ.
+Dùng nút hủy làm mới để dừng yêu cầu đang chạy.
+
+Hồ sơ JSON cục bộ phiên bản 1 có thể được chọn qua --profile và cung cấp:
+
+- contextRepository, checkpointRoot và checkpointTask để xem liên kết kho mã,
+  tìm và kiểm chứng checkpoint Continuity ở chế độ chỉ đọc.
+- qualityRepository, qualityBaseline và qualityCandidate cho kế hoạch và báo cáo
+  chất lượng hiện có. Mặc định dùng checkout Rules và snapshot đã chọn cho kho
+  mã và candidate. Trường Requirements và Claim đã ghim theo tham số CLI
+  chất lượng ở phần trên.
+- SoftwareReportPath và SoftwareReportSha256, AgentSessionPath và
+  AgentManifestSha256 cùng các trường tùy chọn AgentSummarySha256,
+  AgentEvidenceIndexSha256 và AgentQualityReportSha256. Chọn bằng chứng hiện có
+  và SHA-256 chính xác. Có thể chọn artifact adapter đã chuẩn hóa qua Tool,
+  ArtifactPath và ArtifactSha256 theo hợp đồng chất lượng hiện hành.
+- fixture và fixtureBindings dành cho fixture cô lập của engine và các liên kết
+  thực thi hiện có. Chọn rõ --fixture cho từng phiên chạy ứng dụng.
+
+Lưu hồ sơ trong vùng lưu trữ cục bộ đã được duyệt. Cầu nối chỉ đọc chấp nhận
+danh sách truy vấn cố định và trả JSON có phiên bản, kho mã, revision, chế độ,
+hồ sơ và thời điểm quan sát. Task Engine quản lý kế hoạch, phụ thuộc, điều kiện
+bắt đầu và hồ sơ chuẩn bị. Task Continuity quản lý trạng thái checkpoint.
+Các lệnh thực thi và chất lượng chịu trách nhiệm thăm dò Agent và diễn giải
+bằng chứng. Phát hành, nghiệm thu của chủ dự án, tính áp dụng của bằng chứng,
+kiểm chứng và tiến độ là các trường nguồn riêng. Bảng điều khiển chỉ lưu tùy
+chọn hiển thị và tham số kết nối cục bộ.
+
+Giao diện Qt lịch sử tại commit 52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c là
+tham chiếu cho thanh bên, vùng nội dung và thiết lập giao diện. Mã và tài nguyên
+trong desktop được viết độc lập cho checkout này.
+
 ## Lộ trình
 
 1. Nền tảng sạch và lưu trữ Context.
@@ -147,7 +202,6 @@ Các giá trị `applicable`, `stale`, `incompatible`, `incomplete` và `unavail
 5. Qt Dashboard.
 6. Thí điểm và chuyển đổi cuối.
 
-[Khung giao diện Qt lịch sử](https://github.com/cirnetlab/cirnet-rules/tree/52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c/desktop) vẫn là tài liệu tham khảo thiết kế cho giai đoạn dashboard.
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 2ebd90fa400fb216e38194cd5fe913e929878f2ca7f6a61ea44971a17b25915b -->
+<!-- source-sha256: 33d439359b14bcbe73bd6e81d580fa620aafe7752bfb22f21e7558265c7a89cc -->

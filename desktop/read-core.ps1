@@ -1,0 +1,339 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Overview','Repositories','Roadmap','Tasks','Task','Agents',
+        'Continuity','Quality','Benchmark','Evidence','Rules','Archive','Document')][string]$Query,
+    [Parameter(Mandatory)][string]$Repository,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}\z')][string]$Revision,
+    [Parameter(Mandatory)][string]$Engine,
+    [string]$Profile,
+    [string]$Record = '',
+    [switch]$FixtureMode
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$WarningPreference = 'SilentlyContinue'
+$Repository = [IO.Path]::GetFullPath($Repository)
+$rules = Split-Path -Parent $PSScriptRoot
+$scripts = Join-Path $rules 'scripts'
+Import-Module (Join-Path $scripts 'continuity/Repository.psm1')
+Import-Module (Join-Path $scripts 'continuity/Checkpoint.psm1')
+Import-Module (Join-Path $scripts 'shared/ControlledProcess.psm1')
+$encoding = [Text.UTF8Encoding]::new($false, $true)
+$options = @{}
+$mode = if ($FixtureMode) { 'fixture' } else { 'actual' }
+
+function Read-LocalPath([string]$Path) {
+    if (![IO.Path]::IsPathFullyQualified($Path) -or $Path -match '^[\\/]{2}|[\x00-\x1f]') {
+        throw 'Select a fully qualified local path.'
+    }
+    [IO.Path]::GetFullPath($Path)
+}
+
+function Read-Engine([string[]]$Arguments) {
+    $executable = Read-LocalPath $Engine
+    if ([IO.Path]::GetFileName($executable) -cnotin @('cirnet-task','cirnet-task.exe') -or
+        ![IO.File]::Exists($executable)) { throw 'Trusted cirnet-task executable unavailable.' }
+    $start = [Diagnostics.ProcessStartInfo]::new($executable)
+    $start.WorkingDirectory = $rules
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.UseShellExecute = $false
+    $source = if ($FixtureMode) { @('--fixture',(Read-LocalPath $options['fixture'])) }
+              else { @('--repo',$Repository,'--rev',$Revision) }
+    foreach ($arg in (@('--json') + $source + $Arguments)) { $start.ArgumentList.Add($arg) }
+    $process = Invoke-CirnetControlledProcess -Info $start -TimeoutSeconds 12 -StdoutLimit 1MB -StderrLimit 8192
+    if ($process.State -cne 'Finished' -or $process.StdoutOverflow -or $process.StderrOverflow) {
+        throw "Task Engine capture unavailable ($($process.State))."
+    }
+    if ($process.ExitCode -ne 0) { throw "Task Engine rejected the selected query (exit $($process.ExitCode))." }
+    $value = ConvertFrom-ContinuityJson $process.Stdout -UniqueProperties
+    $authority = if ($FixtureMode) { 'synthetic-fixture-only' } else { 'staged-read-only' }
+    if ($value.schemaVersion -ne 1 -or $value.authority -cne $authority -or
+        $value.revision -cnotmatch '^[a-f0-9]{40,64}\z' -or (!$FixtureMode -and $value.revision -cne $Revision)) {
+        throw 'Unsupported Task Engine schema, authority or revision.'
+    }
+    $value
+}
+
+function Read-Blob([string]$Path, [string]$Sha256 = '') {
+    $blob = "$($Revision):$Path"
+    $size = (Invoke-ContinuityGit -Root $Repository -GitArgs @('cat-file','-s',$blob)).Text.Trim()
+    if ($size -cnotmatch '^\d{1,6}\z' -or [int]$size -gt 256KB) { throw 'Committed document exceeds the display limit.' }
+    $bytes = (Invoke-ContinuityGit -Root $Repository -GitArgs @('cat-file','blob',$blob) -RawOutput).Bytes
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    if ($Sha256 -and $digest -cne $Sha256) { throw 'The record and its pinned document disagree.' }
+    @{ path=$Path; sha256=$digest; text=$encoding.GetString($bytes); revision=$Revision }
+}
+
+function Get-Section([string]$Id, [scriptblock]$Read) {
+    try {
+        $data = & $Read
+        @{ id=$Id; status=if ($null -eq $data) { 'NOT_RUN' } else { 'PASS' }; data=$data }
+    } catch {
+        @{ id=$Id; status='BLOCKED'; reason=$_.Exception.Message }
+    }
+}
+
+function Get-EngineSection([string]$Id,[string[]]$Arguments) {
+    Get-Section $Id { Read-Engine $Arguments }
+}
+
+function Get-RecordSource([string]$Identifier) {
+    if ($Identifier -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') { throw 'Invalid managed record identity.' }
+    $response = Read-Engine @('record',$Identifier)
+    $item = $response.result
+    if ($item.id -cne $Identifier -or $item.source.sha256 -cnotmatch '^[a-f0-9]{64}\z' -or
+        $item.source.path -cnotmatch '^[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)*\z' -or
+        $item.source.path -match '(?:^|/)\.\.?(?:/|$)') { throw 'Invalid source identity.' }
+    if ($FixtureMode) { return $response }
+    Read-Blob "management/context/$($item.source.path)" $item.source.sha256
+}
+
+function Read-Import {
+    (Read-Blob 'management/context/migration-manifest.json').text | ConvertFrom-Json -AsHashtable -Depth 16
+}
+
+function Read-Repository([string]$Path) {
+    $binding = Get-ContinuityRepository (Read-LocalPath $Path)
+    $head = Get-ContinuityHead $binding
+    $origin = @(Get-ContinuityLocalOrigin $binding | ForEach-Object {
+        if ($_ -cmatch '^(?:https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z') { $_ }
+    })
+    @{ path=$binding.root; head=$head; origin=$origin }
+}
+
+function Read-Execution([string]$Action,[string]$Family) {
+    $arguments = @{Action=$Action;AgentFamily=$Family}
+    if ($Action -eq 'Handoff') {
+        $arguments.Engine = $Engine
+        $arguments.Repository = $Repository
+        $arguments.Revision = $Revision
+    }
+    if ($Action -eq 'Progress') {
+        $arguments.Engine = $Engine
+        $arguments.Fixture = Read-LocalPath $options['fixture']
+        $arguments.BindingsFile = Read-LocalPath $options['fixtureBindings']
+    }
+    $response = & (Join-Path $scripts 'task-execution.ps1') @arguments | ConvertFrom-Json -AsHashtable -Depth 42
+    if ($response.schemaVersion -ne 1 -or $response.agentFamily -cne $Family -or
+        ($Action -eq 'Handoff' -and $response.managementRevision -cne $Revision)) {
+        throw 'Unsupported execution schema, family or revision.'
+    }
+    $response
+}
+
+function Read-Quality([string]$Action) {
+    $binding = if ($options['qualityRepository']) { Read-LocalPath $options['qualityRepository'] } else { $Repository }
+    $arguments = @{Action=$Action;Engine=(Read-LocalPath $Engine);Repository=$binding}
+    if ($Action -ne 'Tools') {
+        if (!$options['qualityBaseline']) { throw 'Select an exact quality baseline in the local profile.' }
+        if ($options['RequirementsPath']) { $arguments.RequirementsPath = Read-LocalPath $options['RequirementsPath'] }
+        if ($options['RequirementsSha256']) { $arguments.RequirementsSha256 = $options['RequirementsSha256'] }
+        $arguments.Baseline = $options['qualityBaseline']
+        $arguments.Candidate = if ($options['qualityCandidate']) { $options['qualityCandidate'] } else { $Revision }
+        if ($arguments.Baseline -cnotmatch '^[a-f0-9]{40}\z' -or $arguments.Candidate -cnotmatch '^[a-f0-9]{40}\z') {
+            throw 'Quality baseline and candidate must be exact commits.'
+        }
+    }
+    if ($Action -eq 'Report') {
+        foreach ($key in 'SoftwareReportPath','AgentSessionPath','ArtifactPath','ClaimResultPath','ClaimCheckpointRoot') {
+            if ($options[$key]) { $arguments[$key] = Read-LocalPath $options[$key] }
+        }
+        foreach ($key in 'SoftwareReportSha256','AgentManifestSha256','AgentSummarySha256',
+            'AgentEvidenceIndexSha256','AgentQualityReportSha256','ArtifactSha256','Tool',
+            'ClaimResultSha256','ClaimCheckpointId','ClaimEvidenceId','ClaimCheckId','TaskId','ManagementRevision') {
+            if ($options[$key]) { $arguments[$key] = $options[$key] }
+        }
+    }
+    $response = & (Join-Path $scripts 'task-quality.ps1') @arguments | ConvertFrom-Json -AsHashtable -Depth 48
+    if ($response.schemaVersion -ne 1 -or $response.authority -cne 'quality-read-model') {
+        throw 'Unsupported quality read-model schema or authority.'
+    }
+    if ($response['status'] -eq 'BLOCKED') { throw $response.reason }
+    if ($Action -ne 'Tools' -and
+        ($response.result.baseline -cne $arguments.Baseline -or $response.result.candidate -cne $arguments.Candidate -or ($Action -eq 'Report' -and $response.result.repository -cne $binding))) {
+        throw 'Quality result disagrees with the requested revisions.'
+    }
+    $response
+}
+
+function Read-Continuity {
+    if (!$options['checkpointRoot']) { throw 'Select the approved local checkpoint root in the profile.' }
+    $arguments = @{
+        Repository=$Repository; CheckpointRoot=(Read-LocalPath $options['checkpointRoot'])
+        AgentFamily='codex'
+    }
+    if ($options['contextRepository']) { $arguments.RelatedRoot = @{'cirnet-context'=(Read-LocalPath $options['contextRepository'])} }
+    $entrypoint = Join-Path $scripts 'task-continuity.ps1'
+    $selection = & $entrypoint discover @arguments -ConfirmScope
+    if ($selection.Status -cnotin @('SELECTED','AMBIGUOUS','NONE','BLOCKED')) { throw 'Unsupported Continuity discovery status.' }
+    $task = if ($Record) { ($Record -split '@',2)[0] } elseif ($options['checkpointTask']) { $options['checkpointTask'] } else { $selection.TaskId }
+    $verification = if ($task) {
+        if ($task -cnotmatch '^[a-z0-9][a-z0-9-]{0,79}\z') { throw 'Invalid checkpoint task identity.' }
+        $candidate = $selection.Candidates | Where-Object TaskId -CEQ $task | Select-Object -First 1
+        if (!$candidate -or ($Record -and $Record -cne "$task@$($candidate.CheckpointId)")) {
+            throw 'The checkpoint is unavailable or no longer matches the selected identity.'
+        }
+        $verified = & $entrypoint bootstrap @arguments -TaskId $task -ConfirmScope -Compact -ExpectedCheckpointId $candidate.CheckpointId
+        if ($verified.TaskId -cne $task -or $verified.CheckpointId -cne $candidate.CheckpointId) {
+            throw 'Continuity selection became unavailable or changed during the read.'
+        }
+        $verified | Select-Object TaskId,CheckpointId,Lifecycle,SavedAtUnixMs,IntegrityStatus,Status,EvidenceStatus,
+            CompletionStatus,Ready,AcceptanceReady,CorrectiveReady,CanContinue,RecoveryOnly,Blockers,Checks,Acceptance,
+            CompletedWork,Progress,ProgressReconciliation,References,Git
+    }
+    @{ discovery=$selection; verification=$verification }
+}
+
+$references = @{
+    'AGENTS.md'='AGENTS.md'
+    'architecture'='en/policies/architecture.md'
+    'coding'='en/rules/coding.md'
+    'continuity'='en/docs/task-continuity.md'
+    'management'='en/docs/development-management.md'
+    'distribution'='en/docs/distribution.md'
+    'continuity-skill'='en/skills/cirnet-task-continuity/SKILL.md'
+    'verification-skill'='en/skills/cirnet-verification/SKILL.md'
+    'structure-skill'='en/skills/cirnet-repository-structure/SKILL.md'
+    'documentation-skill'='en/skills/cirnet-documentation-sync/SKILL.md'
+}
+
+function Read-Document {
+    if ($references.ContainsKey($Record)) { return Read-Blob $references[$Record] }
+    if ($Record -cmatch '^(?:NV|DEC|ISSUE)-[0-9]{3}\z' -or $Record -cin @('project-state.md','roadmap.md')) {
+        return Get-RecordSource $Record
+    }
+    $path = (Read-Import).files.Values | Where-Object { $_['destination'] -ceq $Record } | Select-Object -First 1
+    if (!$path -or $Record -cnotmatch '^(archive/|decisions/|known-issues/|reports/)[a-z0-9_./-]+\.md\z' -or
+        $Record -match '(?:^|/)\.\.?(?:/|$)') { throw 'Document is outside the approved reference and archive lists.' }
+    Read-Blob "management/context/$Record" $path.sha256
+}
+
+try {
+    $null = Get-ContinuityRepository (Read-LocalPath $Repository)
+    $commit = (Invoke-ContinuityGit -Root $Repository -GitArgs @('rev-parse','--verify',"$Revision^{commit}")).Text.Trim()
+    if ($commit -cne $Revision) { throw 'Select the exact commit object for the Rules snapshot.' }
+    $expectedGeneration = ''
+    if ($Profile) {
+        $options = ConvertFrom-ContinuityJson (Read-ContinuityBytes (Read-LocalPath $Profile) 32KB) -UniqueProperties
+        if ($options['schemaVersion'] -ne 1) { throw 'Unsupported Dashboard profile schema.' }
+    }
+    if ($FixtureMode -and (!$options['fixture'] -or
+        $Query -cnotin @('Overview','Repositories','Roadmap','Tasks','Task','Continuity'))) {
+        throw 'This operation is unavailable in the explicitly selected isolated fixture.'
+    }
+    $sections = @(switch ($Query) {
+        'Overview' {
+            Get-EngineSection 'Validation' @('validate')
+            Get-EngineSection 'Project' @('project')
+            if (!$FixtureMode) { Get-Section 'Quality verdict' { (Read-Quality Report).result | Select-Object -Property technical,acceptance,candidate } }
+            Get-EngineSection 'Execution' @('execution')
+        }
+        'Repositories' {
+            Get-EngineSection 'Bindings' @('bindings')
+            if (!$FixtureMode) {
+                Get-Section 'Selected Rules worktree' {
+                    $local = Read-Repository $Repository
+                    $local.requestedRevision = $Revision
+                    $local.pinnedAtHead = $local.head -ceq $Revision
+                    $local
+                }
+                if ($options['contextRepository']) {
+                    Get-Section 'Selected Context worktree' {
+                        $local = Read-Repository $options['contextRepository']
+                        $local.importedFrom = (Read-Import).source
+                        $local.pinnedAtHead = $local.head -ceq $local.importedFrom.revision
+                        $expectedOrigin = $local.importedFrom.repository -replace '\.git\z',''
+                        $origins = @($local.origin | ForEach-Object {
+                            ($_ -replace '^git@github\.com:','https://github.com/') -replace '\.git\z',''
+                        })
+                        $local.originMatches = $origins.Count -eq 1 -and $origins[0] -ceq $expectedOrigin
+                        $local.status = if ($local.pinnedAtHead -and $local.originMatches) { 'matched' } else { 'binding-mismatch' }
+                        $local
+                    }
+                }
+            }
+        }
+        'Roadmap' {
+            Get-EngineSection 'Roadmap' @('roadmap')
+            Get-EngineSection 'Milestones' @('milestones')
+            Get-EngineSection 'Specifications' @('specs')
+            Get-EngineSection 'Plans' @('plans')
+        }
+        'Tasks' { Get-EngineSection 'Tasks' @('tasks') }
+        'Task' {
+            $taskId = $Record
+            if ($FixtureMode) {
+                if ($Record -cnotmatch '^(FIX-[A-Z0-9-]+)@([a-f0-9]{64})\z') {
+                    throw 'Select the task from an exact fixture observation.'
+                }
+                $taskId = $Matches[1]
+                $expectedGeneration = $Matches[2]
+            }
+            Get-Section 'Task context' {
+                if ($taskId -cnotmatch '^(NV-[0-9]{3}|FIX-[A-Z0-9-]+)\z') { throw 'Invalid task identity.' }
+                $response = Read-Engine @('context',$taskId)
+                if ($response.result.task.id -cne $taskId) { throw 'Task response disagrees with selection.' }
+                $response
+            }
+            Get-Section 'Task source' { Get-RecordSource $taskId }
+        }
+        'Agents' {
+            Get-Section 'Codex' { Read-Execution Providers 'codex' }
+            Get-Section 'Claude Code' { Read-Execution Providers 'claude-code' }
+            Get-Section 'Handoff' { Read-Execution Handoff 'codex' }
+        }
+        'Continuity' {
+            if ($FixtureMode) { Get-Section 'Fixture progress' { Read-Execution Progress 'codex' } }
+            else { Get-Section 'Task Continuity' { Read-Continuity } }
+        }
+        'Quality' {
+            Get-Section 'Tools' { Read-Quality Tools }
+            Get-Section 'Impact plan' { Read-Quality Plan }
+            Get-Section 'Quality report' { Read-Quality Report }
+        }
+        'Benchmark' {
+            Get-Section 'Benchmark evidence' {
+                $report = (Read-Quality Report).result
+                @{ baseline=$report.baseline; candidate=$report.candidate; software=$report.domains.softwarePerformance;
+                   agent=$report.domains.agentBenchmark }
+            }
+        }
+        'Evidence' { Get-Section 'Evidence report' { Read-Quality Report } }
+        'Rules' {
+            Get-Section 'Technical references' {
+                foreach ($key in @($references.Keys | Sort-Object)) { @{ id=$key; path=$references[$key] } }
+            }
+        }
+        'Archive' {
+            Get-Section 'Imported records' {
+                foreach ($item in (Read-Import).files.Values) {
+                    if ($item['destination'] -cmatch '^(archive/|decisions/|known-issues/|reports/).+\.md\z') {
+                        @{ path=$item.destination; sha256=$item.sha256 }
+                    }
+                }
+            }
+        }
+        'Document' { Get-Section 'Committed document' { Read-Document } }
+    })
+    if ($FixtureMode) {
+        $generations = @($sections | Where-Object status -CEQ 'PASS' | ForEach-Object {
+            $data = $_.data
+            if ($data['revision']) { $data['revision'] }
+            elseif ($data['managementRevision']) { $data['managementRevision'] }
+        } | Sort-Object -Unique)
+        if ($generations.Count -gt 1 -or ($expectedGeneration -and $generations.Count -and $generations[0] -cne $expectedGeneration)) {
+            throw 'The fixture generation changed. Refresh the selected view.'
+        }
+    }
+} catch {
+    $sections = @(@{id=$Query;status='BLOCKED';reason=$_.Exception.Message})
+}
+$result = @{ schemaVersion=1; repository=$Repository; revision=$Revision; mode=$mode; query=$Query;
+    record=$Record; observedUtc=[DateTime]::UtcNow.ToString('o'); sections=$sections }
+[Console]::OutputEncoding = $encoding
+$json = ConvertTo-Json -InputObject $result -Depth 48 -Compress
+if ($encoding.GetByteCount($json) -gt 2MB) { throw 'Dashboard response exceeds the display limit.' }
+[Console]::WriteLine($json)

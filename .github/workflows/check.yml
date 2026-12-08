@@ -89,6 +89,29 @@ jobs:
           $engine = Join-Path $env:RUNNER_TEMP "cirnet-execution-target/debug/$binary"
           ./tests/quality/workflow.tests.ps1 -Engine $engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test Dashboard read-only Management Core contract
+        shell: pwsh
+        run: |
+          $binary = if ($IsWindows) { 'cirnet-task.exe' } else { 'cirnet-task' }
+          $engine = Join-Path $env:RUNNER_TEMP "cirnet-execution-target/debug/$binary"
+          ./desktop/tests/read-core.tests.ps1 -Engine $engine
+      - name: Discover and test Qt Dashboard
+        shell: pwsh
+        env:
+          CIRNET_DASHBOARD_QT_ROOT: ${{ vars.CIRNET_DASHBOARD_QT_ROOT }}
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'cirnet-dashboard'
+          $qt = @()
+          if ($env:CIRNET_DASHBOARD_QT_ROOT) { $qt += "-DCMAKE_PREFIX_PATH=$env:CIRNET_DASHBOARD_QT_ROOT" }
+          cmake -S desktop -B $build -DBUILD_TESTING=ON -DCIRNET_DASHBOARD_CI_DISCOVERY=ON @qt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Select-String -Quiet -SimpleMatch 'CIRNET_DASHBOARD_QT_AVAILABLE:INTERNAL=ON' "$build/CMakeCache.txt")) {
+            Write-Output '::notice::Qt Dashboard CTest NOT_RUN. Compatible Qt Widgets and Test were not discovered.'
+            exit 0
+          }
+          cmake --build $build --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir $build -C Release --output-on-failure --no-tests=error
       - name: Check documentation and added Markdown files
         shell: pwsh
         env:
