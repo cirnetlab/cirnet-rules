@@ -74,6 +74,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tests/execution/workflow.tests.ps1 -Engine $engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test unified quality management
+        shell: pwsh
+        run: |
+          ./tests/quality/adapters.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/quality/impact.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/quality/evidence.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/quality/benchmarks.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $binary = if ($IsWindows) { 'cirnet-task.exe' } else { 'cirnet-task' }
+          $engine = Join-Path $env:RUNNER_TEMP "cirnet-execution-target/debug/$binary"
+          ./tests/quality/workflow.tests.ps1 -Engine $engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check documentation and added Markdown files
         shell: pwsh
         env:

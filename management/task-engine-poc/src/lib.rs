@@ -2,6 +2,7 @@
 
 pub mod fixture;
 pub mod planning;
+pub mod quality;
 pub mod queries;
 #[path = "../../../hooks/sha256.rs"]
 mod sha256;

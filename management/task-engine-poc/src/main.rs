@@ -1,5 +1,6 @@
 use cirnet_task_engine_poc::fixture;
 use cirnet_task_engine_poc::planning::Catalog;
+use cirnet_task_engine_poc::quality;
 use cirnet_task_engine_poc::queries::{envelope, query, Value};
 use cirnet_task_engine_poc::snapshot;
 use cirnet_task_engine_poc::transaction::{Change, FixtureStore, Operation, Request};
@@ -43,6 +44,8 @@ const USAGE: &str = "\
 cirnet-task [--json] --repo PATH --rev FULL_COMMIT [--bind ID PATH]... COMMAND
 cirnet-task [--json] --fixture PATH COMMAND
 cirnet-task [--json] fixture-init PATH [--execution-bases RULES_COMMIT CONSUMER_COMMIT]
+
+cirnet-task [--json] quality tools | quality aggregate CHECK_RESULT...
 
 Queries:
   project | bindings | roadmap | milestones | specs | plans | plan ID
@@ -95,6 +98,7 @@ fn main() -> ExitCode {
 
 fn run(args: &[&str]) -> Result<Value, String> {
     match args {
+        ["quality", command @ ..] => quality::query(command),
         ["--repo", root, "--rev", revision, command @ ..] => {
             install_snapshot_cancellation()?;
             let store = snapshot::load_with_cancel(Path::new(root), revision, &SNAPSHOT_CANCELLED)?;

@@ -112,6 +112,32 @@ JSON dùng schema phiên bản 1. Thêm `-Human` để xem dạng dễ đọc. C
 
 Sau triển khai đã quan sát, trạng thái là `verification-pending`. Lệnh `Step` tiếp theo kiểm chứng mà không lặp sửa đổi, rồi dừng ở `awaiting-review`. Chủ fixture dùng giao dịch riêng của Phase 3 để nộp bằng chứng và nghiệm thu điều kiện tiên quyết. Lần gọi tiếp theo mới có thể chọn nhiệm vụ phụ thuộc. Số nhiệm vụ đã kiểm chứng kỹ thuật và đã nghiệm thu được báo riêng. Tự động hóa chỉ ghi các tệp đã chỉ định trong fixture dùng một lần. [Task Continuity và bàn giao](distribution.md#task-continuity) · [Kịch bản fixture](../../tests/execution/workflow.tests.ps1)
 
+## Quản lý chất lượng hợp nhất
+
+[CLI chất lượng](../../scripts/task-quality.ps1) xuất JSON schema phiên bản 1. Lệnh đọc danh mục adapter native và dùng lại lớp kiểm tra Git, Task Continuity, provider và benchmark hiện có. Thêm `-Human` để xem tóm tắt. ID kiểm tra, ID tiêu chí và đường dẫn Git phân biệt hoa thường. Các kiểm tra sắp theo ID, còn từng mục thay đổi Git giữ lớp nguồn và hai đầu đường dẫn khi đổi tên. Bằng chứng, số đo hoặc phạm vi tùy chọn dùng `null` khi thiếu. Yêu cầu bị từ chối trả mã `2` và chẩn đoán `BLOCKED`. Một lần đọc thành công vẫn có thể chứa kết quả `FAIL`, `NOT_RUN` hoặc `BLOCKED`.
+
+| Thao tác | Kết quả |
+| --- | --- |
+| `Tools` | Danh mục native, phiên bản phát hiện được, điều kiện và lệnh xem trước. |
+| `Plan` | Thay đổi, thành phần, kiểm tra bắt buộc, kiểm tra không bị ảnh hưởng và ảnh hưởng chưa rõ. Dùng commit chính xác với `-Baseline` và `-Candidate`. Chỉ thêm `-IncludeWorktree` cho HEAD của candidate. |
+| `Normalize` | Đọc kết quả `-Tool` qua `-ArtifactPath` và `-ArtifactSha256`. Giữ danh tính tệp gốc và phân biệt tính nhất quán định dạng với kết quả thực thi đã quan sát. |
+| `Applicability` | So sánh đầu vào kỳ vọng và đã ghi trong JSON v1 được ghim. Trả khả năng áp dụng và lý do. |
+| `Prepare` / `Execute` | Xem trước hoặc chạy một `-CheckId` giả lập được hỗ trợ. Chủ fixture cung cấp biên nhận chính xác từ bản xem trước bằng thao tác riêng. |
+| `Report` | Kết quả của các kiểm tra bắt buộc, quan sát gốc, khả năng áp dụng, trạng thái review và ba miền kiểm thử, benchmark phần mềm và Agent. |
+
+```powershell
+./scripts/task-quality.ps1 -Action Tools -Engine $binary -Repository $repo
+./scripts/task-quality.ps1 -Action Plan -Repository $repo -Baseline $base -Candidate $head -IncludeWorktree
+./scripts/task-quality.ps1 -Action Report -Engine $binary -Repository $repo -Baseline $base -Candidate $head
+./tests/quality/workflow.tests.ps1 -Engine $binary
+```
+
+Tùy chọn `-RequirementsPath` và `-RequirementsSha256` ghim đối tượng v1 có mảng `requiredChecks`. Mỗi mục có `id` và `criterionIds`. Nghĩa vụ bắt buộc chưa có ánh xạ vẫn hiển thị là còn thiếu. Bản xem trước lệnh của chủ repository không cấp quyền chạy hay loại bỏ phần phạm vi chưa rõ.
+
+`Report` nhận `-TaskId` và `-ManagementRevision` để truy chiếu nhiệm vụ, kế hoạch và milestone đã ghim, và `-ProgressFixture` cùng `-ProgressBindingsFile` để lấy tiến độ Phase 4 hiện có. Có thể đọc claim nghiêm ngặt qua kết quả `report-claim` và checkpoint đã ghim. Dùng `-ClaimCheckId` để liên kết với nghĩa vụ đã biết khi candidate và ánh xạ tiêu chí đã niêm phong cùng khớp. `-SoftwareReportPath` cùng `-SoftwareReportSha256` đọc số đo workload của chủ repository. `-AgentSessionPath` cùng `-AgentManifestSha256` đọc preview hoặc phiên đã ghim. Phiên hoàn tất còn cần `-AgentSummarySha256`, phiên có review độc lập cung cấp `-AgentEvidenceIndexSha256` và `-AgentQualityReportSha256`.
+
+Các giá trị `applicable`, `stale`, `incompatible`, `incomplete` và `unavailable` tách khỏi kết quả kỹ thuật gốc. Muốn dùng lại bằng chứng, phải xác minh đúng phép kiểm, các tiêu chí được bao phủ, đầu vào, công cụ và môi trường. Khi revision nguồn đổi, đầu vào liên quan vẫn có thể tương đương. Nghiệm thu nằm ở hồ sơ quản lý riêng. Báo cáo giữ bằng chứng ở vị trí do chủ sở hữu quản lý và tham chiếu bằng mã băm hoặc danh tính Task Continuity hiện hành.
+
 ## Lộ trình
 
 1. Nền tảng sạch và lưu trữ Context.
@@ -124,4 +150,4 @@ Sau triển khai đã quan sát, trạng thái là `verification-pending`. Lện
 [Khung giao diện Qt lịch sử](https://github.com/cirnetlab/cirnet-rules/tree/52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c/desktop) vẫn là tài liệu tham khảo thiết kế cho giai đoạn dashboard.
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 64549ae1322c6c50164ccab2c63c819d1ed74ceec96d38e3cceaee374d946b2d -->
+<!-- source-sha256: 2ebd90fa400fb216e38194cd5fe913e929878f2ca7f6a61ea44971a17b25915b -->

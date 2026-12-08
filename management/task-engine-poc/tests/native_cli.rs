@@ -301,3 +301,35 @@ fn execution_fixture_exposes_pinned_bindings_and_scope_in_one_snapshot() {
     assert!(context.contains(&format!("\"revision\":\"{second}\"")));
     assert!(context.contains("\"scopeSha256\":\""));
 }
+
+#[test]
+fn quality_native_contract_keeps_applicability_separate_from_original_verdict() {
+    let tools = successful(cli().args(["quality", "tools"]).output().unwrap());
+    assert!(tools.contains("\"schemaVersion\":1"));
+    assert!(tools.contains("\"id\":\"rustsec\""));
+    assert!(tools.contains("\"integration\":\"reference-only\""));
+    let observed = successful(
+        cli()
+            .args([
+                "quality",
+                "aggregate",
+                "unit:PASS:applicable:machine-observation",
+                "analysis:PASS:stale:machine-observation",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert!(observed.contains("\"technicalVerdict\":\"BLOCKED\""));
+    assert!(observed.contains("\"outstanding\":[\"analysis\"]"));
+    assert!(observed.contains("\"ownerAccepted\":false"));
+    let failed = cli()
+        .args([
+            "quality",
+            "aggregate",
+            "unit:PASS:applicable:claimed",
+            "unit:PASS:applicable:claimed",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(2));
+}

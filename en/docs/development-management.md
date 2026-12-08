@@ -112,6 +112,32 @@ JSON uses schema version 1. Add `-Human` for a readable view. The owner installs
 
 Observed implementation leads to `verification-pending`. A later `Step` verifies without repeating the edit and then stops at `awaiting-review`. Separate Phase 3 owner transactions submit evidence and accept the prerequisite. The next invocation can then select its dependent. Technical verification and accepted task counts stay distinct. This automation writes only the designated files in the disposable fixture. [Task Continuity and handoff](distribution.md#task-continuity) · [Fixture trace](../../tests/execution/workflow.tests.ps1)
 
+## Unified quality management
+
+[Quality CLI](../../scripts/task-quality.ps1) produces schema version 1 JSON. It reads the native adapter catalog and uses the existing Git inspection, Task Continuity, provider and benchmark boundaries. Add `-Human` for an interactive summary. Output record IDs, criterion IDs and Git paths remain case sensitive. Checks are ordered by ID, and Git change rows retain their source layer and rename endpoints. Optional evidence, measurements or scopes use `null` when unavailable. A rejected request exits with code `2` and a `BLOCKED` diagnostic. A successful read can contain individual `FAIL`, `NOT_RUN` or `BLOCKED` observations.
+
+| Action | Result |
+| --- | --- |
+| `Tools` | Native catalog, detected versions, prerequisites and preview-only commands. |
+| `Plan` | Scoped changes, components, required and unaffected obligations, and unresolved impact. Use exact `-Baseline` and `-Candidate` commits. Add `-IncludeWorktree` only for the selected candidate HEAD. |
+| `Normalize` | Parse a selected `-Tool` result at `-ArtifactPath` and `-ArtifactSha256`. Retains original artifact identity and distinguishes format consistency from observed execution. |
+| `Applicability` | Compare an expected and recorded basis in a pinned v1 JSON input. Returns applicability and reason. |
+| `Prepare` / `Execute` | Preview or run one supported synthetic `-CheckId`. The owner supplies the exact previewed receipt separately. |
+| `Report` | Required-check verdicts, original observations, applicability, review state and the selected test, software benchmark and Agent benchmark domains. |
+
+```powershell
+./scripts/task-quality.ps1 -Action Tools -Engine $binary -Repository $repo
+./scripts/task-quality.ps1 -Action Plan -Repository $repo -Baseline $base -Candidate $head -IncludeWorktree
+./scripts/task-quality.ps1 -Action Report -Engine $binary -Repository $repo -Baseline $base -Candidate $head
+./tests/quality/workflow.tests.ps1 -Engine $binary
+```
+
+An optional `-RequirementsPath` and `-RequirementsSha256` pins a v1 object with a `requiredChecks` array. Each entry has `id` and `criterionIds`. An unmapped mandatory obligation remains outstanding. The owner-discovery preview cannot grant execution or erase unresolved coverage.
+
+`Report` accepts optional `-TaskId` and `-ManagementRevision` for exact staged task, plan and milestone references, and `-ProgressFixture` with `-ProgressBindingsFile` for the existing Phase 4 progress projection. An existing strict claim can be read using the current `report-claim` result and checkpoint pins. Use `-ClaimCheckId` to link it to a known obligation only when the candidate and sealed criterion mapping agree. `-SoftwareReportPath` with `-SoftwareReportSha256` reads owner workload metrics. `-AgentSessionPath` with `-AgentManifestSha256` reads a preview or a pinned completed session. Completed sessions also require `-AgentSummarySha256`, and independently reviewed sessions provide `-AgentEvidenceIndexSha256` and `-AgentQualityReportSha256`.
+
+Use `applicable`, `stale`, `incompatible`, `incomplete` and `unavailable` separately from the original technical verdict. Confirmed selective reuse requires the measured check, criterion coverage, relevant inputs, tool and environment. A changed source revision can keep relevant inputs equivalent. Acceptance is a separate management record. Reports preserve the original owner evidence in place and refer to it by digest or current Task Continuity identity.
+
 ## Roadmap
 
 1. Clean Foundation & Context Archive.

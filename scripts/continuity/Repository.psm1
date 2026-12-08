@@ -30,7 +30,7 @@ function Get-ContinuityValueHash($Value) {
 }
 
 function Invoke-ContinuityGit {
-    param([string]$Root, [string[]]$GitArgs, [int[]]$Allowed = @(0), [string]$StandardInput)
+    param([string]$Root, [string[]]$GitArgs, [int[]]$Allowed = @(0), [string]$StandardInput, [switch]$RawOutput)
 
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = (Get-Command git -CommandType Application | Select-Object -First 1).Path
@@ -40,13 +40,14 @@ function Invoke-ContinuityGit {
     $info.RedirectStandardError = $true
     $info.RedirectStandardInput = $PSBoundParameters.ContainsKey('StandardInput')
     foreach ($name in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE',
-            'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT')) {
+            'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+            'GIT_CONFIG')) {
         [void]$info.Environment.Remove($name)
     }
     $info.Environment['GIT_NO_LAZY_FETCH'] = '1'
     $info.Environment['GIT_ALLOW_PROTOCOL'] = ''
     $info.Environment['GIT_TERMINAL_PROMPT'] = '0'
-    $options = @('--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false')
+    $options = @('--no-pager', '--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false')
     if ($GitArgs[0] -cne 'check-ignore') { $options += '--literal-pathspecs' }
     foreach ($arg in $options + $GitArgs) {
         $info.ArgumentList.Add($arg)
@@ -59,6 +60,7 @@ function Invoke-ContinuityGit {
         throw "Read-only Git failed ($($GitArgs[0]), exit $($result.ExitCode))."
     }
     if ($result.StdoutOverflow) { throw "Read-only Git output exceeded the capture limit ($($GitArgs[0]))." }
+    if ($RawOutput) { return @{ Bytes = $result.Stdout; Code = $result.ExitCode } }
     $stream = [IO.MemoryStream]::new($result.Stdout)
     $reader = [IO.StreamReader]::new($stream, $utf8)
     try {
@@ -392,4 +394,5 @@ function Compare-ContinuityGit($Saved, $Current) {
 Export-ModuleMember -Function Get-ContinuityRepository, Get-ContinuityHead, Get-ContinuityLocalOrigin, Get-ContinuityLocalStorage, Get-ContinuityValueHash, Test-ContinuityWorktree,
     Test-ContinuityReferenceConflict, Get-ContinuityIndexEntries, Get-ContinuityTextHash,
     Assert-ContinuityDestination, Test-ContinuityInside, Resolve-ContinuityFile, Get-ContinuityFileDigest,
-    Get-ContinuityGitFingerprint, Get-ContinuityGitSnapshot, Get-ContinuityGitMetadataHash, Compare-ContinuityGit
+    Get-ContinuityGitFingerprint, Get-ContinuityGitSnapshot, Get-ContinuityGitMetadataHash, Compare-ContinuityGit,
+    Invoke-ContinuityGit, Get-GitRecords, Assert-NoGitFilters
