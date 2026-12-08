@@ -36,8 +36,8 @@ kiểm chứng các ca đã chọn trong một phiên. Các phép so sánh lịc
 [Benchmark history / Lịch sử benchmark](reports/work-prompt-benchmark-history.md) ·
 [Historical Governance branch](https://github.com/cirnetlab/cirnet-rules/tree/governance-cli-only)
 
-The external ChatGPT Project governs Work Prompt authoring through its Project
-Instructions and `work-prompt-authoring-en.md`. / ChatGPT Project bên ngoài
+The external Project governs Work Prompt authoring through its Project
+Instructions and `work-prompt-authoring-en.md`. Project bên ngoài
 quy định cách soạn Work Prompt qua Project Instructions và
 `work-prompt-authoring-en.md`.
 
