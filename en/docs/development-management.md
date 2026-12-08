@@ -87,6 +87,31 @@ Fixture scope approval and acceptance use separate records under `receipts/`. Sc
 
 Transactions use a bounded OS lock, revalidate requests under the lock and record the operation, affected paths, prior and new digests, and approval reference. The engine publishes a sealed generation by atomically switching `CURRENT` on the local fixture filesystem. `recover` checks `PENDING`, finishes a valid authorized publication, or discards the pending intent if its receipt was removed before publication. Conflicting or corrupt state requires review. These guarantees cover cooperating readers and writers and supported local filesystem operations. Power-loss durability and publication into Git-backed Context are outside this fixture boundary.
 
+## Controlled Agent execution
+
+The [execution coordinator](../../scripts/task-execution.ps1) consumes the existing native selection and execution context. `Providers` probes native CLI identity and capabilities only. `Handoff` returns read-only context at an exact committed revision. Codex and Claude Code use same-family Task Continuity handoff when exact provider containment is unavailable. The coordinator assumes trusted local binaries and never establishes approval by observing a CLI flag or a process exit.
+
+| Action | Result |
+| --- | --- |
+| `Providers` | Report native availability, version and observed flags. |
+| `Handoff` | Retrieve pinned context for an authorized same-family handoff. Use `-Repository` and `-Revision`, with optional `-TaskId`. |
+| Fixture `Prepare` | Select eligible work or the existing unfinished checkpoint and describe the exact execution receipt. |
+| Fixture `Step` | Execute one bounded synthetic implementation or verification step. The same Task Continuity task is reused after a pause. |
+| Fixture `Reconcile -ConfirmStopped` | Reconcile the same checkpoint after an interrupted edit when the owner confirms it stopped and the exact scoped result is already present. |
+| Fixture `Progress` | Reconstruct task, plan and milestone projections from current machine observations, checkpoint state and separate acceptance records. |
+
+Fixture actions take a trusted `-Engine` executable, the isolated `-Fixture`, a `-BindingsFile`, and the `-AgentFamily`. Create the fixture with `fixture-init PATH --execution-bases RULES_COMMIT CONSUMER_COMMIT` and use the exact HEADs of two disposable repositories beside it in the OS temporary directory. The v1 bindings JSON contains `schemaVersion: 1` and a `worktrees` object mapping `FIX-RULES` and `FIX-CONSUMER` to absolute paths. Local origins are `https://fixture.invalid/rules` and `https://fixture.invalid/consumer`. The runnable workflow test supplies the fixture and illustrates the receipt and recovery contracts.
+
+```powershell
+./scripts/task-execution.ps1 -Action Providers -AgentFamily codex
+./scripts/task-execution.ps1 -Action Progress -Engine $binary -Fixture $fixture -BindingsFile $bindings
+./tests/execution/workflow.tests.ps1 -Engine $binary
+```
+
+JSON uses schema version 1. Add `-Human` for a readable view. The owner installs the exact receipt returned by `Prepare` out of band. `Step` checks the receipt, digest-bound context, clean or reconciled worktree and checkpoint before dispatch. Implementation and verification each have one attempt. A lost or interrupted observation requires reconciliation. `-Cancel` stops before dispatch, and interrupting a controlled process uses the existing process cleanup. Both worktrees and the fixture are coordinated with bounded local locks.
+
+Observed implementation leads to `verification-pending`. A later `Step` verifies without repeating the edit and then stops at `awaiting-review`. Separate Phase 3 owner transactions submit evidence and accept the prerequisite. The next invocation can then select its dependent. Technical verification and accepted task counts stay distinct. This automation writes only the designated files in the disposable fixture. [Task Continuity and handoff](distribution.md#task-continuity) · [Fixture trace](../../tests/execution/workflow.tests.ps1)
+
 ## Roadmap
 
 1. Clean Foundation & Context Archive.

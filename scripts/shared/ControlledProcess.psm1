@@ -48,17 +48,20 @@ function Invoke-CirnetControlledProcess {
         [Parameter(Mandatory)][int]$TimeoutSeconds,
         [int]$StdoutLimit = 0,
         [int]$StderrLimit = 0,
-        [ValidateNotNull()][AllowEmptyCollection()][byte[]]$InputBytes
+        [ValidateNotNull()][AllowEmptyCollection()][byte[]]$InputBytes,
+        [Threading.CancellationToken]$CancellationToken = [Threading.CancellationToken]::None
     )
     if ($Info.RedirectStandardInput -ne $PSBoundParameters.ContainsKey('InputBytes')) {
         throw 'Supply -InputBytes if and only if the process redirects stdin.'
     }
+    if ($CancellationToken.IsCancellationRequested) { return [pscustomobject]@{ State = 'Cancelled' } }
     try {
         if ($null -eq $script:runner) { $script:runner = Get-ProcessRunner }
     }
     catch {
         return [pscustomobject]@{ State = 'StartFailed' }
     }
+    if ($CancellationToken.IsCancellationRequested) { return [pscustomobject]@{ State = 'Cancelled' } }
 
     $worker = Join-Path $PSScriptRoot 'controlled-process-linux.ps1'
     $shell = Join-Path $PSHOME 'pwsh'
@@ -67,7 +70,8 @@ function Invoke-CirnetControlledProcess {
         $shell, $worker, $script:runner.Name, $script:runner.WorkerAssembly, $InputBytes)
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $operation.IsCompleted -and $clock.Elapsed.TotalSeconds -lt ($TimeoutSeconds + 20)) {
+        while (-not $operation.IsCompleted -and -not $CancellationToken.IsCancellationRequested -and
+            $clock.Elapsed.TotalSeconds -lt ($TimeoutSeconds + 20)) {
             Start-Sleep -Milliseconds 15
         }
         if (-not $operation.IsCompleted) { $operation.Cancel() }

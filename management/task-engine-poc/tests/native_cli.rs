@@ -277,3 +277,27 @@ fn committed_repository_binding_checks_local_origin_head_and_root() {
     assert!(verify(&repo, "https://example.invalid/unrelated", &revision).is_err());
     assert!(verify(&repo.join("management"), &origin, &revision).is_err());
 }
+
+#[test]
+fn execution_fixture_exposes_pinned_bindings_and_scope_in_one_snapshot() {
+    let tmp = Temporary::new("phase4-native-contract");
+    let root = tmp.0.join("fixture-execution");
+    let first = "a".repeat(40);
+    let second = "b".repeat(40);
+    successful(
+        cli()
+            .arg("fixture-init")
+            .arg(&root)
+            .args(["--execution-bases", &first, &second])
+            .output()
+            .unwrap(),
+    );
+    let result = fixture_command(&root, &["execution"]);
+    assert!(result.contains("\"selected\":{"));
+    assert!(result.contains("\"id\":\"FIX-PREREQUISITE\""));
+    assert!(result.contains(&format!("\"revision\":\"{first}\"")));
+    assert!(result.contains("\"origin\":\"https://fixture.invalid/rules\""));
+    let context = fixture_command(&root, &["context", "FIX-DEPENDENT"]);
+    assert!(context.contains(&format!("\"revision\":\"{second}\"")));
+    assert!(context.contains("\"scopeSha256\":\""));
+}

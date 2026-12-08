@@ -97,6 +97,7 @@ pub struct Record<'a> {
     pub status: &'a str,
     pub digest: String,
     pub scope_digest: String,
+    pub execution_digest: Option<String>,
     pub archived: bool,
     pub fields: BTreeMap<&'a str, &'a str>,
     pub sections: BTreeMap<&'a str, &'a str>,
@@ -377,6 +378,7 @@ fn parse_record<'a>(
         title: heading,
         status,
         digest: hex(bytes),
+        execution_digest: (kind == Kind::Task).then(|| execution_digest(markdown, status)),
         archived: archive,
         fields,
         sections,
@@ -384,6 +386,25 @@ fn parse_record<'a>(
         approval: None,
         acceptance: None,
     })
+}
+
+// Lifecycle-only transitions do not invalidate evidence for the same approved work.
+fn execution_digest(markdown: &str, status: &str) -> String {
+    let mut body = String::with_capacity(markdown.len());
+    let mut metadata = false;
+    let status_line = format!("- Status: {status}");
+    for line in markdown.split_inclusive('\n') {
+        if line.starts_with("## ") {
+            metadata = matches!(line.trim_end(), "## Metadata" | "## 1. Metadata");
+        }
+        if metadata && line.trim_end() == status_line {
+            body.push_str("- Status: <lifecycle>");
+            body.push_str(&line[line.trim_end().len()..]);
+        } else {
+            body.push_str(line);
+        }
+    }
+    hex(body.as_bytes())
 }
 
 fn refs<'a>(record: &'a Record<'a>, key: &str, empty: bool) -> Result<BTreeSet<&'a str>, String> {

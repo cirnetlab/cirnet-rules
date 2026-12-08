@@ -87,6 +87,31 @@ Phê duyệt phạm vi và nghiệm thu fixture dùng hồ sơ riêng trong `rec
 
 Giao dịch dùng khóa hệ điều hành với thời gian chờ hữu hạn, xác thực lại yêu cầu khi đang giữ khóa và ghi lại thao tác, đường dẫn bị ảnh hưởng, mã băm trước và sau cùng tham chiếu phê duyệt. Engine công bố một thế hệ dữ liệu đã niêm phong bằng cách chuyển `CURRENT` nguyên tử trên hệ thống tệp cục bộ của fixture. `recover` kiểm tra `PENDING`, hoàn tất lần công bố hợp lệ đã được cấp quyền hoặc bỏ ý định đang chờ nếu biên nhận bị gỡ trước khi công bố. Trạng thái xung đột hoặc hư hỏng cần được rà soát. Các bảo đảm này áp dụng cho tiến trình đọc, ghi có phối hợp và các thao tác hệ thống tệp cục bộ được hỗ trợ. Khả năng duy trì dữ liệu khi mất điện và công bố vào Context lưu trong Git nằm ngoài phạm vi fixture.
 
+## Thực thi Agent có kiểm soát
+
+[Bộ điều phối thực thi](../../scripts/task-execution.ps1) dùng kết quả chọn nhiệm vụ và ngữ cảnh thực thi của engine native. `Providers` chỉ dò danh tính và khả năng CLI thật. `Handoff` trả ngữ cảnh chỉ đọc tại commit chính xác. Codex và Claude Code dùng bàn giao Task Continuity cùng loại Agent khi chưa xác minh được giới hạn quyền của provider. Bộ điều phối dựa vào tệp thực thi cục bộ đáng tin cậy. Cờ CLI hoặc mã thoát không xác lập quyền thực thi.
+
+| Thao tác | Kết quả |
+| --- | --- |
+| `Providers` | Báo độ sẵn có, phiên bản và các cờ CLI đã quan sát. |
+| `Handoff` | Đọc ngữ cảnh đã ghim để bàn giao có thẩm quyền trong cùng loại Agent. Dùng `-Repository`, `-Revision` và `-TaskId` nếu cần. |
+| `Prepare` cho fixture | Chọn việc đủ điều kiện hoặc checkpoint đang dang dở và mô tả chính xác biên nhận thực thi. |
+| `Step` cho fixture | Chạy một bước triển khai hoặc kiểm chứng giả lập có giới hạn. Dùng lại cùng nhiệm vụ Task Continuity khi tiếp tục. |
+| `Reconcile -ConfirmStopped` cho fixture | Đối chiếu cùng checkpoint khi chủ fixture xác nhận bước sửa đã dừng và kết quả đúng phạm vi đã có sẵn. |
+| `Progress` cho fixture | Khôi phục trạng thái nhiệm vụ, kế hoạch và milestone từ quan sát máy, checkpoint và hồ sơ nghiệm thu riêng. |
+
+Thao tác fixture nhận tệp thực thi `-Engine` đáng tin cậy, thư mục `-Fixture` cách ly, `-BindingsFile` và `-AgentFamily`. Tạo fixture bằng `fixture-init PATH --execution-bases RULES_COMMIT CONSUMER_COMMIT`, với HEAD chính xác của hai repository dùng một lần đặt cạnh fixture dưới thư mục tạm hệ điều hành. JSON liên kết v1 có `schemaVersion: 1` và trường `worktrees` ánh xạ `FIX-RULES` và `FIX-CONSUMER` sang đường dẫn tuyệt đối. Hai origin cục bộ là `https://fixture.invalid/rules` và `https://fixture.invalid/consumer`. Kịch bản kiểm thử có thể chạy lại cung cấp fixture và minh họa biên nhận, phục hồi.
+
+```powershell
+./scripts/task-execution.ps1 -Action Providers -AgentFamily codex
+./scripts/task-execution.ps1 -Action Progress -Engine $binary -Fixture $fixture -BindingsFile $bindings
+./tests/execution/workflow.tests.ps1 -Engine $binary
+```
+
+JSON dùng schema phiên bản 1. Thêm `-Human` để xem dạng dễ đọc. Chủ fixture đặt biên nhận chính xác từ `Prepare` bằng thao tác riêng. `Step` đối chiếu biên nhận, mã băm ngữ cảnh, worktree hiện tại và checkpoint trước khi chạy. Bước triển khai và kiểm chứng có một lần chạy mỗi bước. Khi không có kết quả hoặc bị gián đoạn, cần đối chiếu lại. `-Cancel` dừng trước khi khởi chạy. Nếu ngắt đang chạy, cơ chế dọn tiến trình hiện có xử lý việc kết thúc. Fixture và hai worktree dùng khóa cục bộ có thời gian chờ hữu hạn.
+
+Sau triển khai đã quan sát, trạng thái là `verification-pending`. Lệnh `Step` tiếp theo kiểm chứng mà không lặp sửa đổi, rồi dừng ở `awaiting-review`. Chủ fixture dùng giao dịch riêng của Phase 3 để nộp bằng chứng và nghiệm thu điều kiện tiên quyết. Lần gọi tiếp theo mới có thể chọn nhiệm vụ phụ thuộc. Số nhiệm vụ đã kiểm chứng kỹ thuật và đã nghiệm thu được báo riêng. Tự động hóa chỉ ghi các tệp đã chỉ định trong fixture dùng một lần. [Task Continuity và bàn giao](distribution.md#task-continuity) · [Kịch bản fixture](../../tests/execution/workflow.tests.ps1)
+
 ## Lộ trình
 
 1. Nền tảng sạch và lưu trữ Context.
@@ -99,4 +124,4 @@ Giao dịch dùng khóa hệ điều hành với thời gian chờ hữu hạn, 
 [Khung giao diện Qt lịch sử](https://github.com/cirnetlab/cirnet-rules/tree/52c163e638578bc8f8afe03b3d7bf7e2c0d21b8c/desktop) vẫn là tài liệu tham khảo thiết kế cho giai đoạn dashboard.
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 8eb51dc65dda67ccb59abeab9f38de3620ab13c1170578170120620ac1070136 -->
+<!-- source-sha256: 64549ae1322c6c50164ccab2c63c819d1ed74ceec96d38e3cceaee374d946b2d -->

@@ -207,6 +207,23 @@ fn task(id: &str, repository: &str, depends: &str) -> String {
 }
 
 pub fn initial_records() -> BTreeMap<String, String> {
+    execution_records(None).expect("bundled fixture is valid")
+}
+
+pub fn execution_records(bases: Option<[&str; 2]>) -> Result<BTreeMap<String, String>, String> {
+    if bases.is_some_and(|values| {
+        values.iter().any(|value| {
+            value.len() != 40
+                || value.bytes().all(|byte| byte == b'0')
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+    }) {
+        return Err(
+            "a full nonzero lower-case SHA-1 is required for each fixture worktree".to_owned(),
+        );
+    }
     let mut records = BTreeMap::from([
         ("planning/projects/FIX-PROJECT.md".to_owned(),
             item("FIX-PROJECT", "Synthetic CIRNET integration", "repositories=FIX-RULES,FIX-CONSUMER",
@@ -226,13 +243,23 @@ pub fn initial_records() -> BTreeMap<String, String> {
         ("tasks/fix-prerequisite.md".to_owned(), task("FIX-PREREQUISITE", "FIX-RULES", "none")),
         ("tasks/fix-dependent.md".to_owned(), task("FIX-DEPENDENT", "FIX-CONSUMER", "FIX-PREREQUISITE")),
     ]);
-    for (id, side, digit) in [
+    for (index, (id, side, digit)) in [
         ("FIX-RULES", "rules", "1"),
         ("FIX-CONSUMER", "consumer", "2"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (origin, revision) = match bases {
+            Some(values) => (
+                format!("https://fixture.invalid/{side}"),
+                values[index].to_owned(),
+            ),
+            None => (format!("fixture:{side}"), digit.repeat(40)),
+        };
         records.insert(format!("planning/repositories/{id}.md"),
             item(id, "Synthetic repository binding",
-                &format!("project=FIX-PROJECT\norigin=fixture:{side}\nrevision={}\nbinding=synthetic/{side}", digit.repeat(40)), ""));
+                &format!("project=FIX-PROJECT\norigin={origin}\nrevision={revision}\nbinding=synthetic/{side}"), ""));
     }
 
     let initial = bytes(&records);
@@ -244,5 +271,5 @@ pub fn initial_records() -> BTreeMap<String, String> {
             fixture_approval(id, &record.digest, &record.scope_digest),
         );
     }
-    records
+    Ok(records)
 }

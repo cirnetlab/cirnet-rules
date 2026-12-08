@@ -8,17 +8,46 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::AtomicBool,
 };
+
+static SNAPSHOT_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn install_snapshot_cancellation() -> Result<(), String> {
+    use std::{ffi::c_int, sync::atomic::Ordering};
+    unsafe extern "C" {
+        fn signal(number: c_int, handler: usize) -> usize;
+    }
+    extern "C" fn cancel(_number: c_int) {
+        SNAPSHOT_CANCELLED.store(true, Ordering::Release);
+    }
+    // The async signal handler only sets an atomic flag. The snapshot
+    // supervisor terminates and reaps the owned Git process group.
+    for number in [2, 15] {
+        if unsafe { signal(number, cancel as *const () as usize) } == usize::MAX {
+            return Err("cannot install Git snapshot cancellation handler".to_owned());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn install_snapshot_cancellation() -> Result<(), String> {
+    // Windows Git subprocesses are in kill-on-close Jobs. Process exit
+    // closes the owning handles even during console interruption.
+    Ok(())
+}
 
 const USAGE: &str = "\
 cirnet-task [--json] --repo PATH --rev FULL_COMMIT [--bind ID PATH]... COMMAND
 cirnet-task [--json] --fixture PATH COMMAND
-cirnet-task [--json] fixture-init PATH
+cirnet-task [--json] fixture-init PATH [--execution-bases RULES_COMMIT CONSUMER_COMMIT]
 
 Queries:
   project | bindings | roadmap | milestones | specs | plans | plan ID
   tasks [--state STATE] | task ID | record ID | ready | blocked | in-review
-  explain ID | next | context ID | validate
+  explain ID | next | context ID | execution | validate
 
 Synthetic fixture operations (under the OS temporary directory):
   preview REV (create|edit|transition PATH EXPECTED_SHA256_OR_NONE INPUT_FILE)+
@@ -67,7 +96,8 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<Value, String> {
     match args {
         ["--repo", root, "--rev", revision, command @ ..] => {
-            let store = snapshot::load(Path::new(root), revision)?;
+            install_snapshot_cancellation()?;
+            let store = snapshot::load_with_cancel(Path::new(root), revision, &SNAPSHOT_CANCELLED)?;
             let catalog = Catalog::load(&store.revision, &store.files, false)?;
             let mut command = command;
             let mut bindings = BTreeMap::new();
@@ -77,10 +107,11 @@ fn run(args: &[&str]) -> Result<Value, String> {
                     .get(*id)
                     .filter(|r| r.kind == cirnet_task_engine_poc::planning::Kind::Repository)
                     .ok_or_else(|| format!("unknown repository binding {id}"))?;
-                let verified = snapshot::verify_binding(
+                let verified = snapshot::verify_binding_with_cancel(
                     Path::new(root),
                     record.fields["origin"],
                     record.fields["revision"],
+                    &SNAPSHOT_CANCELLED,
                 )?;
                 if bindings.insert(*id, verified).is_some() {
                     return Err(format!("duplicate repository binding {id}"));
@@ -93,9 +124,14 @@ fn run(args: &[&str]) -> Result<Value, String> {
                 query(&catalog, &bindings, command)?,
             ))
         }
-        ["fixture-init", root] => {
+        ["fixture-init", root, tail @ ..] => {
+            let bases = match tail {
+                [] => None,
+                ["--execution-bases", rules, consumer] => Some([*rules, *consumer]),
+                _ => return Err("fixture-init expects zero or two execution revisions".to_owned()),
+            };
             let path = fixture_path(root)?;
-            let records = fixture::initial_records();
+            let records = fixture::execution_records(bases)?;
             Catalog::load("initial", &fixture::bytes(&records), true)?;
             let store = FixtureStore::init(&path, records)?;
             let snapshot = store.snapshot()?;

@@ -193,6 +193,11 @@ fn task(record: &Record<'_>, view: &TaskView) -> Value {
         ("accepted", Value::Bool(view.accepted)),
         ("archived", Value::Bool(record.archived)),
         ("source", source(record)),
+        (
+            "executionSha256",
+            Value::optional(record.execution_digest.as_deref()),
+        ),
+        ("scopeSha256", Value::text(&record.scope_digest)),
         ("milestone", Value::optional(view.milestone.as_deref())),
         ("plan", Value::optional(record.field("plan"))),
         ("priority", Value::optional(record.field("priority"))),
@@ -239,6 +244,7 @@ fn execution_context(
     let approved = view.state == "ready";
     Value::object([
         ("task", task(record, view)),
+        ("scopeSha256", Value::text(&record.scope_digest)),
         (
             "canBeginFixtureWork",
             Value::Bool(approved && catalog.fixture),
@@ -508,6 +514,15 @@ pub fn query(
         }
         ["task", id] | ["explain", id] => task(record(id)?, task_row(id)?),
         ["record", id] => summary(record(id)?),
+        ["execution"] => Value::object([
+            ("tasks", tasks(None)),
+            (
+                "selected",
+                catalog.next().map_or(Value::Null, |id| {
+                    execution_context(catalog, bindings, &records[id], &views[id])
+                }),
+            ),
+        ]),
         ["next"] => catalog
             .next()
             .map_or(Value::Null, |id| task(&records[id], &views[id])),
