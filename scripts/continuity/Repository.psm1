@@ -47,7 +47,7 @@ function Invoke-ContinuityGit {
     $info.Environment['GIT_NO_LAZY_FETCH'] = '1'
     $info.Environment['GIT_ALLOW_PROTOCOL'] = ''
     $info.Environment['GIT_TERMINAL_PROMPT'] = '0'
-    $options = @('--no-pager', '--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false')
+    $options = @('--no-optional-locks', '--no-replace-objects', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false')
     if ($GitArgs[0] -cne 'check-ignore') { $options += '--literal-pathspecs' }
     foreach ($arg in $options + $GitArgs) {
         $info.ArgumentList.Add($arg)
