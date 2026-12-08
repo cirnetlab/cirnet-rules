@@ -158,11 +158,18 @@ thư mục bin của Qt vào PATH của phiên làm việc rồi mở cirnet-das
 thư mục đầu ra. Chọn thư mục Qt, thư mục đầu ra, đường dẫn tệp thực thi và commit
 Rules chính xác trên máy cục bộ cho các biến trong ví dụ.
 
-Cài đặt hỗ trợ đường dẫn cục bộ, tiếng Anh và tiếng Việt, giao diện sáng và tối,
-cỡ chữ và làm mới màn hình đang mở. Dùng Ctrl+B để thu gọn thanh bên, Ctrl+F
-để lọc bảng và F5 để làm mới. Nhấp đúp vào hàng có thao tác xem nguồn để đọc
-chi tiết. Khi làm mới lỗi, kết quả trước đó được giữ cùng thông báo dữ liệu cũ.
-Dùng nút hủy làm mới để dừng yêu cầu đang chạy.
+Bảng điều khiển mở trang tổng quan của không gian làm việc đã ghim. Các thẻ chỉ
+số, tiến độ mốc và phân bố nhiệm vụ phản ánh snapshot đã commit. Các mục chất
+lượng và đo kiểm dùng hồ sơ bằng chứng đã chọn, đồng thời hiển thị khi chưa có
+số đo hoặc dữ liệu lịch sử.
+
+Trong Cài đặt, duyệt đến đường dẫn cục bộ đáng tin cậy hoặc điền các mục còn
+trống bằng đường dẫn đề xuất. Dùng HEAD hiện tại để điền commit cục bộ chính xác,
+sau đó chọn Áp dụng. Cài đặt cũng lưu giao diện sáng hoặc tối, tiếng Anh hoặc
+tiếng Việt, cỡ chữ và tùy chọn làm mới màn hình đang mở. Dùng Ctrl+B để thu gọn
+thanh bên, Ctrl+F để tìm nhiệm vụ hoặc tài liệu và F5 để làm mới. Nhấp đúp vào
+nhiệm vụ hoặc tài liệu để đọc nguồn đã ghim. Dùng Hủy làm mới để dừng yêu cầu
+đang chạy. Khi làm mới màn hình thất bại, quan sát trước đó được đánh dấu đã cũ.
 
 Hồ sơ JSON cục bộ phiên bản 1 có thể được chọn qua --profile và cung cấp:
 
@@ -233,4 +240,4 @@ trì một kho hồ sơ chuẩn có quyền ghi khi chuyển giao được phê 
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 2af92495bf14abf5682fda18a8c789ddeb9637ceba44b3f10c6a71105cca6f55 -->
+<!-- source-sha256: 248bd81b8e2ed5aa53909bc0ba4c9490562f5f517649c1f0ca2c965a7727bdd6 -->

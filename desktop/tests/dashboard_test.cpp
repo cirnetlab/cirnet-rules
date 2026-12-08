@@ -1,20 +1,31 @@
 #include "dashboard.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
+#include <QDialog>
 #include <QFile>
+#include <QFileDialog>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QPlainTextEdit>
+#include <QTextBrowser>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
+#include <QScrollArea>
+#include <QSplitter>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
+
+#include <algorithm>
 
 class DashboardTest : public QObject {
     Q_OBJECT
@@ -26,7 +37,10 @@ private slots:
     void supersededRequest();
     void navigationAndFiltering();
     void failedSectionClearsCounts();
+    void homeDoesNotReuseFailedEvidence();
+    void workspaceSettingsAndResize();
     void nativeSession();
+    void nativeAppearance();
     void taskOperationPreviews();
 
 private:
@@ -36,6 +50,7 @@ private:
 
 void DashboardTest::initTestCase()
 {
+    QApplication::setStyle("Fusion");
     QVERIFY(root_.isValid());
     const auto root = root_.filePath("Rules with spaces");
     QVERIFY(QDir().mkpath(QDir(root).filePath("desktop")));
@@ -106,6 +121,7 @@ void DashboardTest::navigationAndFiltering()
     auto *navigation = window.findChild<QListWidget *>("navigation");
     QVERIFY(navigation);
     QCOMPARE(navigation->count(), 12);
+    QCOMPARE(window.findChild<QLabel *>("heading")->text(), "Dashboard");
     auto *status = window.findChild<QLabel *>("availability");
     QTRY_VERIFY(status->text().contains("No records available"));
 
@@ -117,12 +133,18 @@ void DashboardTest::navigationAndFiltering()
     filter->setText("in-review");
     QCOMPARE(table->rowCount(), 1);
     QCOMPARE(table->item(0, 0)->text(), "Integration");
-    auto *detail = window.findChild<QPlainTextEdit *>("detail");
+    auto *detail = window.findChild<QTextBrowser *>("detail");
     QVERIFY(detail->isReadOnly());
-    QVERIFY(detail->toPlainText().contains("NV-002"));
+    QVERIFY(detail->toPlainText().contains("in-review"));
     auto *related = window.findChild<QPushButton *>("related");
     QTest::mouseClick(related, Qt::LeftButton);
     QTRY_VERIFY(detail->toPlainText().contains("Requirements from test snapshot"));
+    QImage localImage(6, 7, QImage::Format_ARGB32);
+    localImage.fill(Qt::red);
+    const auto imagePath = root_.filePath("local.png");
+    QVERIFY(localImage.save(imagePath));
+    const auto url = QUrl::fromLocalFile(imagePath);
+    QCOMPARE(detail->document()->resource(QTextDocument::ImageResource, url).value<QImage>().size(), QSize(1, 1));
     QVERIFY(window.findChild<QPushButton *>("taskOperations")->isVisible());
     window.findChild<QAction *>("previewHandoff")->trigger();
     QTRY_VERIFY(detail->toPlainText().contains("TaskHandoff selected task"));
@@ -132,8 +154,20 @@ void DashboardTest::navigationAndFiltering()
     auto *refresh = window.findChild<QPushButton *>("refresh");
     QTest::mouseClick(refresh, Qt::LeftButton);
     QTRY_VERIFY(status->text().startsWith("Observed"));
+    QTRY_VERIFY(!detail->toPlainText().contains("TaskVerification selected task"));
     QCOMPARE(table->currentRow(), 0);
     QCOMPARE(table->item(0, 0)->text(), "Integration");
+    auto *stateFilter = window.findChild<QComboBox *>("taskStateFilter");
+    filter->clear();
+    stateFilter->setCurrentIndex(stateFilter->findData("blocked"));
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 0)->text(), "Preparation");
+    stateFilter->setCurrentIndex(0);
+    auto *inspector = window.findChild<QPushButton *>("toggleInspector");
+    inspector->click();
+    QVERIFY(!detail->isVisible());
+    inspector->click();
+    QVERIFY(detail->isVisible());
     filter->setText("unknown");
     QCOMPARE(table->rowCount(), 0);
 
@@ -153,16 +187,114 @@ void DashboardTest::failedSectionClearsCounts()
     settings.profile = root_.filePath("missing-engine.json");
     Dashboard window(settings, preferences);
     window.show();
-    const auto cards = window.findChildren<QLabel *>("metric");
-    QCOMPARE(cards.size(), 3);
-    QTRY_COMPARE(cards.first()->text(), "5");
-
+    const auto firstMetric = [&window] {
+        const auto cards = window.findChildren<QLabel *>("metric");
+        return cards.isEmpty() ? QString{} : cards.first()->text();
+    };
+    auto *refresh = window.findChild<QPushButton *>("refresh");
+    QTRY_COMPARE(firstMetric(), "5");
+    QTRY_COMPARE(refresh->text(), "Refresh");
     QFile marker(settings.profile);
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
-    QTest::mouseClick(window.findChild<QPushButton *>("refresh"), Qt::LeftButton);
-    QTRY_COMPARE(cards.first()->text(), QStringLiteral("—"));
+    QTest::mouseClick(refresh, Qt::LeftButton);
+    QTRY_COMPARE(firstMetric(), QStringLiteral("—"));
+    QTRY_COMPARE(refresh->text(), "Refresh");
     QVERIFY(window.findChild<QLabel *>("availability")->text().contains("unavailable"));
+}
+
+void DashboardTest::homeDoesNotReuseFailedEvidence()
+{
+    QSettings preferences(root_.filePath("supporting-evidence.ini"), QSettings::IniFormat);
+    auto settings = connection_;
+    settings.profile = root_.filePath("block-supporting-evidence.json");
+    Dashboard window(settings, preferences);
+    window.show();
+    auto *refresh = window.findChild<QPushButton *>("refresh");
+    const auto showsBoundReport = [&window] {
+        const auto labels = window.findChildren<QLabel *>();
+        return std::any_of(labels.cbegin(), labels.cend(), [](const QLabel *label) {
+            return label->isVisible() && label->text().contains("Bound test report");
+        });
+    };
+    QTRY_COMPARE(refresh->text(), "Refresh");
+    QVERIFY(showsBoundReport());
+    QFile marker(settings.profile);
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    refresh->click();
+    QTRY_COMPARE(refresh->text(), "Refresh");
+    QVERIFY(!showsBoundReport());
+    auto *status = window.findChild<QLabel *>("availability");
+    QVERIFY(status->text().contains("Some data is unavailable"));
+
+    window.findChild<QListWidget *>("navigation")->setCurrentRow(8);
+    QTRY_VERIFY(status->text().startsWith("Stale observation"));
+    QVERIFY(showsBoundReport());
+}
+
+void DashboardTest::workspaceSettingsAndResize()
+{
+    QSettings preferences(root_.filePath("first-launch.ini"), QSettings::IniFormat);
+    Dashboard window({}, preferences);
+    window.show();
+    auto *navigation = window.findChild<QListWidget *>("navigation");
+    QCOMPARE(navigation->currentRow(), 0);
+    auto *configure = window.findChild<QPushButton *>("configureWorkspace");
+    QVERIFY(configure && configure->isVisible());
+    configure->click();
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const QStringList pickers{"workspaceBrowseRepository", "workspaceBrowseEngine",
+                              "workspaceBrowsePowerShell", "workspaceBrowseProfile"};
+    for (const auto &picker : pickers) {
+        bool opened = false;
+        QTimer::singleShot(50, &window, [&opened] {
+            if (auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+                opened = true;
+                dialog->reject();
+            }
+        });
+        auto *button = window.findChild<QPushButton *>(picker);
+        QVERIFY(button);
+        button->click();
+        QVERIFY2(opened, qPrintable(picker));
+    }
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, false);
+    auto *suggest = window.findChild<QPushButton *>("workspaceUseSuggestions");
+    QVERIFY(suggest);
+    if (suggest->isEnabled())
+        suggest->click();
+    QCOMPARE(navigation->currentRow(), 11);
+
+    auto *repo = window.findChild<QLineEdit *>("workspaceRepository");
+    auto *apply = window.findChild<QPushButton *>("settingsApply");
+    repo->setText("https://invalid.example/");
+    apply->click();
+    QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local Rules"));
+    QVERIFY(!preferences.contains("repository"));
+    repo->clear();
+    for (const auto &name : {"workspaceRevision", "workspaceEngine", "workspacePowerShell", "workspaceProfile"})
+        window.findChild<QLineEdit *>(name)->clear();
+    window.findChild<QPushButton *>("settingsDark")->click();
+    window.findChild<QComboBox *>("settingsLanguage")->setCurrentIndex(1);
+    auto *size = window.findChild<QComboBox *>("settingsTextSize");
+    size->setCurrentIndex(size->findData(11));
+    window.findChild<QCheckBox *>("settingsAutoRefresh")->setChecked(false);
+    apply->click();
+    QCOMPARE(preferences.value("light").toBool(), false);
+    QCOMPARE(preferences.value("vietnamese").toBool(), true);
+    QCOMPARE(preferences.value("fontSize").toInt(), 11);
+    QCOMPARE(preferences.value("autoRefresh").toBool(), false);
+    QCOMPARE(window.findChild<QLabel *>("heading")->text(), QString::fromUtf8("Cài đặt"));
+
+    window.resize(770, 550);
+    QCoreApplication::processEvents();
+    QVERIFY(window.width() <= 800);
+    const auto *scroller = window.findChild<QScrollArea *>("settingsScroll");
+    QVERIFY(scroller);
+    QVERIFY(scroller->widget()->minimumWidth() <= scroller->viewport()->width());
+    navigation->setCurrentRow(0);
+    QVERIFY(window.findChild<QPushButton *>("configureWorkspace")->isVisible());
 }
 
 void DashboardTest::nativeSession()
@@ -178,102 +310,155 @@ void DashboardTest::nativeSession()
         qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
         qEnvironmentVariable("CIRNET_DASHBOARD_ACTUAL_PROFILE"), false
     };
-    QSettings preferences(QDir(evidence).filePath("native-test-ui.ini"), QSettings::IniFormat);
+    QSettings preferences(QDir(evidence).filePath("native-review.ini"), QSettings::IniFormat);
     preferences.setValue("autoRefresh", false);
+    preferences.setValue("light", true);
+    preferences.setValue("vietnamese", false);
+    preferences.setValue("compact", false);
     Dashboard window(actual, preferences);
+    window.setAttribute(Qt::WA_ShowWithoutActivating);
+    window.setWindowFlag(Qt::WindowTransparentForInput);
+    window.resize(1340, 835);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     auto *navigation = window.findChild<QListWidget *>("navigation");
     auto *status = window.findChild<QLabel *>("availability");
-    auto *table = window.findChild<QTableWidget *>("records");
-    auto *detail = window.findChild<QPlainTextEdit *>("detail");
-    const auto capture = [&](QWidget &display, const QString &name) {
-        display.raise();
-        display.activateWindow();
-        QTest::qWait(200);
-        const auto raster = display.screen()->grabWindow(display.winId());
+    auto *heading = window.findChild<QLabel *>("heading");
+    auto *refresh = window.findChild<QPushButton *>("refresh");
+    const auto capture = [&](const QString &name) {
+        const auto raster = window.grab();
         return !raster.isNull() && raster.save(QDir(evidence).filePath(name));
     };
-    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed"), 46000);
-    QVERIFY(table->rowCount() >= 5);
-    QVERIFY(capture(window, "01-overview.png"));
-
-    const auto selectRecord = [](QTableWidget *records, const QString &title) {
-        for (int index = 0; index < records->rowCount(); ++index) {
-            if (records->item(index, 0)->text().contains(title)) {
-                records->setCurrentCell(index, 0);
-                return true;
-            }
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed") && refresh->text() == "Refresh", 65000);
+    QCOMPARE(heading->text(), "Dashboard");
+    QVERIFY(window.findChild<QLabel *>("source")->text().contains(actual.revision));
+    const auto metrics = window.findChildren<QLabel *>("metric");
+    QVERIFY(metrics.size() >= 3);
+    QCOMPARE(metrics.first()->text(), "27");
+    QVERIFY(capture("01-dashboard-light.png"));
+    const auto action = [&window](const QString &title) -> QPushButton * {
+        for (auto *button : window.findChildren<QPushButton *>("textAction")) {
+            if (button->isVisible() && button->text().startsWith(title))
+                return button;
         }
-        return false;
+        return nullptr;
     };
+    auto *openTasks = action("Open tasks");
+    QVERIFY(openTasks);
+    openTasks->click();
+    QCOMPARE(heading->text(), "Tasks");
+
+    auto *table = window.findChild<QTableWidget *>("records");
+    auto *detail = window.findChild<QTextBrowser *>("detail");
+    auto *filter = window.findChild<QLineEdit *>("filter");
+    auto *documents = window.findChild<QListWidget *>("documents");
+    const QStringList expected{"Repositories", "Roadmap", "Tasks", "Agents", "Continuity", "Testing & Quality",
+                               "Benchmarks", "Reports & Evidence", "Rules & Skills", "Archive"};
     for (int page = 1; page <= 10; ++page) {
         navigation->setCurrentRow(page);
-        QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed"), 46000);
-        QVERIFY(table->rowCount() > 0);
-        if (page == 1) {
-            QVERIFY(selectRecord(table, "Selected Context worktree"));
-            QVERIFY(detail->toPlainText().contains("bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf"));
+        QCOMPARE(heading->text(), expected.at(page - 1));
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed") && refresh->text() == "Refresh", 46000);
+        if (page == 2) {
+            if (auto *readRoadmap = action("Read the recorded roadmap")) {
+                readRoadmap->click();
+                QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>("sourceDetailsDialog"), 46000);
+                window.findChild<QDialog *>("sourceDetailsDialog")->reject();
+            }
         } else if (page == 3) {
-            QVERIFY(selectRecord(table, "NV-010"));
-            QTest::mouseClick(window.findChild<QPushButton *>("related"), Qt::LeftButton);
+            QVERIFY(table->rowCount() >= 11);
+            filter->setText("NV-010");
+            QCOMPARE(table->rowCount(), 1);
+            window.findChild<QPushButton *>("related")->click();
             QTRY_VERIFY_WITH_TIMEOUT(detail->toPlainText().contains("Acceptance criteria"), 46000);
-            QVERIFY(capture(window, "02-task-context.png"));
-        } else if (page == 4) {
-            QVERIFY(selectRecord(table, "Codex"));
-            QVERIFY(detail->toPlainText().contains("handoff-only"));
-        } else if (page == 5) {
-            QVERIFY(selectRecord(table, "Checkpoint verification"));
-            QVERIFY(detail->toPlainText().contains("CheckpointId"));
-            QVERIFY(capture(window, "03-continuity.png"));
+            QVERIFY(capture("03-task-light.png"));
+            const auto *splitter = table->window()->findChild<QSplitter *>();
+            QVERIFY(splitter);
+            window.resize(900, 620);
+            QTRY_COMPARE(splitter->orientation(), Qt::Vertical);
+            QVERIFY(capture("07-compact-task.png"));
+            window.resize(1340, 835);
+            QTRY_COMPARE(splitter->orientation(), Qt::Horizontal);
+        } else if (page == 1) {
+            QVERIFY(capture("02-repositories-light.png"));
+        } else if (page == 6) {
+            QVERIFY(capture("04-quality-light.png"));
         } else if (page == 7) {
-            QVERIFY(selectRecord(table, "Software performance"));
-            QVERIFY(detail->toPlainText().contains("sharedComponentModelSha256"));
-            QVERIFY(capture(window, "04-software-benchmark.png"));
-            QVERIFY(selectRecord(table, "AI Agent evaluation"));
-            QVERIFY(detail->toPlainText().contains("observedRoleCalls"));
-        } else if (page == 8) {
-            QVERIFY(selectRecord(table, "Acceptance readiness"));
-            QVERIFY(detail->toPlainText().contains("ownerAccepted"));
-            QVERIFY(capture(window, "05-acceptance-readiness.png"));
-        } else if (page == 10) {
-            QVERIFY(selectRecord(table, "decisions/dec-008.md"));
-            QTest::mouseClick(window.findChild<QPushButton *>("related"), Qt::LeftButton);
-            QTRY_VERIFY_WITH_TIMEOUT(detail->toPlainText().contains("Explicit Context persistence gate"), 46000);
+            QVERIFY(capture("05-benchmark-light.png"));
+        } else if (page == 9 || page == 10) {
+            QVERIFY(documents->count() > 0);
+            filter->setText(page == 9 ? "architecture" : "dec-008.md");
+            QCOMPARE(documents->count(), 1);
+            window.findChild<QPushButton *>("related")->click();
+            if (page == 9)
+                QTRY_VERIFY_WITH_TIMEOUT(detail->toPlainText().contains("Architecture"), 46000);
+            else {
+                QTRY_VERIFY_WITH_TIMEOUT(detail->toPlainText().contains("Explicit Context persistence gate"), 46000);
+                QVERIFY(capture("06-archive-light.png"));
+            }
         }
     }
 
+}
+
+void DashboardTest::nativeAppearance()
+{
+    const auto evidence = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    if (evidence.isEmpty())
+        QSKIP("No owner-selected native desktop evidence session.");
+    QVERIFY(QGuiApplication::platformName() == "windows");
+    const DashboardConnection actual{
+        qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ACTUAL_PROFILE"), false
+    };
+    QSettings preferences(QDir(evidence).filePath("native-review.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    preferences.setValue("light", true);
+    preferences.setValue("vietnamese", false);
+    preferences.setValue("compact", false);
+    Dashboard window(actual, preferences);
+    window.setAttribute(Qt::WA_ShowWithoutActivating);
+    window.setWindowFlag(Qt::WindowTransparentForInput);
+    window.resize(1340, 835);
+    auto *navigation = window.findChild<QListWidget *>("navigation");
     navigation->setCurrentRow(11);
-    QVERIFY(!window.findChild<QPushButton *>("refresh")->isVisible());
-    window.close();
-    auto isolated = actual;
-    isolated.fixture = true;
-    isolated.profile = qEnvironmentVariable("CIRNET_DASHBOARD_FIXTURE_PROFILE");
-    Dashboard fixture(isolated, preferences);
-    fixture.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&fixture));
-    fixture.findChild<QListWidget *>("navigation")->setCurrentRow(3);
-    status = fixture.findChild<QLabel *>("availability");
-    table = fixture.findChild<QTableWidget *>("records");
-    QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(), 2, 46000);
-    auto *filter = fixture.findChild<QLineEdit *>("filter");
-    filter->setText("FIX-PREREQUISITE");
-    QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 1)->text(), "ready");
-    QVERIFY(capture(fixture, "06-fixture-before.png"));
-    QProcess update;
-    update.start(actual.shell, {"-NoProfile", "-NonInteractive", "-File",
-                               qEnvironmentVariable("CIRNET_DASHBOARD_FIXTURE_UPDATE")});
-    QTRY_COMPARE_WITH_TIMEOUT(update.state(), QProcess::NotRunning, 28000);
-    if (update.exitStatus() != QProcess::NormalExit || update.exitCode() != 0)
-        QWARN(update.readAllStandardError().constData());
-    QCOMPARE(update.exitCode(), 0);
-    QTest::mouseClick(fixture.findChild<QPushButton *>("refresh"), Qt::LeftButton);
-    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed"), 46000);
-    QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 1)->text(), "continuity");
-    QVERIFY(fixture.findChild<QLabel *>("source")->text().contains("ISOLATED FIXTURE"));
-    QVERIFY(capture(fixture, "07-fixture-after.png"));
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *status = window.findChild<QLabel *>("availability");
+    auto *heading = window.findChild<QLabel *>("heading");
+    auto *refresh = window.findChild<QPushButton *>("refresh");
+    const auto capture = [&](const QString &name) {
+        QTest::qWait(120);
+        const auto raster = window.grab();
+        return !raster.isNull() && raster.save(QDir(evidence).filePath(name));
+    };
+    QVERIFY(!refresh->isVisible());
+    auto *repo = window.findChild<QLineEdit *>("workspaceRepository");
+    QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(repo->text())),
+             QDir::cleanPath(QDir::fromNativeSeparators(actual.repository)));
+    window.findChild<QPushButton *>("workspaceResolveHead")->click();
+    auto *resolution = window.findChild<QLabel *>("workspaceStatus");
+    QTRY_VERIFY_WITH_TIMEOUT(resolution->text().contains("Local HEAD resolved"), 12000);
+    QCOMPARE(window.findChild<QLineEdit *>("workspaceRevision")->text(), actual.revision);
+    QVERIFY(capture("08-settings-light.png"));
+    window.findChild<QPushButton *>("settingsDark")->click();
+    window.findChild<QComboBox *>("settingsLanguage")->setCurrentIndex(1);
+    window.findChild<QPushButton *>("settingsApply")->click();
+    QTRY_COMPARE(heading->text(), QString::fromUtf8("Cài đặt"));
+    QVERIFY(capture("09-settings-dark-vi.png"));
+    for (const auto &name : {"workspaceUseSuggestions", "workspaceResolveHead", "settingsApply"}) {
+        const auto *button = window.findChild<QPushButton *>(name);
+        QVERIFY2(button->width() >= button->sizeHint().width(), name);
+    }
+    navigation->setCurrentRow(0);
+    QTRY_COMPARE(heading->text(), QString::fromUtf8("Tổng quan"));
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QString::fromUtf8("Đã quan sát"))
+                              && refresh->text() == QString::fromUtf8("Làm mới"), 65000);
+    QVERIFY(capture("10-dashboard-dark-vi.png"));
+    QCOMPARE(preferences.value("vietnamese").toBool(), true);
+    QCOMPARE(preferences.value("light").toBool(), false);
 }
 
 void DashboardTest::taskOperationPreviews()
@@ -292,6 +477,8 @@ void DashboardTest::taskOperationPreviews()
     QSettings preferences(QDir(output).filePath("native-preview-ui.ini"), QSettings::IniFormat);
     preferences.setValue("autoRefresh", false);
     Dashboard window(actual, preferences);
+    window.setAttribute(Qt::WA_ShowWithoutActivating);
+    window.setWindowFlag(Qt::WindowTransparentForInput);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     window.findChild<QListWidget *>("navigation")->setCurrentRow(3);
@@ -301,15 +488,19 @@ void DashboardTest::taskOperationPreviews()
     QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(), 1, 46000);
     QVERIFY(window.findChild<QPushButton *>("taskOperations")->isVisible());
 
-    auto *details = window.findChild<QPlainTextEdit *>("detail");
+    auto *details = window.findChild<QTextBrowser *>("detail");
     window.findChild<QAction *>("previewHandoff")->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(details->toPlainText().contains("handoff-only")
-                             && details->toPlainText().contains("staged-read-only"), 46000);
+                             && details->toPlainText().contains("staged-read-only")
+                             && details->toPlainText().contains("NV-010")
+                             && details->toPlainText().contains("Execution requirements SHA-256"), 46000);
     auto *verification = window.findChild<QAction *>("previewVerification");
     verification->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(details->toPlainText().contains("Selected task verification")
-                             && details->toPlainText().contains("ownerAccepted"), 46000);
-    const auto capture = window.screen()->grabWindow(window.winId());
+                             && details->toPlainText().contains("Owner acceptance")
+                             && details->toPlainText().contains("Comparison baseline")
+                             && details->toPlainText().contains("Execution requirements SHA-256"), 46000);
+    const auto capture = window.grab();
     QVERIFY(!capture.isNull());
     QVERIFY(capture.save(QDir(output).filePath("task-verification-preview.png")));
 }

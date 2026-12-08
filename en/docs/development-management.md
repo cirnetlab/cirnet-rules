@@ -158,11 +158,18 @@ directory to the session PATH, then launch cirnet-dashboard.exe from the build
 output. The base Qt directory, output directory, executable paths and exact
 Rules commit in the example refer to local selections.
 
-Settings accepts local paths, English or Vietnamese, light or dark appearance,
-text size and active-view refresh. Use Ctrl+B to collapse the sidebar, Ctrl+F
-to filter the current table, and F5 to refresh. Double-click a row with an
-available source action to read its detail. Failed refreshes retain the last
-observation with a stale-data notice. Cancel refresh to stop the current request.
+The Dashboard opens to a summary of the pinned workspace. KPI cards, milestone
+progress and task distribution reflect the committed snapshot. Quality and
+benchmark panels use the selected evidence profile and show when measurements
+or history are unavailable.
+
+In Settings, browse for trusted local paths or fill blank fields with available
+suggestions. Use current HEAD to fill the exact local commit, then select Apply.
+Settings also saves light or dark appearance, English or Vietnamese, text size
+and active-view refresh. Use Ctrl+B to collapse the sidebar, Ctrl+F to search
+Tasks or documents, and F5 to refresh. Double-click a task or document to read
+its pinned source. Cancel refresh to stop a request. A failed page refresh
+marks the retained observation as stale.
 
 An optional version 1 local JSON profile selected with --profile supplies:
 

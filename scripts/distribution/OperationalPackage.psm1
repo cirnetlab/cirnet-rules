@@ -123,7 +123,9 @@ function Get-CirnetOperationalBuildIdentity {
     $groups = [ordered]@{
         core = $corePaths
         dashboard = @('desktop/CMakeLists.txt', 'desktop/main.cpp', 'desktop/core_client.cpp',
-            'desktop/core_client.h', 'desktop/dashboard.cpp', 'desktop/dashboard.h')
+            'desktop/core_client.h', 'desktop/dashboard.cpp', 'desktop/dashboard.h',
+            'desktop/dashboard_pages.cpp', 'desktop/dashboard_pages.h',
+            'desktop/dashboard_settings.cpp', 'desktop/dashboard_settings.h')
     }
     foreach ($name in @('core', 'dashboard')) {
         $paths = [string[]]$groups[$name]

@@ -41,6 +41,14 @@ int main(int argc, char **argv)
                 {"data", QJsonObject{{"recordCount", 5}, {"taskCount", 2}, {"readyCount", 1}}}});
         }
     }
+    if (query == "Evidence" && QFileInfo::exists(profile))
+        return 12;
+    if (query == "Evidence") {
+        const QJsonObject agent{{"mode", "Bound test report"}};
+        const QJsonObject domains{{"agentBenchmark", agent}};
+        entries.append(QJsonObject{{"id", "Evidence report"}, {"status", "PASS"},
+                                   {"data", QJsonObject{{"domains", domains}}}});
+    }
     if (query == "Tasks") {
         entries.append(QJsonObject{{"id", "Tasks"}, {"status", "PASS"}, {"data", QJsonArray{
             QJsonObject{{"id", "NV-001"}, {"title", "Preparation"}, {"state", "blocked"}},
@@ -50,7 +58,8 @@ int main(int argc, char **argv)
     }
     if (query == "Task") {
         entries.append(QJsonObject{{"id", "Task source"}, {"status", "PASS"},
-                                   {"data", QJsonObject{{"text", "Requirements from test snapshot"}}}});
+                                   {"data", QJsonObject{{"text", "Requirements from test snapshot\n\n![Pinned image](local.png)"},
+                                                        {"path", "tasks/nv-002.md"}, {"sha256", QString(64, 'c')}}}});
     }
     if (query == "TaskHandoff" || query == "TaskVerification") {
         const auto expected = QStringLiteral("NV-002@") + QString(64, 'b');

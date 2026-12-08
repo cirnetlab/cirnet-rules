@@ -3,13 +3,13 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QSettings>
-#include <QTimer>
 
 #include <memory>
 
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    QApplication::setStyle("Fusion");
     QCoreApplication::setOrganizationName("CIRNETLAB");
     QCoreApplication::setApplicationName("CIRNET Dashboard");
 
