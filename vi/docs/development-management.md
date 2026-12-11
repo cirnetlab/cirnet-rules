@@ -330,6 +330,36 @@ Các giá trị `applicable`, `stale`, `incompatible`, `incomplete` và `unavail
 
 ## Bảng điều khiển Qt
 
+### Mở từ repository trên Windows
+
+Từ thư mục gốc của repository, chạy launcher bằng PowerShell 7.2 trở lên.
+
+~~~powershell
+./Start-Dashboard.ps1
+~~~
+
+Launcher đối chiếu dấu vân tay mã nguồn Qt và Management Core, kiểm tra hash
+của tệp thực thi và các thư viện runtime đã triển khai, rồi mở Dashboard tại
+Git HEAD hiện tại. Dùng `-Check` để kiểm tra bản build mà không mở cửa sổ.
+Commit ngoài phạm vi hoặc chỉnh tài liệu ngoài các cây mã nguồn native vẫn
+có thể dùng lại bản build.
+
+Khi launcher báo thiếu bản build, bản build đã cũ hoặc bị hỏng, dùng
+`./Start-Dashboard.ps1 -Build` để chuẩn bị runtime cục bộ mới. Khi build lần
+đầu, thêm CMake, Cargo và bộ biên dịch C++ tương ứng với bộ Qt vào PATH.
+Nếu CMake cần vị trí Qt, thêm `-QtRoot $qt` với thư mục bộ Qt cục bộ, hoặc
+đặt `CIRNET_DASHBOARD_QT_ROOT`. Bước build dùng `windeployqt` của bộ Qt
+đã chọn để triển khai thư viện và plugin nền tảng Windows.
+
+Đầu ra build, thiết lập và bằng chứng cục bộ nằm trong vùng lưu artifact CIRNET
+bên ngoài khi đặt `CIRNET_LOCAL_STORAGE_ROOT`. Mặc định launcher chọn
+`.cirnet-build-output/cirnet-testing` cạnh checkout, với
+`Branch/.cirnet-build-output` trong thư mục cùng cấp làm phương án dự phòng
+nếu đã tồn tại. Mỗi checkout có bản build riêng. Build một lần rồi chạy lại
+launcher để mở ứng dụng.
+
+### Build và khởi chạy thủ công
+
 Bảng điều khiển đọc một snapshot Rules chính xác cùng bản nhập Context đang
 ở trạng thái chuẩn bị. Dùng checkout CIRNET Testing đáng tin cậy, bản build
 cirnet-task hiện có và PowerShell 7.2 trở lên. Build với Qt 6.5+ Widgets,
@@ -462,4 +492,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 45a671cb434bce7f4619a77093d36c23a83830f2d9810728e721a9f7cdfb4697 -->
+<!-- source-sha256: 909cad6d6898cd6acf98cdd2827003dc1a198ff9c1a52bd816e12265d71671ad -->

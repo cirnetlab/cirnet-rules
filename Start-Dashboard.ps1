@@ -1,0 +1,177 @@
+#requires -Version 7.2
+[CmdletBinding(DefaultParameterSetName = 'Launch')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Build')][switch]$Build,
+    [Parameter(ParameterSetName = 'Build')][string]$QtRoot = $env:CIRNET_DASHBOARD_QT_ROOT,
+    [Parameter(Mandatory, ParameterSetName = 'Check')][switch]$Check
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+if (!$IsWindows) { throw 'The repository Dashboard launcher requires Windows.' }
+
+Import-Module (Join-Path $PSScriptRoot 'scripts/shared/Bundle.psm1')
+Import-Module (Join-Path $PSScriptRoot 'scripts/continuity/Repository.psm1')
+
+function Get-DashboardSourceFingerprint($Repository) {
+    $paths = Get-GitRecords (Invoke-ContinuityGit $Repository.root @('ls-files', '--cached', '--others',
+        '--exclude-standard', '-z', '--', 'desktop', 'management/task-engine-poc'))
+    $inputs = [ordered]@{}
+    foreach ($path in ($paths | Sort-Object -CaseSensitive -Unique)) {
+        if ($path -cmatch '^(desktop/tests|management/task-engine-poc/tests)/') { continue }
+        $file = Resolve-CirnetPath $Repository.root $path
+        $inputs[$path] = if ([IO.File]::Exists($file)) { Get-CirnetHash $file } else { $null }
+    }
+    Get-ContinuityValueHash $inputs
+}
+
+function Get-DashboardRuntimeFiles([string]$Directory) {
+    $required = @('cirnet-dashboard.exe', 'cirnet-task.exe', 'Qt6Core.dll', 'Qt6Gui.dll',
+        'Qt6Widgets.dll', 'platforms/qwindows.dll')
+    foreach ($name in $required) {
+        if (![IO.File]::Exists((Resolve-CirnetPath $Directory $name))) {
+            throw "Dashboard dependency missing: $name. Run ./Start-Dashboard.ps1 -Build."
+        }
+    }
+    $files = [ordered]@{}
+    foreach ($entry in (Get-ChildItem -LiteralPath $Directory -Recurse -Force | Sort-Object FullName -CaseSensitive)) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Dashboard runtime must contain only local files and directories: $($entry.Name)."
+        }
+        if (!$entry.PSIsContainer) {
+            $relative = [IO.Path]::GetRelativePath($Directory, $entry.FullName).Replace('\', '/')
+            $files[$relative] = Get-CirnetHash $entry.FullName
+        }
+    }
+    $files
+}
+
+function Invoke-DashboardBuild($Repository, [string]$Output, [string]$Receipt, [string]$Revision, [string]$Source) {
+    $null = [IO.Directory]::CreateDirectory($Output)
+    $lockPath = Resolve-CirnetPath $Output 'build.lock'
+    try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw 'A Dashboard build is already using this output directory.' }
+    try {
+        $cmake = (Get-Command cmake -CommandType Application -ErrorAction Stop | Select-Object -First 1).Path
+        $cargo = (Get-Command cargo -CommandType Application -ErrorAction Stop | Select-Object -First 1).Path
+        $qtBuild = Resolve-CirnetPath $Output 'qt'
+        $coreBuild = Resolve-CirnetPath $Output 'core'
+        $cmakeArgs = @('-S', (Join-Path $Repository.root 'desktop'), '-B', $qtBuild, '-DBUILD_TESTING=OFF',
+            '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$qtBuild/bin",
+            "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=$qtBuild/bin")
+        if ($QtRoot) { $cmakeArgs += "-DQt6_ROOT=$(Resolve-CirnetRoot $QtRoot)" }
+        & $cmake @cmakeArgs
+        if ($LASTEXITCODE) { throw 'Qt configure failed. Select a Qt 6.5+ Widgets kit with -QtRoot and use its matching C++ toolchain.' }
+        $qtConfig = @(Select-String -LiteralPath (Join-Path $qtBuild 'CMakeCache.txt') -Pattern '^Qt6_DIR:PATH=(.+)$')
+        if ($qtConfig.Count -ne 1) { throw 'CMake did not report the Qt kit used for this build.' }
+        $qtPrefix = [IO.DirectoryInfo]::new($qtConfig[0].Matches[0].Groups[1].Value).Parent.Parent.Parent.FullName
+        $deploy = Resolve-CirnetPath $qtPrefix 'bin/windeployqt.exe'
+        if (![IO.File]::Exists($deploy)) { throw "The selected Qt kit is missing windeployqt.exe: $qtPrefix" }
+        & $cmake --build $qtBuild --config Release --target cirnet-dashboard
+        if ($LASTEXITCODE) { throw 'Dashboard build failed. See the CMake output.' }
+        & $cargo build --release --offline --locked --manifest-path (Join-Path $Repository.root 'management/task-engine-poc/Cargo.toml') --target-dir $coreBuild
+        if ($LASTEXITCODE) { throw 'Management Core build failed. See the Cargo output.' }
+
+        # A failed build cannot replace the receipt or alter a runtime that is already open.
+        $generation = [guid]::NewGuid().ToString('N')
+        $runtime = Resolve-CirnetPath $Output "runtime-$generation"
+        $null = [IO.Directory]::CreateDirectory($runtime)
+        [IO.File]::Copy((Join-Path $qtBuild 'bin/cirnet-dashboard.exe'), (Join-Path $runtime 'cirnet-dashboard.exe'))
+        [IO.File]::Copy((Join-Path $coreBuild 'release/cirnet-task.exe'), (Join-Path $runtime 'cirnet-task.exe'))
+        & $deploy --release --no-translations --compiler-runtime --dir $runtime (Join-Path $runtime 'cirnet-dashboard.exe')
+        if ($LASTEXITCODE) { throw 'Qt runtime deployment failed. See the windeployqt output.' }
+        $files = Get-DashboardRuntimeFiles $runtime
+        if ((Get-DashboardSourceFingerprint $Repository) -cne $Source) {
+            throw 'Dashboard or Management Core sources changed during the build. Build again.'
+        }
+
+        $metadata = [ordered]@{
+            schemaVersion = 1; worktree = $Repository.root; sourceSha256 = $Source; builtAtRevision = $Revision
+            generation = $generation; files = $files
+        }
+        $pending = Resolve-CirnetPath $Output "build-$generation.json"
+        [IO.File]::WriteAllText($pending, (ConvertTo-Json $metadata -Depth 6))
+        [IO.File]::Move($pending, $Receipt, $true)
+    }
+    finally { $lock.Dispose() }
+}
+
+$repository = Get-ContinuityRepository $PSScriptRoot
+$revision = Get-ContinuityHead $repository
+if ($revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Dashboard requires a valid local Git HEAD.' }
+
+$storage = Get-ContinuityLocalStorage $repository artifacts
+if (!$storage) {
+    $parent = Split-Path -Parent $repository.root
+    $default = Resolve-CirnetPath $parent '.cirnet-build-output'
+    if (![IO.Directory]::Exists($default)) {
+        $workspace = Resolve-CirnetPath $parent 'Branch/.cirnet-build-output'
+        if ([IO.Directory]::Exists($workspace)) { $default = $workspace }
+    }
+    $storage = Resolve-CirnetPath $default 'cirnet-testing'
+}
+$worktreeKey = (Get-CirnetPayloadHash ([Text.Encoding]::UTF8.GetBytes($repository.root.ToUpperInvariant()))).Substring(0, 16)
+$output = Resolve-CirnetPath $storage "dashboard/$worktreeKey"
+Assert-ContinuityDestination $repository $output -Directory
+for ($path = $output; $path; $path = Split-Path -Parent $path) {
+    if ((Test-Path -LiteralPath (Join-Path $path '.git')) -or
+        ((Test-Path -LiteralPath (Join-Path $path 'HEAD')) -and (Test-Path -LiteralPath (Join-Path $path 'objects')))) {
+        throw 'Dashboard build outputs must be outside Git worktrees and administrative directories.'
+    }
+}
+
+$receipt = Resolve-CirnetPath $output 'build.json'
+if (!$Build -and ![IO.File]::Exists($receipt)) {
+    throw 'No verified repository Dashboard build found. Run ./Start-Dashboard.ps1 -Build.'
+}
+$source = Get-DashboardSourceFingerprint $repository
+if ($Build) { Invoke-DashboardBuild $repository $output $receipt $revision $source }
+if ([IO.FileInfo]::new($receipt).Length -gt 1MB) { throw 'Dashboard build manifest is invalid. Run ./Start-Dashboard.ps1 -Build.' }
+try { $metadata = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json -AsHashtable -Depth 6 -ErrorAction Stop }
+catch { throw 'Dashboard build manifest is invalid. Run ./Start-Dashboard.ps1 -Build.' }
+if ($metadata -isnot [Collections.IDictionary] -or $metadata['schemaVersion'] -ne 1 -or
+    $metadata['worktree'] -cne $repository.root -or $metadata['generation'] -cnotmatch '^[a-f0-9]{32}$' -or
+    $metadata['files'] -isnot [Collections.IDictionary]) {
+    throw 'Dashboard build manifest does not match this checkout. Run ./Start-Dashboard.ps1 -Build.'
+}
+if ($metadata['sourceSha256'] -cne $source) {
+    throw 'Dashboard build is out of date for the local Qt or Core sources. Run ./Start-Dashboard.ps1 -Build.'
+}
+$runtime = Resolve-CirnetPath $output "runtime-$($metadata['generation'])"
+$files = Get-DashboardRuntimeFiles $runtime
+foreach ($name in $metadata['files'].Keys) {
+    if (!$files.Contains($name)) { throw "Dashboard runtime file missing: $name. Run ./Start-Dashboard.ps1 -Build." }
+    if ($files[$name] -cne $metadata['files'][$name]) { throw "Dashboard runtime file changed: $name. Run ./Start-Dashboard.ps1 -Build." }
+}
+if ($files.Count -ne $metadata['files'].Count) { throw 'Dashboard runtime contains unverified extra files. Run ./Start-Dashboard.ps1 -Build.' }
+
+$dashboard = Join-Path $runtime 'cirnet-dashboard.exe'
+$core = Join-Path $runtime 'cirnet-task.exe'
+if ($Build -or $Check) {
+    [pscustomobject]@{ Status = 'PASS'; Dashboard = $dashboard; Core = $core; Revision = $revision; BuildManifest = $receipt }
+    return
+}
+
+$settings = Resolve-CirnetPath $output 'dashboard.ini'
+$verification = Resolve-CirnetPath $output 'verification'
+$shell = (Get-Process -Id $PID).Path
+$start = [Diagnostics.ProcessStartInfo]::new($dashboard)
+$start.WorkingDirectory = $runtime
+$start.UseShellExecute = $false
+foreach ($argument in @('--repository', $repository.root, '--revision', $revision, '--engine', $core, '--pwsh', $shell,
+    '--settings', $settings, '--verification-storage', $verification)) {
+    $start.ArgumentList.Add($argument)
+}
+foreach ($name in @('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORM')) {
+    [void]$start.Environment.Remove($name)
+}
+$process = [Diagnostics.Process]::Start($start)
+try {
+    if ($process.WaitForExit(1200)) {
+        throw "Dashboard exited during startup (code $($process.ExitCode)). Check the Windows runtime or run ./Start-Dashboard.ps1 -Build."
+    }
+    [pscustomobject]@{ Id = $process.Id; Dashboard = $dashboard; Revision = $revision }
+}
+finally { $process.Dispose() }
+

@@ -333,6 +333,35 @@ Use `applicable`, `stale`, `incompatible`, `incomplete` and `unavailable` separa
 
 ## Qt Dashboard
 
+### Launch from the repository on Windows
+
+From the repository root, run the launcher with PowerShell 7.2 or later.
+
+~~~powershell
+./Start-Dashboard.ps1
+~~~
+
+The launcher verifies the recorded Qt and Management Core source fingerprint,
+checks the executable and deployed runtime hashes, and opens the Dashboard on
+the current Git HEAD. Use `-Check` to validate the build without opening a window.
+An unrelated commit or documentation edit outside the native source trees can
+reuse the build.
+
+If the launcher reports a missing, outdated or damaged build, prepare a fresh
+local runtime with `./Start-Dashboard.ps1 -Build`. For the first build, put CMake,
+Cargo and the Qt kit's matching C++ toolchain on PATH. If CMake needs the Qt
+location, add `-QtRoot $qt` with the local Qt kit directory, or set
+`CIRNET_DASHBOARD_QT_ROOT`. The build deploys the Qt libraries and Windows
+platform plugin with the selected kit's `windeployqt`.
+
+Build outputs, settings and local evidence use the external CIRNET artifact
+namespace when `CIRNET_LOCAL_STORAGE_ROOT` is set. Otherwise the launcher
+selects `.cirnet-build-output/cirnet-testing` beside the checkout, with the
+existing sibling `Branch/.cirnet-build-output` as a fallback. It keeps each
+checkout's build separate. Build once and run the launcher again to open the app.
+
+### Manual build and launch
+
 The Dashboard reads staged Context records from an exact source commit and refreshes planning records from the selected management worktree.
 Use a trusted CIRNET Testing checkout, an existing build of cirnet-task, and
 PowerShell 7.2 or later. Build with Qt 6.5+ Widgets, C++20 and CMake 3.22+.
