@@ -284,8 +284,8 @@ public:
         syncLayout->addWidget(syncEmpty_);
         auto *syncActions = new QHBoxLayout;
         syncRefresh_ = button(syncActions, copy_("Refresh local Git state", "Làm mới trạng thái Git cục bộ"), "planningSyncRefresh");
-        syncCommit_ = button(syncActions, copy_("Preview selected commit", "Xem trước commit đã chọn"), "planningPreviewCommit");
-        syncPush_ = button(syncActions, copy_("Preview publication", "Xem trước công bố"), "planningPreviewPush");
+        syncCommit_ = button(syncActions, copy_("Preview master commit", "Xem trước commit vào master"), "planningPreviewCommit");
+        syncPush_ = button(syncActions, copy_("Preview push to master", "Xem trước push lên master"), "planningPreviewPush");
         syncLayout->addLayout(syncActions);
         syncDetails_ = textArea(true, "planningPublicationPreview");
         syncLayout->addWidget(syncDetails_, 1);
@@ -311,8 +311,8 @@ public:
         connect(syncApply_, &QPushButton::clicked, this, [this] {
             const auto operation = syncPreview_.value("operation").toString();
             const auto question = operation == "push"
-                ? copy_("Push the exact reviewed planning snapshot to the Git remote?", "Push đúng snapshot kế hoạch đã duyệt lên Git remote?")
-                : copy_("Commit only the reviewed planning records?", "Commit các hồ sơ kế hoạch đã duyệt?");
+                ? copy_("Push the exact reviewed commits to origin/master?", "Push đúng các commit đã duyệt lên origin/master?")
+                : copy_("Commit only the reviewed planning records on master?", "Commit đúng hồ sơ kế hoạch đã duyệt vào master?");
             if (QMessageBox::question(this, copy_("Confirm Git operation", "Xác nhận thao tác Git"), question,
                                       QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes) {
                 QJsonObject request{{"operation", operation}, {"fingerprint", syncPreview_.value("fingerprint")}, {"confirmOwner", true}};
@@ -467,11 +467,17 @@ private:
             const QHash<QString, QString> states{
                 {"local", copy_("Local", "Cục bộ")}, {"modified", copy_("Modified", "Đã sửa")},
                 {"committed", copy_("Committed", "Đã commit")}, {"published", copy_("Published", "Đã công bố")},
-                {"conflicting", copy_("Conflicting", "Xung đột")}
+                {"conflicting", copy_("Conflicting", "Xung đột")},
+                {"behind", copy_("Behind origin/master", "Đi sau origin/master")},
+                {"other-branch", copy_("Outside master", "Ngoài nhánh master")}
             };
-            const auto reason = result.value("reason").toString();
-            syncState_->setText(!observed || state.isEmpty() ? responseMessage(response, error)
-                : reason.isEmpty() ? states.value(state, state) : states.value(state, state) + "  ·  " + reason);
+            QStringList stateDetails{states.value(state, state)};
+            for (const auto *field : {"reason", "commitBlocker", "pushBlocker"}) {
+                const auto message = result.value(field).toString();
+                if (!message.isEmpty())
+                    stateDetails.append(message);
+            }
+            syncState_->setText(!observed || state.isEmpty() ? responseMessage(response, error) : stateDetails.join("  ·  "));
             syncDetails_->setPlainText(result.isEmpty() ? syncState_->text() : pretty(result));
             if (action == "Publish" && observed) {
                 basis_.clear();

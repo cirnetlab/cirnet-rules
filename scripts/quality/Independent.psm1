@@ -269,6 +269,24 @@ function Enter-VerificationPublicationLock([string]$Directory) {
     }
 }
 
+function Get-VerificationOwnerIdentity([Diagnostics.Process]$Process) {
+    if (!$IsLinux) { return "start-time:$($Process.StartTime.ToUniversalTime().Ticks)" }
+
+    # Linux reconstructs Process.StartTime from a wall-clock estimate that can differ between readers.
+    $bootId = [IO.File]::ReadAllText('/proc/sys/kernel/random/boot_id').Trim()
+    $stat = [IO.File]::ReadAllText("/proc/$($Process.Id)/stat")
+    $nameEnd = $stat.LastIndexOf(')')
+    if ($nameEnd -lt 0 -or $bootId -cnotmatch '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$') {
+        throw 'The Linux verification host identity could not be read.'
+    }
+    # The command name can contain spaces and parentheses. Count from field 3 to field 22.
+    $fields = $stat.Substring($nameEnd + 1).Trim() -split '\s+'
+    if ($fields.Count -lt 20 -or $fields[19] -cnotmatch '^[0-9]+$') {
+        throw 'The Linux verification host start ticks could not be read.'
+    }
+    "linux:${bootId}:$($fields[19])"
+}
+
 function Get-VerificationRunState([string]$Storage, [string]$RunId, [string]$Repository, [switch]$Cancel) {
     $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
     if ($report) { return New-VerificationResponse $report.status $report $report.reason }
@@ -276,13 +294,25 @@ function Get-VerificationRunState([string]$Storage, [string]$RunId, [string]$Rep
     if (!$active) { throw 'No operation with this run ID was found.' }
     try {
         $owner = [Diagnostics.Process]::GetProcessById([int]$active.ownerPid)
-        try { $running = !$owner.HasExited -and $owner.StartTime.ToUniversalTime().Ticks -eq $active.ownerStartTicks }
+        try {
+            $running = $false
+            if (!$owner.HasExited) {
+                $identityMatches = if ($active.Contains('ownerIdentity')) {
+                    (Get-VerificationOwnerIdentity $owner) -ceq $active['ownerIdentity']
+                } else {
+                    $owner.StartTime.ToUniversalTime().Ticks -eq $active['ownerStartTicks']
+                }
+                $running = $identityMatches -and !$owner.HasExited
+            }
+        }
         finally { $owner.Dispose() }
     }
     catch { $running = $false }
     if (!$running) {
+        $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
+        if ($report) { return New-VerificationResponse $report.status $report $report.reason }
         $active.state = 'Interrupted'
-        return New-VerificationResponse 'BLOCKED' $active 'The verification host exited before recording confirmed results.'
+        return New-VerificationResponse 'BLOCKED' $active 'The verification host could not be confirmed before recording results.'
     }
     $marker = Resolve-CirnetPath -Root $Storage -Relative "$RunId/cancel.requested"
     if ($Cancel) {
@@ -462,7 +492,7 @@ function Invoke-VerificationPlan($Plan, $Sources, $Environment, [string]$Storage
         $active = [ordered]@{
             schemaVersion = 1; status = 'NOT_RUN'; state = 'Running'; runId = $RunId; checkId = $Plan.checkId; kind = $Plan.kind
             repository = $Plan.repository; revision = $Plan.revision; startedAt = $started.ToString('o')
-            ownerPid = $self.Id; ownerStartTicks = $self.StartTime.ToUniversalTime().Ticks
+            ownerPid = $self.Id; ownerIdentity = Get-VerificationOwnerIdentity $self
             step = 'prepare'; completedSteps = 0; totalSteps = ($Plan.commands.repetitions | Measure-Object -Sum).Sum
         }
     }

@@ -43,33 +43,41 @@ và không có origin. Tùy chọn khởi chạy Dashboard `--isolated-authoring
 phạm vi tương ứng. Giữ hồ sơ Context đã nhập ở trạng thái chuẩn bị và theo dõi
 [các cổng quản trị](#pilot-phase-7-và-các-cổng-quản-trị).
 
-### Phát hành hồ sơ kế hoạch qua Git
+### Phát hành hồ sơ kế hoạch trên master
 
-Dùng `-Action SyncStatus` trên checkout đã duyệt trước khi phát hành. Trạng
-thái phát hành phản ánh ref `origin/cirnet-planning` quan sát gần nhất tại
-máy cục bộ. Khi có xung đột, review các hồ sơ đang cạnh tranh và đối chiếu
-với trạng thái hiện hành trước khi thử lại. Vẫn có thể sử dụng dữ liệu kế
-hoạch cục bộ trước khi phát hành.
+Mã nguồn và hồ sơ phát triển dùng chung nhánh chuẩn `master`.
+`management/development-plans.json` lưu lộ trình, mốc, kế hoạch, lịch sử
+phiên bản và các mục tiến độ theo ngày tạo thành changelog. Dashboard và
+tác nhân chạy độc lập sửa ledger cục bộ trong worktree `master` đã duyệt.
+Tab Đồng bộ Git và `SyncStatus` hiển thị trạng thái cục bộ cùng revision
+`origin/master` quan sát gần nhất.
 
 1. Gọi `PreviewPublication` với `{"operation":"commit","recordIds":["plan-1"]}`
-   để review phạm vi hồ sơ. Bỏ `recordIds` để xem trước toàn bộ hồ sơ đang
-   chờ. Sau khi chủ dự án cho phép lựa chọn đó, gọi `Publish` với cùng yêu
-   cầu, `fingerprint` từ bước xem trước và `"confirmOwner":true`.
-2. Gọi lại `PreviewPublication` với `{"operation":"push"}`. Sau khi chủ dự án
-   cho phép đẩy riêng, gọi `Publish` với cùng thao tác, `fingerprint` mới và
-   `"confirmOwner":true`.
-3. Người đọc GitHub được cấp quyền xác định `refs/heads/cirnet-planning` và
-   đọc `management/development-plans.json` tại commit chính xác đã review.
-   Khi revision đó có sẵn cục bộ, truyền `publishedRevision` cho `List`,
-   `Read`, `Context` hoặc `Export`. Người đọc từ xa chỉ mở được liên kết bằng
-   chứng nếu họ có quyền truy cập artifact được tham chiếu.
+   để xem trước hồ sơ đã chọn. Bỏ `recordIds` để xem mọi hồ sơ đang chờ.
+   Khi được cho phép, gọi `Publish` với cùng lựa chọn, `fingerprint` và
+   `"confirmOwner":true`. Commit cập nhật `master` và chỉ sửa ledger.
+   Hồ sơ chưa chọn vẫn nằm trong worktree. Nội dung các tệp ngoài phạm vi
+   được giữ nguyên ở cả index và worktree.
+2. Xem trước `{"operation":"push"}` và xin phép push riêng. Bản xem trước
+   liệt kê chính xác các commit quản lý giữa `origin/master` và `master`
+   cục bộ. Áp dụng với fingerprint riêng. Nếu dải commit có mã nguồn hoặc
+   merge commit, review và công bố qua quy trình Git thông thường với
+   quyền cho phép riêng.
+3. Người đọc GitHub được cấp quyền ghim commit ở `refs/heads/master` và
+   đọc `management/development-plans.json` tại commit đó. Truyền chính
+   commit đó làm `publishedRevision` cho `List`, `Read`, `Context` hoặc
+   `Export` khi nó có trong lịch sử `origin/master` cục bộ. Liên kết bằng
+   chứng giữ nguồn gốc và yêu cầu quyền truy cập artifact.
 
-Nhánh này phát hành hồ sơ kế hoạch và lịch sử của chúng. Nhánh nguồn hiện
-hành và index giữ nguyên. Làm mới trạng thái Git cục bộ đọc lại tracking ref
-cục bộ. Khi chủ dự án cho phép cập nhật riêng, tải đúng ref đó bằng lệnh sau
-rồi mở lại bản xem trước.
+Khi master cục bộ đi sau hoặc phân kỳ, đang merge, hoặc ledger đã stage,
+hãy review trạng thái. Khi được cho phép cập nhật upstream, chạy
+`git fetch origin master`. Đối chiếu bằng Git rồi mở lại bản xem trước.
+Nút làm mới trên Dashboard chỉ đọc lại trạng thái Git cục bộ.
 
-    git fetch origin refs/heads/cirnet-planning:refs/remotes/origin/cirnet-planning
+Khi ledger thay đổi, CI kiểm tra schema và việc giữ lịch sử hồ sơ. Dải
+commit có thể xác minh mà chỉ chạm ledger sẽ chạy kiểm tra hồ sơ quản lý.
+Dải còn chạm mã nguồn, công cụ, bộ kiểm thử hoặc snapshot Context sẽ
+chạy thêm ma trận CI kỹ thuật. Dải chưa xác minh được chạy ma trận kỹ thuật.
 
 ## Kiểm thử và benchmark độc lập
 
@@ -446,4 +454,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: f52951f5bd0a6c6e6694a1e7492a847baa3ec0ca38ae9eaa500edbd00b46888e -->
+<!-- source-sha256: 8cb8da4bafac015d0ec690e8f3eeca39f1f798dfef615d29704b7d1e7bee510d -->

@@ -31,15 +31,14 @@ sử dụng chính thức sau khi nghiệm thu chuyển giao.
 ### English
 
 At the first substantive request, use the authorized GitHub connection to
-resolve `cirnetlab/cirnet-testing`. Read `AGENTS.md`, `README.md` and
-`en/docs/development-management.md` at the owner's published source revision.
-Resolve the owner's published planning ref `refs/heads/cirnet-planning`
-separately. Read `management/development-plans.json` at that revision for
-roadmap, milestones, plans, revision history and dated progress entries
-that form the planning changelog. If the authorized ref or file is absent,
-report the planning data as unavailable. For legacy context, read
-`management/context/project-state.md`, its roadmap and the relevant stable
-task, decision, issue or dated archive entry at the published source revision.
+resolve `refs/heads/master` in `cirnetlab/cirnet-testing`. Pin its exact
+commit. Read `AGENTS.md`, `README.md` and `en/docs/development-management.md`
+at that commit. Read `management/development-plans.json` at the same commit
+for the roadmap, milestones, plans, revision history and dated progress
+entries that form the planning changelog. If the authorized ref or file is
+unavailable, report the gap. For historical Context, read
+`management/context/project-state.md`, its roadmap and the relevant task,
+decision, issue or dated archive entry at the pinned commit.
 
 Use AI Chat to discuss, plan and review with the owner. The owner starts
 the coding agent directly on the approved worktree with the plan ID and
@@ -55,15 +54,13 @@ governance changes.
 ### Tiếng Việt
 
 Ở yêu cầu thực chất đầu tiên, dùng kết nối GitHub được cấp quyền để xác định
-`cirnetlab/cirnet-testing`. Đọc `AGENTS.md`, `README.md` và
-`en/docs/development-management.md` tại revision nguồn chủ dự án đã phát
-hành. Xác định riêng ref kế hoạch đã phát hành `refs/heads/cirnet-planning`.
-Đọc `management/development-plans.json` tại revision đó để lấy lộ trình, mốc,
-kế hoạch, lịch sử phiên bản và các mục tiến độ theo ngày tạo thành
-changelog kế hoạch. Nếu ref hoặc tệp được phép chưa có,
-báo dữ liệu kế hoạch chưa truy cập được. Khi cần Context cũ, đọc
-`management/context/project-state.md`, lộ trình và hồ sơ nhiệm vụ, quyết định,
-vấn đề hoặc lịch sử theo ngày theo ID tại revision nguồn đã phát hành.
+`refs/heads/master` trong `cirnetlab/cirnet-testing` và ghim commit chính xác.
+Đọc `AGENTS.md`, `README.md` và `en/docs/development-management.md` tại commit
+đó. Đọc `management/development-plans.json` tại cùng commit để lấy lộ trình,
+mốc, kế hoạch, lịch sử phiên bản và tiến độ theo ngày tạo thành changelog.
+Nếu ref hoặc tệp được phép chưa truy cập được, báo rõ. Khi cần Context lịch
+sử, đọc `management/context/project-state.md`, lộ trình và hồ sơ nhiệm vụ,
+quyết định, vấn đề hoặc lịch sử theo ID tại commit đã ghim.
 
 Dùng AI Chat để thảo luận, lập kế hoạch và review cùng chủ dự án. Chủ dự án
 mở Coding Agent trực tiếp trên worktree đã duyệt và cung cấp ID kế hoạch

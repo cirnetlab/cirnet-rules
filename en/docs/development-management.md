@@ -45,33 +45,41 @@ local commit and no origin. The Dashboard launch option `--isolated-authoring`
 enables that same scope. Keep imported Context records staged and follow the
 [governance gates](#phase-7-pilot-and-governance-gates).
 
-### Publish planning records through Git
+### Publish planning records on master
 
-Use `-Action SyncStatus` on the approved checkout before publication. The
-published status reflects the last locally observed `origin/cirnet-planning`
-ref. If it shows a conflict, review the competing records and reconcile
-against the current state before retrying. Local planning work remains
-available before you publish it.
+Source and development records share the canonical `master` branch.
+`management/development-plans.json` holds roadmaps, milestones, plans,
+revision history and dated progress entries that form the changelog.
+Dashboard and headless authors edit the local ledger in the approved
+`master` worktree. The Git synchronization tab and `SyncStatus` report
+the local state and the last observed `origin/master` revision.
 
 1. Call `PreviewPublication` with `{"operation":"commit","recordIds":["plan-1"]}`
-   to review the record scope. Omit `recordIds` to preview all pending records.
-   After the owner authorizes that selection, call `Publish` with the same
-   request, the preview's `fingerprint` and `"confirmOwner":true`.
-2. Call `PreviewPublication` again with `{"operation":"push"}`. After the
-   owner separately authorizes that push, call `Publish` with the same
-   operation, its new `fingerprint` and `"confirmOwner":true`.
-3. An authorized GitHub reader resolves `refs/heads/cirnet-planning` and
-   reads `management/development-plans.json` at the reviewed exact commit.
-   With that revision available locally, supply `publishedRevision` to
-   `List`, `Read`, `Context` or `Export`. Remote readers can open evidence
-   links only when the referenced artifacts are accessible to them.
+   to review the selected records. Omit `recordIds` to review every pending
+   record. After authorization, use `Publish` with the same selection,
+   its `fingerprint` and `"confirmOwner":true`. The commit advances
+   `master` and changes only the ledger. Unselected records remain in the
+   worktree. Other staged and unstaged files retain their contents.
+2. Preview `{"operation":"push"}` and authorize the push separately. The
+   push preview lists the exact management-only commits between
+   `origin/master` and local `master`. Apply it with its own fingerprint.
+   If that range includes source or merge commits, review and publish it
+   through the normal Git workflow with separate authorization.
+3. An authorized GitHub reader pins the commit at `refs/heads/master` and
+   reads `management/development-plans.json` at that commit. Pass the same
+   exact commit as `publishedRevision` to CLI `List`, `Read`, `Context` or
+   `Export` when it is available in local `origin/master` history.
+   Evidence links retain their provenance and require access to the artifacts.
 
-The dedicated branch publishes planning records and their history without
-changing the current source branch or index. Refresh local Git state rereads
-the local tracking ref. When the owner separately authorizes updating it,
-fetch that single ref with the following command, then reopen the preview.
+A behind or divergent master, an active merge, and a staged ledger
+require review. For a separately authorized refresh, fetch the upstream
+with `git fetch origin master`. Reconcile with Git, then reopen the
+publication preview. The Dashboard refresh only rereads local Git state.
 
-    git fetch origin refs/heads/cirnet-planning:refs/remotes/origin/cirnet-planning
+CI validates the ledger schema and append-only history when the ledger changes.
+A verifiable range that touches only the ledger uses the management check.
+Ranges that also touch source, tools, tests or Context snapshots run the
+technical matrix as well. An unverifiable range uses the technical matrix.
 
 ## Independent testing and benchmark
 

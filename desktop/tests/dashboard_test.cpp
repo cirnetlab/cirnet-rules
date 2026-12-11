@@ -773,10 +773,11 @@ void DashboardTest::nativeOperationalProduct()
     QVERIFY(input.open(QIODevice::ReadOnly));
     const auto config = QJsonDocument::fromJson(input.readAll()).object();
     const auto folder = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    const bool publishFixture = config.value("publishFixture").toBool();
     const DashboardConnection actual{
         qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY"), qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
         qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
-        {}, false, false, false, QDir(folder).filePath("dashboard-product-runs")
+        {}, false, false, publishFixture, QDir(folder).filePath("dashboard-product-runs")
     };
     QSettings preferences(QDir(folder).filePath("operational-review.ini"), QSettings::IniFormat);
     preferences.setValue("autoRefresh", false);
@@ -810,15 +811,48 @@ void DashboardTest::nativeOperationalProduct()
     QTRY_VERIFY_WITH_TIMEOUT(sync->isEnabled(), 35000);
     sync->setCurrentIndex(3);
     auto *syncState = plan->findChild<QLabel *>("planningSyncStatus");
-    QTRY_VERIFY_WITH_TIMEOUT(syncState->text().startsWith(QString::fromUtf8("Cục bộ")), 35000);
+    const auto expectedState = config.value("syncState").toString(QString::fromUtf8("Cục bộ"));
+    QTRY_VERIFY_WITH_TIMEOUT(syncState->text().startsWith(expectedState), 35000);
+    QVERIFY(plan->findChild<QPushButton *>("planningPreviewPush")->text().contains("master"));
     QVERIFY2(!syncState->text().endsWith(QChar(0x00b7)), qPrintable(syncState->text()));
-    QVERIFY(plan->findChild<QLabel *>("planningSyncEmpty")->isVisible());
-    QVERIFY(!plan->findChild<QListWidget *>("planningPendingRecords")->isVisible());
-    QVERIFY(!plan->findChild<QPushButton *>("planningPreviewCommit")->isEnabled());
+    auto *records = plan->findChild<QListWidget *>("planningPendingRecords");
+    auto *previewCommit = plan->findChild<QPushButton *>("planningPreviewCommit");
+    auto *previewPush = plan->findChild<QPushButton *>("planningPreviewPush");
+    if (publishFixture) {
+        QCOMPARE(records->count(), 2);
+        const auto draft = records->findItems("native-draft", Qt::MatchExactly);
+        QCOMPARE(draft.size(), 1);
+        draft.first()->setCheckState(Qt::Unchecked);
+        auto *apply = plan->findChild<QPushButton *>("planningApplyPublication");
+        auto *details = plan->findChild<QPlainTextEdit *>("planningPublicationPreview");
+        QVERIFY(previewCommit->isEnabled());
+        QVERIFY(!previewPush->isEnabled());
+        previewCommit->click();
+        QTRY_VERIFY_WITH_TIMEOUT(apply->isEnabled(), 30000);
+        QVERIFY(details->toPlainText().contains("refs/heads/master"));
+        chooseYes();
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(previewPush->isEnabled(), 30000);
+        QCOMPARE(records->count(), 1);
+        QCOMPARE(records->item(0)->text(), QString("native-draft"));
+        previewPush->click();
+        QTRY_VERIFY_WITH_TIMEOUT(apply->isEnabled(), 30000);
+        QVERIFY(details->toPlainText().contains("\"commits\""));
+        chooseYes();
+        apply->click();
+        QTRY_VERIFY_WITH_TIMEOUT(previewCommit->isEnabled() && !previewPush->isEnabled(), 30000);
+        QCOMPARE(records->item(0)->text(), QString("native-draft"));
+    } else {
+        QVERIFY(plan->findChild<QLabel *>("planningSyncEmpty")->isVisible());
+        QVERIFY(!records->isVisible());
+        QVERIFY(!previewCommit->isEnabled());
+    }
     QVERIFY(plan->grab().save(QDir(folder).filePath("01-planning-sync-dark-vi.png")));
     plan->reject();
     QTRY_VERIFY(!window.findChild<QDialog *>("planningDialog"));
 
+    if (config.value("syncOnly").toBool())
+        return;
     const auto nativeSamples = config.value("productRuns").toArray();
     QVERIFY(!nativeSamples.isEmpty());
     for (const auto &entry : nativeSamples) {
