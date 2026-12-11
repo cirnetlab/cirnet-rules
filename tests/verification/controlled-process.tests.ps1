@@ -179,6 +179,43 @@ function Assert-Input {
     Write-Host 'PASS exact stdin, EOF and blocked stdin cleanup'
 }
 
+
+function Assert-LinuxStartupCancellation {
+    if (!$IsLinux) { return }
+    $module = Import-Module (Join-Path $repo 'scripts/shared/ControlledProcess.psm1') -PassThru
+    $runner = & $module { Get-ProcessRunner }
+    $worker = Join-Path $fixture 'slow-worker.ps1'
+    $marker = Join-Path $fixture 'startup-cancellation.pid'
+    $targetMarker = Join-Path $fixture 'startup-target.pid'
+    [IO.File]::WriteAllText($worker, {
+        param([string]$PipeName)
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'startup-cancellation.pid'), [string]$PID)
+        # Remain in bootstrap until after the controller must return.
+        Start-Sleep -Seconds 12
+    }.ToString())
+    $info = [Diagnostics.ProcessStartInfo]::new($node)
+    $info.WorkingDirectory = $fixture
+    $info.UseShellExecute = $false
+    foreach ($arg in @($script, 'timeout', $targetMarker)) { $info.ArgumentList.Add($arg) }
+    $operation = $runner.Type::new($info, 15, 128, 128, (Join-Path $PSHOME 'pwsh'),
+        $worker, $runner.Name, $runner.WorkerAssembly, $null)
+    try {
+        $startup = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists($marker) -and !$operation.IsCompleted -and $startup.Elapsed.TotalSeconds -lt 6) {
+            Start-Sleep -Milliseconds 20
+        }
+        if (![IO.File]::Exists($marker) -or $operation.IsCompleted) { throw 'The startup cancellation fixture did not establish a worker.' }
+        $operation.Cancel()
+        $result = $operation.GetResult()
+        if ($result.State -cne 'Cancelled' -or [IO.File]::Exists($targetMarker)) {
+            throw "Expected cancellation before target launch, got $($result.State)."
+        }
+        Assert-Stopped $marker
+        Write-Host 'PASS Linux startup cancellation'
+    }
+    finally { $operation.Dispose() }
+}
+
 function Assert-LongLinuxTemp {
     if (-not $IsLinux) { Write-Host 'NOT_RUN long-linux-temp (Linux socket path fixture)'; return }
     $longTemp = Join-Path $fixture ('temp-' + ('a' * 90))
@@ -234,6 +271,7 @@ try {
     Assert-Output
     Assert-Input
     Assert-PipelineCancellation
+    Assert-LinuxStartupCancellation
     Assert-LongLinuxTemp
     if ($unrelated.HasExited) { throw 'Controlled execution stopped an unrelated process.' }
     Write-Host 'PASS unrelated-process'

@@ -178,7 +178,12 @@ try {
         Assert-Test ($cancel.status -eq 'NOT_RUN' -and $cancel.result.state -eq 'Cancelling') 'Cancellation acknowledgment was inaccurate.'
         Assert-Test ($process.WaitForExit(30000)) 'Cancellation did not stop the operation in time.'
         $cancelled = $output.GetAwaiter().GetResult() | ConvertFrom-Json -AsHashtable
-        Assert-Test ($process.ExitCode -eq 4 -and $cancelled.status -eq 'CANCELLED' -and $null -eq $cancelled.result.benchmark) 'Cancelled measurement was reported as complete.'
+        $result = $cancelled['result']
+        if ($process.ExitCode -ne 4 -or $cancelled.status -cne 'CANCELLED' -or $null -eq $result -or $null -ne $result['benchmark']) {
+            $state = if ($result) { $result['state'] }
+            $step = if ($result) { $result['steps'] | Select-Object -Last 1 }
+            throw "Cancellation exited $($process.ExitCode): $($cancelled.status)/$state. $($cancelled['reason']) Last step: $($step | ConvertTo-Json -Depth 4 -Compress)"
+        }
     }
     finally {
         try {

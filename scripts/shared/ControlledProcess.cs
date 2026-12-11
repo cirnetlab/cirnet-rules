@@ -251,8 +251,11 @@ namespace Cirnet
                     Thread.Sleep(PollMilliseconds);
                 if (!connection.IsCompletedSuccessfully || cancel.IsCancellationRequested)
                 {
-                    // No launch request was sent. The worker cannot have started a target.
+                    // No request was sent, so only the owned bootstrap worker can be running.
+                    // Closing an unconnected pipe does not stop a worker still trying to connect.
                     control.Dispose();
+                    try { worker.Kill(); }
+                    catch (InvalidOperationException) { } // The worker may have already exited.
                     if (!worker.WaitForExit(CleanupMilliseconds)) return new Result(Outcome.CleanupUnconfirmed);
                     return new Result(cancel.IsCancellationRequested ? Outcome.Cancelled : Outcome.StartFailed);
                 }
