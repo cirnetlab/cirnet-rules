@@ -1,0 +1,138 @@
+#requires -Version 7.2
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../..')).FullName
+$entry = Join-Path $repo 'scripts/run-verification.ps1'
+$hostExecutable = (Get-Process -Id $PID).Path
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator((Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName)
+$fixture = New-Item -ItemType Directory -Path (Join-Path $tempRoot ('cirnet-activity-' + [guid]::NewGuid().ToString('N')))
+$storage = Join-Path $fixture.FullName 'runs'
+$revision = 'a' * 40
+
+function New-ActivityRecord([string]$Name, [string]$Date, [string]$Status = 'PASS', [switch]$Active) {
+    $id = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($Name)))).Hash.ToLowerInvariant().Substring(0,32)
+    $folder = New-Item -ItemType Directory -Path (Join-Path $storage $id) -Force
+    $summary = @{
+        schemaVersion = 1; runId = $id; checkId = $Name; repository = $repo; revision = $revision
+        kind = 'test'; status = $Status; state = 'Finished'; startedAt = $Date; completedAt = $Date
+        counts = @{ total = 4; passed = 4 }; benchmark = $null; durationMs = 8
+        reportPath = (Join-Path $folder.FullName 'report.json')
+    }
+    if ($Active) {
+        $summary.status = 'NOT_RUN'
+        $summary.state = 'Running'
+        $summary.ownerPid = $PID
+        $summary.ownerIdentity = if ($IsLinux) {
+            $stat = [IO.File]::ReadAllText("/proc/$PID/stat")
+            $fields = $stat.Substring($stat.LastIndexOf(')') + 2).Split(' ')
+            $boot = [IO.File]::ReadAllText('/proc/sys/kernel/random/boot_id').Trim()
+            "linux:${boot}:$($fields[19])"
+        } else {
+            "start-time:$((Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks)"
+        }
+        $summary.completedAt = $null
+        $summary.durationMs = $null
+        $summary.reportPath = $null
+        $summary.step = 'prepare'
+        $summary.completedSteps = 0
+        $summary.totalSteps = 2
+    }
+    $filename = if ($Active) { 'status.json' } else { 'report.json' }
+    $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $folder.FullName $filename)
+    $summary
+}
+
+function Activity($Request, [int]$ExpectedExit = 0) {
+    $inputPath = Join-Path $fixture.FullName 'request.json'
+    $Request | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $inputPath
+    $reply = & $hostExecutable -NoProfile -NonInteractive -File $entry -Action Activity -Repository $repo -StorageRoot $storage -RequestFile $inputPath
+    if ($LASTEXITCODE -ne $ExpectedExit) { throw "Activity returned unexpected exit: $reply" }
+    return (ConvertFrom-Json -InputObject $reply -AsHashtable)
+}
+
+function Assert-WorkingPlanMetrics {
+    $bridge = Join-Path $repo 'desktop/read-core.ps1'
+    $tokens = $null
+    $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($bridge, [ref]$tokens, [ref]$errors)
+    if ($errors) { throw 'Dashboard bridge syntax rejected.' }
+    $projection = $ast.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-WorkingPlanMetrics'
+    }, $false)
+    if (!$projection) { throw 'Dashboard bridge omits the working plan projection.' }
+    . ([scriptblock]::Create($projection.Extent.Text))
+    $criterion = @{ id = 'criterion-1' }
+    $snapshot = @{
+        records = @(
+            @{ id = 'roadmap'; title = 'Roadmap'; kind = 'roadmap'; parentId = $null }
+            @{ id = 'milestone'; title = 'Milestone'; kind = 'milestone'; parentId = 'roadmap' }
+            @{ id = 'ready'; title = 'Current'; kind = 'plan'; status = 'approved'; parentId = 'milestone'
+                repository = 'cirnet-testing'; acceptanceCriteria = @($criterion) }
+            @{ id = 'blocked'; title = 'Stale'; kind = 'plan'; status = 'approved'; parentId = 'milestone'
+                repository = 'cirnet-testing'; acceptanceCriteria = @($criterion) }
+            @{ id = 'active'; title = 'Active'; kind = 'plan'; status = 'approved'; parentId = $null
+                repository = 'cirnet-cli'; acceptanceCriteria = @($criterion) }
+        )
+        progress = @(
+            @{ planId = 'ready'; entry = @{ status = 'verified' }; evidence = @(@{ criterionId = 'criterion-1'; applicable = $true; result = 'PASS' }) }
+            @{ planId = 'blocked'; entry = @{ status = 'blocked' }; evidence = @(@{ criterionId = 'criterion-1'; applicable = $false; result = 'PASS' }) }
+            @{ planId = 'active'; entry = @{ status = 'in-progress' }; evidence = @() }
+            @{ planId = 'ready'; entry = @{ status = 'implemented' }; evidence = @(@{ criterionId = 'criterion-1'; applicable = $true; result = 'FAIL' }) }
+        )
+    }
+    $metrics = Get-WorkingPlanMetrics $snapshot
+    if ($metrics.activePlans -ne 1 -or $metrics.blockedPlans -ne 1 -or $metrics.technicallyVerifiedPlans -ne 1 -or
+        $metrics.criteriaPassed -ne 1 -or $metrics.criteriaTotal -ne 3 -or $null -ne $metrics.ownerAcceptance -or
+        $metrics.roadmapProgress.Count -ne 2 -or @($metrics.roadmapProgress | Where-Object {
+            $_.approvedPlans -ne 2 -or $_.criteriaPassed -ne 1 -or $_.criteriaTotal -ne 2
+        }).Count -ne 0) { throw 'Dashboard metrics misrepresented plan evidence, hierarchy, or owner acceptance.' }
+}
+
+try {
+    Assert-WorkingPlanMetrics
+    $empty = (Activity @{}).result
+    if ($empty.runs.Count -ne 0 -or $empty.total -ne 0) { throw 'Empty storage was not observed.' }
+
+    $old = New-ActivityRecord 'old' '2025-01-01T00:00:00Z'
+    $failed = New-ActivityRecord 'new-failure' '2025-01-02T12:00:00Z' 'FAIL'
+    $live = New-ActivityRecord 'live' '2025-01-03T11:00:00Z' -Active
+    $gone = New-ActivityRecord 'interrupted' '2025-01-04T00:00:00Z' -Active
+    $gone.ownerIdentity = 'fixture-does-not-match'
+    $gone | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $storage "$($gone.runId)/status.json")
+    $stranger = New-ActivityRecord 'unbound' '2025-01-05T00:00:00Z'
+    $stranger.repository = $fixture.FullName
+    $stranger | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $storage "$($stranger.runId)/report.json")
+    $corrupt = New-ActivityRecord 'corrupt' '2025-01-05T00:00:00Z'
+    Set-Content -LiteralPath (Join-Path $storage "$($corrupt.runId)/report.json") -Value 'not-json'
+
+    $page = (Activity @{ limit = 2 }).result
+    if ($page.total -ne 4 -or $page.nextOffset -ne 2 -or $page.runs[0].state -cne 'Interrupted' -or
+        $page.runs[0].status -cne 'BLOCKED' -or $page.runs[1].runId -cne $live.runId -or
+        $page.runs[1].completedSteps -ne 0 -or $page.runs[1].state -cne 'Running' -or
+        $page.runs[1]['ownerPid'] -or $page.truncated) {
+        throw 'Paged activity did not preserve stable live and interrupted state.'
+    }
+    $second = (Activity @{ limit = 2; offset = $page.nextOffset }).result
+    if ($second.runs.Count -ne 2 -or $second.runs[0].runId -cne $failed.runId -or $null -ne $second.nextOffset) {
+        throw 'Second page did not return older runs.'
+    }
+    $filtered = (Activity @{ from = '2025-01-02'; to = '2025-01-02'; status = 'FAIL'; search = 'new-' }).result
+    if ($filtered.runs.Count -ne 1 -or $filtered.runs[0].runId -cne $failed.runId) { throw 'Date, status or search filter misclassified an observed result.' }
+    $completed = (Activity @{ state = 'completed' }).result
+    if ($completed.runs.Count -ne 2) { throw 'Completed filter misclassified an active or interrupted record.' }
+    if ((Activity @{ limit = 0 } 2).status -cne 'BLOCKED' -or
+        (Activity @{ from = '2025-02-01'; to = '2025-01-01' } 2).status -cne 'BLOCKED') {
+        throw 'Invalid activity query was accepted.'
+    }
+    'PASS: Activity isolates approved repositories and reports bounded, date-filtered live and historical runs.'
+}
+finally {
+    $actual = Get-Item -LiteralPath $fixture.FullName
+    if ($actual.Parent.FullName -ne $tempRoot -or $actual.Name -cnotmatch '^cirnet-activity-[a-f0-9]{32}$' -or
+        ($actual.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe Activity fixture cleanup path.' }
+    $actual.Delete($true)
+}
+exit 0

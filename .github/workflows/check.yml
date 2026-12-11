@@ -152,6 +152,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tests/quality/independent.tests.ps1 -Engine $compiler
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/quality/activity.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test planning synchronization and product verification
         shell: pwsh
         run: |

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core_client.h"
+#include "dashboard_settings.h"
+#include "dashboard_registry.h"
 
 #include <QHash>
 #include <QMainWindow>
@@ -8,7 +10,9 @@
 #include <QStringList>
 #include <QVector>
 
-class DashboardSettings;
+class DashboardActivity;
+class VerificationWorkspace;
+class QCloseEvent;
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -20,7 +24,9 @@ class QScrollArea;
 class QSettings;
 class QSplitter;
 class QStackedWidget;
-class QTableWidget;
+class QTableView;
+class QSortFilterProxyModel;
+class DashboardRecordModel;
 class QTextBrowser;
 
 class Dashboard final : public QMainWindow {
@@ -30,6 +36,7 @@ public:
     Dashboard(DashboardConnection connection, QSettings &preferences, QWidget *parent = nullptr);
 
 protected:
+    void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
@@ -48,6 +55,8 @@ private:
     bool hasConnection() const;
     QWidget *makeRecordWorkspace();
     void showPage(int index);
+    QWidget *workspaceFor(const QString &key);
+    void selectRepository(const WorkspaceRepository &repository);
     void navigate(const QString &query);
     void updateChrome();
     void adaptLayout();
@@ -91,10 +100,20 @@ private:
     QJsonObject inspectedData_;
     bool vietnamese_ = false;
     bool compact_ = false;
+    DashboardAppearance appearance_;
+    WorkspaceRepository target_;
+    QHash<QString,QWidget *> workspaces_;
+    RepositoryWorkspace *repositories_ = nullptr;
+    ToolsWorkspace *tools_ = nullptr;
+    DashboardActivity *activity_ = nullptr;
+    DashboardActivity *reports_ = nullptr;
+    QTimer activityTimer_;
+    QHash<QString,QString> pageFilters_, pageSelections_, pageStates_;
+    QString previousPage_;
+    QPushButton *repositoryPicker_ = nullptr;
     bool light_ = true;
     bool inspectorHidden_ = false;
     bool detailModal_ = false;
-    bool taskPreview_ = false;
     int fontSize_ = 10;
 
     QFrame *rail_;
@@ -115,7 +134,10 @@ private:
     QLineEdit *filter_;
     QComboBox *stateFilter_;
     QLabel *recordCount_;
-    QTableWidget *table_;
+    QTableView *table_;
+    DashboardRecordModel *recordModel_;
+    QSortFilterProxyModel *recordProxy_;
+    QHash<QString,QScrollArea *> snapshotPages_;
     QListWidget *documents_;
     QWidget *inspector_;
     QLabel *recordHeading_;

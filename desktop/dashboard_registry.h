@@ -1,0 +1,51 @@
+#pragma once
+
+#include "core_client.h"
+
+#include <QWidget>
+#include <memory>
+
+class QSettings;
+
+struct WorkspaceRepository {
+    QString path;
+    QString revision;
+    QString profile;
+};
+
+class RepositoryWorkspace final : public QWidget {
+    Q_OBJECT
+public:
+    RepositoryWorkspace(const DashboardConnection &connection, QSettings &settings, bool vietnamese,
+                        QWidget *parent = nullptr);
+    ~RepositoryWorkspace() override;
+
+    WorkspaceRepository selection() const;
+    void setProfile(const QString &repository, const QString &profile);
+    void retranslate(bool vietnamese);
+
+signals:
+    void selectionChanged(const WorkspaceRepository &repository);
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+class ToolsWorkspace final : public QWidget {
+    Q_OBJECT
+public:
+    ToolsWorkspace(const DashboardConnection &connection, QSettings &settings, bool vietnamese,
+                   QWidget *parent = nullptr);
+    ~ToolsWorkspace() override;
+
+    void setRepository(const WorkspaceRepository &repository);
+    void retranslate(bool vietnamese);
+
+signals:
+    void profileSaved(const QString &repository, const QString &profile);
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};

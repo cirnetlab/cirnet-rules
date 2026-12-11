@@ -8,16 +8,27 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
-#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStyleOptionButton>
 #include <QVBoxLayout>
+#include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QSettings>
+#include <QStyleHints>
+#include <QToolButton>
+
+#include <cmath>
+
 
 namespace {
 #if defined(Q_OS_WIN)
@@ -192,16 +203,57 @@ QString pickerStart(const QString &path, bool folder)
     return folder ? canonicalDirectory(path) : canonicalDirectory(QFileInfo(path).absolutePath());
 }
 
+
+double contrastRatio(const QColor &first, const QColor &second)
+{
+    const auto luminance = [](const QColor &color) {
+        const auto linear = [](double value) {
+            return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+        };
+        return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF());
+    };
+    const auto one = luminance(first) + .05;
+    const auto two = luminance(second) + .05;
+    return qMax(one, two) / qMin(one, two);
+}
+
+QColor contrastingText(const QColor &background)
+{
+    return contrastRatio(Qt::black, background) >= contrastRatio(Qt::white, background) ? Qt::black : Qt::white;
+}
+
+QColor configuredColor(const QSettings &preferences, const char *key)
+{
+    const auto value = preferences.value(QLatin1String(key)).toString();
+    static const QRegularExpression hex(QStringLiteral("\\A#[0-9a-fA-F]{6}\\z"));
+    return hex.match(value).hasMatch() ? QColor(value) : QColor();
+}
+
+QIcon colorSwatch(const QColor &color, QWidget *widget)
+{
+    // Render at the monitor's device-pixel ratio so swatches stay crisp on scaled desktops.
+    const qreal ratio = widget->devicePixelRatioF();
+    QPixmap tile(qRound(16 * ratio), qRound(16 * ratio));
+    tile.setDevicePixelRatio(ratio);
+    tile.fill(Qt::transparent);
+    QPainter painter(&tile);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(widget->palette().color(QPalette::Mid));
+    painter.setBrush(color);
+    painter.drawRoundedRect(QRectF(1, 1, 14, 14), 3, 3);
+    return QIcon(tile);
+}
+
 class ThemeCard final : public QPushButton {
 public:
-    explicit ThemeCard(bool light) : light_(light)
+    explicit ThemeCard(DashboardAppearance::Mode mode) : mode_(mode)
     {
         setCheckable(true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
     QSize sizeHint() const override { return {150, fontMetrics().height() + 70}; }
-    QSize minimumSizeHint() const override { return {112, sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {82, sizeHint().height()}; }
 
 protected:
     void paintEvent(QPaintEvent *) override
@@ -213,27 +265,34 @@ protected:
         style()->drawControl(QStyle::CE_PushButton, &option, &painter, this);
         painter.setRenderHint(QPainter::Antialiasing);
 
-        const QRect preview(12, 9, width() - 24, 44);
-        const QColor backdrop(light_ ? "#F4F6FA" : "#141B26");
-        const QColor surface(light_ ? "#FFFFFF" : "#212A39");
-        const QColor border(light_ ? "#D4DCE7" : "#39465A");
-        const QColor accent(light_ ? "#385DD7" : "#8AA5FD");
-        painter.setPen(border);
-        painter.setBrush(backdrop);
-        painter.drawRoundedRect(preview, 5, 5);
-        painter.setBrush(surface);
-        const QRect previewPanel = preview.adjusted(preview.width() / 4 + 6, 7, -8, -7);
-        painter.drawRoundedRect(previewPanel, 3, 3);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(accent);
-        painter.drawRoundedRect(QRect(preview.left() + 7, preview.top() + 10, preview.width() / 4 - 8, 4), 2, 2);
-        painter.setBrush(border);
-        painter.drawRoundedRect(QRect(previewPanel.left() + 7, previewPanel.top() + 9, previewPanel.width() - 14, 4), 2, 2);
-        painter.drawRoundedRect(QRect(previewPanel.left() + 7, previewPanel.top() + 18, previewPanel.width() / 2, 4), 2, 2);
+        const QRectF preview(12, 9, width() - 24, 42);
+        const auto draw = [&painter](const QRectF &area, bool light) {
+            const QColor surface(light ? "#eef3f9" : "#182535");
+            const QColor pane(light ? "#ffffff" : "#263749");
+            const QColor line(light ? "#b3c1d4" : "#657b92");
+            painter.setPen(line);
+            painter.setBrush(surface);
+            painter.drawRoundedRect(area, 4, 4);
+            const auto panel = area.adjusted(area.width() * .25 + 3, 6, -4, -6);
+            painter.setBrush(pane);
+            painter.drawRoundedRect(panel, 3, 3);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(light ? "#135ec0" : "#76b8ff"));
+            painter.drawRoundedRect(QRectF(area.x() + 3, area.y() + 10, area.width() * .15, 3), 1.5, 1.5);
+            painter.setBrush(line);
+            painter.drawRoundedRect(QRectF(panel.x() + 4, panel.y() + 7, (panel.width() - 8) * .85, 3), 1.5, 1.5);
+            painter.drawRoundedRect(QRectF(panel.x() + 4, panel.y() + 15, (panel.width() - 8) * .6, 3), 1.5, 1.5);
+        };
+        if (mode_ == DashboardAppearance::Mode::System) {
+            draw(preview.adjusted(0, 0, -.5 * preview.width() - 1, 0), true);
+            draw(preview.adjusted(.5 * preview.width() + 1, 0, 0, 0), false);
+        } else {
+            draw(preview, mode_ == DashboardAppearance::Mode::Light);
+        }
 
         const auto caption = rect().adjusted(14, 58, -32, -7);
         painter.setPen(palette().color(QPalette::ButtonText));
-        painter.drawText(caption, Qt::AlignVCenter | Qt::AlignLeft, text());
+        painter.drawText(caption, Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(text(), Qt::ElideRight, caption.width()));
         painter.setPen(QPen(isChecked() ? palette().color(QPalette::Highlight) : palette().color(QPalette::Mid), 1.5));
         painter.setBrush(Qt::NoBrush);
         const QPoint indicator(width() - 21, caption.center().y());
@@ -245,8 +304,75 @@ protected:
     }
 
 private:
-    bool light_;
+    DashboardAppearance::Mode mode_;
 };
+}
+
+
+bool DashboardAppearance::isLight() const
+{
+    return mode == Mode::Light || (mode == Mode::System && QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Dark);
+}
+
+QColor DashboardAppearance::effectiveBackground() const
+{
+    return background.isValid() ? background : QColor(isLight() ? "#eef3f9" : "#101925");
+}
+
+QColor DashboardAppearance::effectiveForeground() const
+{
+    const auto surface = effectiveBackground();
+    if (foreground.isValid() && contrastRatio(foreground, surface) >= 4.5)
+        return foreground;
+    const QColor themeText(isLight() ? "#17263a" : "#e6eef9");
+    return contrastRatio(themeText, surface) >= 4.5 ? themeText : contrastingText(surface);
+}
+
+QColor DashboardAppearance::effectiveAccent() const
+{
+    const auto surface = effectiveBackground();
+    if (accent.isValid() && contrastRatio(accent, surface) >= 3.0)
+        return accent;
+    const QColor themeAccent(isLight() ? "#135ec0" : "#76b8ff");
+    return contrastRatio(themeAccent, surface) >= 3.0 ? themeAccent : effectiveForeground();
+}
+
+DashboardAppearance DashboardAppearance::load(const QSettings &preferences)
+{
+    DashboardAppearance result;
+    const auto mode = preferences.value("appearance/mode").toString();
+    if (mode == "light" || (mode.isEmpty() && preferences.contains("light") && preferences.value("light").toBool()))
+        result.mode = Mode::Light;
+    else if (mode == "dark" || (mode.isEmpty() && preferences.contains("light") && !preferences.value("light").toBool()))
+        result.mode = Mode::Dark;
+
+    const auto density = preferences.value("appearance/density").toString();
+    if (density == "compact")
+        result.density = Density::Compact;
+    else if (density == "comfortable")
+        result.density = Density::Comfortable;
+    result.accent = configuredColor(preferences, "appearance/accent");
+    result.background = configuredColor(preferences, "appearance/background");
+    result.foreground = configuredColor(preferences, "appearance/foreground");
+    const auto family = preferences.value("appearance/fontFamily").toString();
+    if (QFontDatabase::families().contains(family))
+        result.fontFamily = family;
+    result.interfaceSize = qBound(9, preferences.value("fontSize", result.interfaceSize).toInt(), 16);
+    result.detailSize = qBound(9, preferences.value("appearance/detailSize", result.detailSize).toInt(), 20);
+    return result;
+}
+
+void DashboardAppearance::save(QSettings &preferences) const
+{
+    preferences.setValue("appearance/mode", mode == Mode::System ? "system" : mode == Mode::Light ? "light" : "dark");
+    preferences.setValue("appearance/density", density == Density::Compact ? "compact" : density == Density::Comfortable ? "comfortable" : "standard");
+    preferences.setValue("appearance/accent", accent.isValid() ? accent.name() : QString());
+    preferences.setValue("appearance/background", background.isValid() ? background.name() : QString());
+    preferences.setValue("appearance/foreground", foreground.isValid() ? foreground.name() : QString());
+    preferences.setValue("appearance/fontFamily", fontFamily);
+    preferences.setValue("appearance/detailSize", detailSize);
+    preferences.setValue("light", isLight());
+    preferences.setValue("fontSize", interfaceSize);
 }
 
 template<class T>
@@ -280,57 +406,184 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     scroll->setWidget(body);
     layout->addWidget(scroll, 1);
 
+
     auto *appearance = panel(page);
+    auto *appearanceHeader = new QHBoxLayout;
     auto *appearanceTitle = label("panelTitle");
     caption(appearanceTitle, "Appearance", "Giao diện");
-    appearance->addWidget(appearanceTitle);
+    appearanceHeader->addWidget(appearanceTitle, 1);
+    auto *reset = button("settingsResetAppearance", "textAction");
+    caption(reset, "Reset appearance", "Khôi phục giao diện");
+    appearanceHeader->addWidget(reset);
+    appearance->addLayout(appearanceHeader);
+
     auto *themes = new QHBoxLayout;
     themes->setSpacing(10);
-    auto *dark = new ThemeCard(false);
-    dark->setObjectName("settingsDark");
-    light_ = new ThemeCard(true);
-    light_->setObjectName("settingsLight");
-    auto *themeGroup = new QButtonGroup(this);
-    themeGroup->addButton(dark);
-    themeGroup->addButton(light_);
-    (light ? light_ : dark)->setChecked(true);
-    caption(dark, "Dark", "Tối");
-    caption(light_, "Light", "Sáng");
-    themes->addWidget(dark, 1);
-    themes->addWidget(light_, 1);
+    themes_ = new QButtonGroup(this);
+    using Mode = DashboardAppearance::Mode;
+    using Density = DashboardAppearance::Density;
+    const auto themeCard = [this, themes](Mode mode, const char *name, const char *english, const char *vietnamese) {
+        auto *card = new ThemeCard(mode);
+        card->setObjectName(name);
+        themes_->addButton(card, static_cast<int>(mode));
+        caption(card, english, vietnamese);
+        themes->addWidget(card, 1);
+    };
+    themeCard(Mode::System, "settingsSystem", "System", "Hệ thống");
+    themeCard(Mode::Light, "settingsLight", "Light", "Sáng");
+    themeCard(Mode::Dark, "settingsDark", "Dark", "Tối");
     appearance->addLayout(themes);
 
-    auto *preferences = new QGridLayout;
-    preferences->setHorizontalSpacing(14);
-    preferences->setVerticalSpacing(4);
-    preferences->setColumnStretch(0, 1);
-    preferences->setColumnStretch(1, 1);
-    language_ = new QComboBox;
-    language_->setObjectName("settingsLanguage");
-    language_->addItems({QStringLiteral("English"), QStringLiteral("Tiếng Việt")});
-    language_->setCurrentIndex(vietnamese ? 1 : 0);
-    textSize_ = new QComboBox;
-    textSize_->setObjectName("settingsTextSize");
-    for (int size = 9; size <= 12; ++size)
-        textSize_->addItem(QStringLiteral("%1 pt").arg(size), size);
-    textSize_->setCurrentIndex(qBound(9, fontSize, 12) - 9);
-    auto *languageTitle = label("");
-    caption(languageTitle, "&Language", "&Ngôn ngữ");
-    languageTitle->setBuddy(language_);
-    auto *textSizeTitle = label("");
-    caption(textSizeTitle, "Text si&ze", "Cỡ &chữ");
-    textSizeTitle->setBuddy(textSize_);
-    preferences->addWidget(languageTitle, 0, 0);
-    preferences->addWidget(textSizeTitle, 0, 1);
-    preferences->addWidget(language_, 1, 0);
-    preferences->addWidget(textSize_, 1, 1);
-    appearance->addLayout(preferences);
+    const auto row = [this](QVBoxLayout *panel, QWidget *control, QWidget *buddy,
+                           const char *english, const char *vietnamese, const char *description, const char *moTa) {
+        auto *line = new QFrame;
+        line->setObjectName("panelDivider");
+        line->setFrameShape(QFrame::HLine);
+        panel->addWidget(line);
+        auto *layout = new QHBoxLayout;
+        layout->setSpacing(16);
+        layout->setContentsMargins(0, 3, 0, 3);
+        auto *copy = new QVBoxLayout;
+        copy->setSpacing(3);
+        auto *title = label("");
+        caption(title, english, vietnamese);
+        title->setBuddy(buddy);
+        copy->addWidget(title);
+        auto *subtitle = label("meta");
+        caption(subtitle, description, moTa);
+        copy->addWidget(subtitle);
+        layout->addLayout(copy, 1);
+        layout->addWidget(control, 0, Qt::AlignVCenter);
+        panel->addLayout(layout);
+    };
+    const auto choice = [](const char *name) {
+        auto *box = new QComboBox;
+        box->setObjectName(name);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(11);
+        return box;
+    };
+    const auto addChoices = [this](QComboBox *box, const char *english, const char *vietnamese, const QVariant &data) {
+        const auto index = box->count();
+        box->addItem(QString{}, data);
+        captions_.append([box, index, english, vietnamese](bool localized) {
+            box->setItemText(index, QString::fromUtf8(localized ? vietnamese : english));
+        });
+    };
 
-    autoRefresh_ = new QCheckBox;
-    autoRefresh_->setObjectName("settingsAutoRefresh");
-    autoRefresh_->setChecked(autoRefresh);
-    caption(autoRefresh_, "Auto-refresh the active view", "Tự làm mới màn hình đang mở");
-    appearance->addWidget(autoRefresh_);
+    auto *accentControls = new QWidget;
+    auto *accentLayout = new QHBoxLayout(accentControls);
+    accentLayout->setContentsMargins(0, 0, 0, 0);
+    accentLayout->setSpacing(7);
+    accentPreset_ = choice("settingsAccentPreset");
+    addChoices(accentPreset_, "CIRNET", "CIRNET", QString{});
+    addChoices(accentPreset_, "Teal", "Xanh ngọc", QStringLiteral("#148e86"));
+    addChoices(accentPreset_, "Violet", "Tím", QStringLiteral("#9167cd"));
+    addChoices(accentPreset_, "Amber", "Hổ phách", QStringLiteral("#c66e28"));
+    addChoices(accentPreset_, "Custom", "Tùy chỉnh", QStringLiteral("custom"));
+    accentLayout->addWidget(accentPreset_);
+    accentColor_ = button("settingsAccentColor");
+    accentLayout->addWidget(accentColor_);
+    row(appearance, accentControls, accentPreset_, "&Accent", "&Màu nhấn",
+        "Used for selection, links and focus.", "Dùng cho lựa chọn, liên kết và tiêu điểm.");
+
+    fontFamily_ = choice("settingsFont");
+    addChoices(fontFamily_, "Default", "Mặc định", QString{});
+    for (const auto &family : QFontDatabase::families()) {
+        if (!family.startsWith(u'@') && QFontDatabase::isSmoothlyScalable(family))
+            fontFamily_->addItem(family, family);
+    }
+    row(appearance, fontFamily_, fontFamily_, "Interface &font", "&Phông chữ giao diện",
+        "Applies to the whole workspace.", "Áp dụng cho toàn bộ không gian làm việc.");
+
+    auto *advanced = new QToolButton;
+    advanced->setObjectName("settingsAdvanced");
+    advanced->setCheckable(true);
+    advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advanced->setArrowType(Qt::RightArrow);
+    advanced->setFocusPolicy(Qt::StrongFocus);
+    caption(advanced, "Advanced", "Nâng cao");
+    appearance->addWidget(advanced, 0, Qt::AlignLeft);
+    auto *advancedOptions = new QWidget;
+    advancedOptions->setObjectName("settingsAdvancedOptions");
+    auto *advancedRows = new QVBoxLayout(advancedOptions);
+    advancedRows->setContentsMargins(0, 0, 0, 0);
+    advancedRows->setSpacing(9);
+    appearance->addWidget(advancedOptions);
+    advancedOptions->hide();
+    connect(advanced, &QToolButton::toggled, advancedOptions, [advanced, advancedOptions](bool expanded) {
+        advanced->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        advancedOptions->setVisible(expanded);
+    });
+    backgroundColor_ = button("settingsBackground");
+    foregroundColor_ = button("settingsForeground");
+    row(advancedRows, backgroundColor_, backgroundColor_, "&Background", "Màu &nền",
+        "Canvas and workspace surfaces.", "Nền và các vùng làm việc.");
+    row(advancedRows, foregroundColor_, foregroundColor_, "Fore&ground", "Màu &chữ",
+        "Text color with automatic contrast fallback.", "Màu chữ có màu dự phòng theo độ tương phản.");
+
+    textSize_ = choice("settingsTextSize");
+    detailSize_ = choice("settingsDetailSize");
+    for (int size = 9; size <= 20; ++size) {
+        if (size <= 16)
+            textSize_->addItem(QStringLiteral("%1 pt").arg(size), size);
+        detailSize_->addItem(QStringLiteral("%1 pt").arg(size), size);
+    }
+    row(advancedRows, textSize_, textSize_, "Interface text si&ze", "Cỡ chữ &giao diện",
+        "Navigation and workspace controls.", "Điều hướng và các nút điều khiển.");
+    row(advancedRows, detailSize_, detailSize_, "&Inspector and log text", "Cỡ chữ &chi tiết và nhật ký",
+        "Independent size for documents, evidence and command output.", "Cỡ chữ riêng cho tài liệu, bằng chứng và đầu ra lệnh.");
+
+    density_ = choice("settingsDensity");
+    addChoices(density_, "Compact", "Gọn", static_cast<int>(Density::Compact));
+    addChoices(density_, "Standard", "Tiêu chuẩn", static_cast<int>(Density::Standard));
+    addChoices(density_, "Comfortable", "Thoáng", static_cast<int>(Density::Comfortable));
+    row(advancedRows, density_, density_, "&Density", "Mật độ &hiển thị",
+        "Controls the spacing of rows and actions.", "Điều chỉnh khoảng cách của hàng và thao tác.");
+
+    contrastNotice_ = label("notice");
+    captions_.append([this](bool localized) {
+        contrastNotice_->setAccessibleName(QString::fromUtf8(localized ? "Độ tương phản giao diện" : "Appearance contrast"));
+    });
+    appearance->addWidget(contrastNotice_);
+    connect(themes_, &QButtonGroup::idClicked, this, [this](int id) {
+        draft_.mode = static_cast<Mode>(id);
+        previewAppearance();
+    });
+    connect(accentPreset_, &QComboBox::activated, this, [this](int index) {
+        const auto selection = accentPreset_->itemData(index).toString();
+        if (selection == "custom")
+            pickAppearanceColor(&DashboardAppearance::accent, draft_.effectiveAccent());
+        else {
+            draft_.accent = QColor(selection);
+            previewAppearance();
+        }
+    });
+    connect(accentColor_, &QPushButton::clicked, this, [this] {
+        pickAppearanceColor(&DashboardAppearance::accent, draft_.effectiveAccent());
+    });
+    connect(backgroundColor_, &QPushButton::clicked, this, [this] {
+        pickAppearanceColor(&DashboardAppearance::background, draft_.effectiveBackground());
+    });
+    connect(foregroundColor_, &QPushButton::clicked, this, [this] {
+        pickAppearanceColor(&DashboardAppearance::foreground, draft_.effectiveForeground());
+    });
+    for (auto *box : {fontFamily_, textSize_, detailSize_, density_}) {
+        connect(box, &QComboBox::currentIndexChanged, this, [this] {
+            if (updatingAppearance_)
+                return;
+            draft_.fontFamily = fontFamily_->currentData().toString();
+            draft_.interfaceSize = textSize_->currentData().toInt();
+            draft_.detailSize = detailSize_->currentData().toInt();
+            draft_.density = static_cast<Density>(density_->currentData().toInt());
+            previewAppearance();
+        });
+    }
+    connect(reset, &QPushButton::clicked, this, [this] {
+        draft_ = DashboardAppearance{};
+        previewAppearance();
+    });
+
 
     auto *workspace = panel(page);
     auto *workspaceTitle = label("panelTitle");
@@ -411,6 +664,31 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     caption(fixture_, "Isolated fixtures (this session)",
             "Dữ liệu thử nghiệm cô lập (phiên này)");
     workspace->addWidget(fixture_);
+
+    auto *storage = panel(page);
+    auto *storageTitle = label("panelTitle");
+    caption(storageTitle, "Storage", "Lưu trữ");
+    storage->addWidget(storageTitle);
+    storagePath_ = label("workspaceStoragePath");
+    storagePath_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    storage->addWidget(storagePath_);
+
+    auto *preferences = panel(page);
+    auto *preferencesTitle = label("panelTitle");
+    caption(preferencesTitle, "Preferences", "Tùy chọn");
+    preferences->addWidget(preferencesTitle);
+    language_ = choice("settingsLanguage");
+    language_->addItems({QStringLiteral("English"), QStringLiteral("Tiếng Việt")});
+    language_->setCurrentIndex(vietnamese ? 1 : 0);
+    row(preferences, language_, language_, "&Language", "&Ngôn ngữ",
+        "Language of Dashboard controls and status messages.", "Ngôn ngữ của nút điều khiển và thông báo trạng thái.");
+    autoRefresh_ = new QCheckBox;
+    autoRefresh_->setObjectName("settingsAutoRefresh");
+    autoRefresh_->setChecked(autoRefresh);
+    caption(autoRefresh_, "Enabled", "Bật");
+    row(preferences, autoRefresh_, autoRefresh_, "Auto-&refresh", "Tự làm &mới",
+        "Keep the active view up to date.", "Giữ màn hình đang mở được cập nhật.");
+
     page->addStretch(1);
 
     auto *footer = new QFrame;
@@ -421,6 +699,13 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     status_ = label("workspaceStatus");
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     actions->addWidget(status_, 1);
+    cancelAppearance_ = button("settingsCancelAppearance");
+    caption(cancelAppearance_, "Cancel appearance", "Hủy đổi giao diện");
+    actions->addWidget(cancelAppearance_, 0, Qt::AlignRight | Qt::AlignVCenter);
+    connect(cancelAppearance_, &QPushButton::clicked, this, [this] {
+        draft_ = appearance_;
+        previewAppearance();
+    });
     apply_ = button("settingsApply", "primary");
     caption(apply_, "Apply settings", "Áp dụng cài đặt");
     actions->addWidget(apply_, 0, Qt::AlignRight | Qt::AlignVCenter);
@@ -456,24 +741,11 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
         if (!git_)
             showMessage(Message::None);
     });
-    setTabOrder(dark, light_);
-    setTabOrder(light_, language_);
-    setTabOrder(language_, textSize_);
-    setTabOrder(textSize_, autoRefresh_);
-    setTabOrder(autoRefresh_, useSuggestions_);
-    setTabOrder(useSuggestions_, repository_);
-    setTabOrder(repository_, browseRepository);
-    setTabOrder(browseRepository, revision_);
-    setTabOrder(revision_, resolveHead_);
-    setTabOrder(resolveHead_, engine_);
-    setTabOrder(engine_, browseEngine);
-    setTabOrder(browseEngine, shell_);
-    setTabOrder(shell_, browseShell);
-    setTabOrder(browseShell, profile_);
-    setTabOrder(profile_, browseProfile);
-    setTabOrder(browseProfile, fixture_);
-    setTabOrder(fixture_, apply_);
-
+    DashboardAppearance initial;
+    initial.mode = light ? Mode::Light : Mode::Dark;
+    initial.interfaceSize = qBound(9, fontSize, 16);
+    setAppearance(initial);
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { updateAppearanceControls(); });
     retranslate(vietnamese);
 }
 
@@ -494,6 +766,7 @@ void DashboardSettings::retranslate(bool vietnamese)
         setCaption(vietnamese_);
 
     revision_->setPlaceholderText(text("40-character commit SHA", "Mã SHA của commit gồm 40 ký tự"));
+    updateAppearanceControls();
     showMessage(message_);
 }
 
@@ -707,6 +980,104 @@ void DashboardSettings::stopGit()
     resolveHead_->setEnabled(true);
 }
 
+
+void DashboardSettings::setAppearance(const DashboardAppearance &appearance)
+{
+    appearance_ = draft_ = appearance;
+    updateAppearanceControls();
+}
+
+void DashboardSettings::previewAppearance()
+{
+    updateAppearanceControls();
+    emit appearancePreviewRequested(draft_);
+}
+
+void DashboardSettings::updateColorButton(QPushButton *control, const QColor &requested, const QColor &effective)
+{
+    const auto current = requested.isValid() ? requested : effective;
+    control->setText(current.name().toUpper());
+    control->setIcon(colorSwatch(effective, control));
+    control->setToolTip(requested.isValid()
+        ? text("Change this color", "Đổi màu này")
+        : text("Change the default color for this theme", "Đổi màu mặc định của giao diện này"));
+}
+
+void DashboardSettings::updateAppearanceControls()
+{
+    updatingAppearance_ = true;
+    if (auto *theme = themes_->button(static_cast<int>(draft_.mode)))
+        theme->setChecked(true);
+    fontFamily_->setCurrentIndex(qMax(0, fontFamily_->findData(draft_.fontFamily)));
+    textSize_->setCurrentIndex(textSize_->findData(draft_.interfaceSize));
+    detailSize_->setCurrentIndex(detailSize_->findData(draft_.detailSize));
+    density_->setCurrentIndex(density_->findData(static_cast<int>(draft_.density)));
+    const auto index = accentPreset_->findData(draft_.accent.isValid() ? draft_.accent.name() : QString());
+    accentPreset_->setCurrentIndex(index < 0 ? accentPreset_->findData("custom") : index);
+
+    auto defaultTheme = draft_;
+    defaultTheme.accent = QColor();
+    accentPreset_->setItemIcon(0, colorSwatch(defaultTheme.effectiveAccent(), accentPreset_));
+    for (int index = 1; index + 1 < accentPreset_->count(); ++index)
+        accentPreset_->setItemIcon(index, colorSwatch(QColor(accentPreset_->itemData(index).toString()), accentPreset_));
+    accentPreset_->setItemIcon(accentPreset_->count() - 1, colorSwatch(draft_.effectiveAccent(), accentPreset_));
+
+    updateColorButton(accentColor_, draft_.accent, draft_.effectiveAccent());
+    updateColorButton(backgroundColor_, draft_.background, draft_.effectiveBackground());
+    updateColorButton(foregroundColor_, draft_.foreground, draft_.effectiveForeground());
+    contrastNotice_->setText(text("A requested color has low contrast. The preview uses an accessible fallback.",
+                                  "Màu đã chọn có độ tương phản thấp. Bản xem trước dùng màu thay thế dễ đọc."));
+    contrastNotice_->setVisible((draft_.foreground.isValid() && draft_.foreground != draft_.effectiveForeground())
+        || (draft_.accent.isValid() && draft_.accent != draft_.effectiveAccent()));
+    cancelAppearance_->setEnabled(draft_ != appearance_);
+    storagePath_->setText(appliedConnection_.verificationStorage.isEmpty()
+        ? text("Verification evidence uses the engine's default local storage.",
+               "Bằng chứng kiểm chứng dùng nơi lưu cục bộ mặc định của bộ thực thi.")
+        : text("Verification evidence: ", "Bằng chứng kiểm chứng: ")
+            + QDir::toNativeSeparators(appliedConnection_.verificationStorage));
+    updatingAppearance_ = false;
+}
+
+void DashboardSettings::pickAppearanceColor(QColor DashboardAppearance::*channel, const QColor &fallback)
+{
+    const auto before = draft_.*channel;
+    auto *picker = new QColorDialog(before.isValid() ? before : fallback, this);
+    picker->setObjectName("settingsColorPicker");
+    picker->setOption(QColorDialog::DontUseNativeDialog);
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    picker->setWindowModality(Qt::WindowModal);
+    picker->setWindowTitle(text("Choose a workspace color", "Chọn màu không gian làm việc"));
+    auto *actions = picker->findChild<QDialogButtonBox *>();
+    if (actions) {
+        if (auto *apply = actions->button(QDialogButtonBox::Ok))
+            apply->setText(text("Apply", "Áp dụng"));
+        if (auto *cancel = actions->button(QDialogButtonBox::Cancel))
+            cancel->setText(text("Cancel", "Hủy"));
+    }
+    connect(picker, &QColorDialog::currentColorChanged, this, [this, channel](const QColor &color) {
+        draft_.*channel = color;
+        previewAppearance();
+    });
+    connect(picker, &QColorDialog::colorSelected, this, [this, channel](const QColor &color) {
+        draft_.*channel = color;
+        previewAppearance();
+    });
+    connect(picker, &QDialog::rejected, this, [this, channel, before] {
+        draft_.*channel = before;
+        previewAppearance();
+    });
+    // Keep the picker near its swatch without clipping it at the monitor edge.
+    auto *anchor = channel == &DashboardAppearance::background ? backgroundColor_
+        : channel == &DashboardAppearance::foreground ? foregroundColor_ : accentColor_;
+    const auto point = anchor->mapToGlobal(QPoint(0, anchor->height() + 4));
+    const auto bounds = anchor->screen()->availableGeometry();
+    picker->adjustSize();
+    picker->move(qBound(bounds.left(), point.x(), qMax(bounds.left(), bounds.right() + 1 - picker->width())),
+                 qBound(bounds.top(), point.y(), qMax(bounds.top(), bounds.bottom() + 1 - picker->height())));
+    picker->open();
+}
+
+
 void DashboardSettings::apply()
 {
     DashboardConnection next{repository_->text().trimmed(), revision_->text().trimmed(),
@@ -747,7 +1118,10 @@ void DashboardSettings::apply()
         repository_->setText(next.repository);
     }
     appliedConnection_ = next;
+    appearance_ = draft_;
+    updateAppearanceControls();
     showMessage(Message::None);
-    emit applyRequested(next, light_->isChecked(), language_->currentIndex() == 1,
+    emit appearanceApplied(appearance_);
+    emit applyRequested(next, appearance_.isLight(), language_->currentIndex() == 1,
                         textSize_->currentData().toInt(), autoRefresh_->isChecked());
 }

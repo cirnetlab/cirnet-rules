@@ -2,16 +2,41 @@
 
 #include "core_client.h"
 
+#include <QColor>
 #include <QList>
 #include <QWidget>
 
 #include <functional>
 
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSettings;
+
+struct DashboardAppearance {
+    enum class Mode { System, Light, Dark };
+    enum class Density { Compact, Standard, Comfortable };
+
+    Mode mode = Mode::System;
+    Density density = Density::Standard;
+    QColor accent;
+    QColor background;
+    QColor foreground;
+    QString fontFamily;
+    int interfaceSize = 10;
+    int detailSize = 10;
+
+    bool isLight() const;
+    QColor effectiveAccent() const;
+    QColor effectiveBackground() const;
+    QColor effectiveForeground() const;
+    static DashboardAppearance load(const QSettings &preferences);
+    void save(QSettings &preferences) const;
+    bool operator==(const DashboardAppearance &) const = default;
+};
 
 class DashboardSettings final : public QWidget {
     Q_OBJECT
@@ -21,8 +46,11 @@ public:
                       int fontSize, bool autoRefresh, QWidget *parent = nullptr);
     ~DashboardSettings() override;
     void retranslate(bool vietnamese);
+    void setAppearance(const DashboardAppearance &appearance);
 
 signals:
+    void appearancePreviewRequested(const DashboardAppearance &appearance);
+    void appearanceApplied(const DashboardAppearance &appearance);
     void applyRequested(const DashboardConnection &connection, bool light, bool vietnamese,
                         int fontSize, bool autoRefresh);
 
@@ -43,6 +71,10 @@ private:
     void collectGitOutput(QProcess *process);
     void stopGit();
     void apply();
+    void previewAppearance();
+    void updateAppearanceControls();
+    void pickAppearanceColor(QColor DashboardAppearance::*channel, const QColor &fallback);
+    void updateColorButton(QPushButton *button, const QColor &requested, const QColor &effective);
 
     QList<std::function<void(bool)>> captions_;
     DashboardConnection appliedConnection_;
@@ -55,7 +87,20 @@ private:
     QCheckBox *autoRefresh_ = nullptr;
     QComboBox *language_ = nullptr;
     QComboBox *textSize_ = nullptr;
-    QPushButton *light_ = nullptr;
+    DashboardAppearance appearance_;
+    DashboardAppearance draft_;
+    QButtonGroup *themes_ = nullptr;
+    QComboBox *fontFamily_ = nullptr;
+    QComboBox *detailSize_ = nullptr;
+    QComboBox *density_ = nullptr;
+    QComboBox *accentPreset_ = nullptr;
+    QPushButton *accentColor_ = nullptr;
+    QPushButton *backgroundColor_ = nullptr;
+    QPushButton *foregroundColor_ = nullptr;
+    QPushButton *cancelAppearance_ = nullptr;
+    QLabel *contrastNotice_ = nullptr;
+    QLabel *storagePath_ = nullptr;
+    bool updatingAppearance_ = false;
     QPushButton *resolveHead_ = nullptr;
     QPushButton *useSuggestions_ = nullptr;
     QPushButton *apply_ = nullptr;

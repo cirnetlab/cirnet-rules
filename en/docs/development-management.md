@@ -91,10 +91,17 @@ technical matrix as well. An unverifiable range uses the technical matrix.
 
 ## Independent testing and benchmark
 
-Open **Testing** or **Benchmark**, select a local worktree and exact commit,
-and preview a supported check. Review the executable, inputs and prerequisites,
-then authorize the run. Open the result for diagnostics and evidence. Run
-history, comparison and export use the same engine as the CLI.
+Open **Repositories** to add or discover an existing local checkout and
+validate its binding. Use **Tools & Environments** to locate tools and work
+with the product profile for that checkout. Detection and profile validation
+report prerequisites. Test results come from executing the reviewed workload.
+
+In **Testing** or **Benchmark**, select the worktree, exact commit and workload.
+Discover compatible operations, inspect the command preview, then authorize
+the run. The workspace retains its selection and run controls when you navigate
+to other pages. Inspect diagnostics and evidence when the run ends. Open
+**Reports & Evidence** to filter and inspect stored results, compare compatible
+measurements, or export results as JSON or CSV.
 
 Use an absolute path to a reviewed native `rustc` executable obtained with
 `rustup which rustc` when using Rustup. This example previews and runs a
@@ -118,8 +125,17 @@ $run | ConvertTo-Json -Compress |
 ```
 
 Choose `rust-benchmark` for the software benchmark. It records one warm-up
-and five measured runs. `History` lists runs. `Status`, `Cancel` and
-`Export` take a `runId`. `Compare` takes the candidate `runId` and
+and five measured runs. `History` lists recent completed runs. For the
+monitoring and reporting views, `Activity` reads a page of observed running,
+interrupted and completed results from the selected local verification
+storage. It accepts `kind`, `status`, `state` (`active`, `completed` or
+`interrupted`), `search`, `from`, `to`, `limit` and `offset`. Dates use
+UTC day boundaries and date ranges are inclusive. Omit `repositories` for the
+selected repository or supply an array of approved local worktree roots.
+Use `nextOffset` to request another page. A `truncated` result indicates the
+scan bound was reached. Full reports remain available through `Status`
+and `Export`, which take a `runId`. `Cancel` also takes a
+`runId`. `Compare` takes the candidate `runId` and
 `baselineRunId` and checks whether measurements are compatible. Use the
 existing [quality CLI](#unified-quality-management) for the broader adapter
 catalog, change impact, evidence reuse and fixture integrations. Optional
@@ -384,10 +400,11 @@ Use `--verification-storage <path>` to select an absolute local evidence
 directory outside Git worktrees for independent runs. The CLI accepts the
 same directory through `-StorageRoot`.
 
-The Dashboard opens to a summary of the pinned workspace. KPI cards, milestone
-progress and task distribution reflect the committed snapshot. Quality and
-benchmark panels use the selected evidence profile and show when measurements
-or history are unavailable.
+The Dashboard shows the pinned workspace, approved plans and observed
+verification activity. Milestone progress counts only current, applicable
+criterion evidence. A plan's recorded progress is shown separately from an
+actually running verification job. Owner acceptance and measurement history
+are shown when their authoritative evidence is available.
 
 In Settings, browse for trusted local paths or fill blank fields with available
 suggestions. Use current HEAD to fill the exact local commit, then select Apply.

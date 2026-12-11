@@ -29,6 +29,7 @@ $script:requestKeys = @{
     Discover = @(); Preview = @('checkId'); Run = @('checkId', 'fingerprint', 'authorized', 'runId')
     Status = @('runId'); Cancel = @('runId'); History = @(); Export = @('runId')
     Compare = @('runId', 'baselineRunId')
+    Activity = @('limit', 'offset', 'kind', 'status', 'state', 'from', 'to', 'search', 'repositories')
 }
 $script:logLimit = 256KB
 $script:reportLimit = 256KB
@@ -64,7 +65,8 @@ function Read-VerificationRequest([string]$Action, [string]$Path) {
     else { $bytes = [byte[]]::new(0) }
 
     $request = if ($bytes.Length) { ConvertFrom-ContinuityJson $bytes -UniqueProperties } else { @{} }
-    if ($request -isnot [Collections.IDictionary] -or $request.Count -ne $script:requestKeys[$Action].Count -or
+    if ($request -isnot [Collections.IDictionary] -or
+        ($Action -cne 'Activity' -and $request.Count -ne $script:requestKeys[$Action].Count) -or
         @($request.Keys | Where-Object { $_ -cnotin $script:requestKeys[$Action] }).Count) {
         throw 'The verification request has missing or unsupported fields.'
     }
@@ -257,6 +259,155 @@ function Get-VerificationHistory([string]$Storage, [string]$Repository) {
     }
 }
 
+function ConvertTo-VerificationActivityTime($Value) {
+    if ($Value -is [datetime]) { return [datetimeoffset]::new($Value.ToUniversalTime()) }
+    if ($Value -isnot [string] -or $Value -cnotmatch '^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2}))?$') {
+        throw 'Activity dates require an ISO date or a timestamp with a time zone.'
+    }
+    [datetimeoffset]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::AssumeUniversal).ToUniversalTime()
+}
+
+function Read-VerificationActivityFile([IO.DirectoryInfo]$Directory, [string]$Name, [string[]]$Repositories, [ref]$ByteBudget) {
+    $path = Join-Path $Directory.FullName $Name
+    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (!$file) { return }
+    if ($file.Name -cne $Name -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unsupported verification activity record path.'
+    }
+    $record = ConvertFrom-ContinuityJson (Read-ContinuityBytes $path $script:reportLimit $ByteBudget) -UniqueProperties
+    if ($record['repository'] -cnotin $Repositories) { return }
+    if ($record['schemaVersion'] -ne 1 -or $record['runId'] -cne $Directory.Name -or
+        $record['revision'] -cnotmatch '^[a-f0-9]{40}$' -or
+        $record['checkId'] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$') {
+        throw 'Invalid verification activity record.'
+    }
+    $record
+}
+
+function Get-VerificationActivityRow([IO.DirectoryInfo]$Directory, [string[]]$Repositories, [ref]$ByteBudget) {
+    # The storage root and enumerated run directory were checked once. Avoid a
+    # fresh scan of sibling run names for each file.
+    $record = Read-VerificationActivityFile $Directory 'report.json' $Repositories $ByteBudget
+    $completed = $null -ne $record
+    if (!$completed) {
+        $record = Read-VerificationActivityFile $Directory 'status.json' $Repositories $ByteBudget
+        if (!$record) { return }
+        if (Test-VerificationOwnerRunning $record) {
+            $record['state'] = if ([IO.File]::Exists((Join-Path $Directory.FullName 'cancel.requested'))) { 'Cancelling' } else { 'Running' }
+            $record['status'] = 'NOT_RUN'
+        }
+        else {
+            $record['state'] = 'Interrupted'
+            $record['status'] = 'BLOCKED'
+            $record['reason'] = 'The verification host could not be confirmed before recording results.'
+        }
+        # A report may have been published while inspecting the owner process.
+        $terminal = Read-VerificationActivityFile $Directory 'report.json' $Repositories $ByteBudget
+        if ($terminal) { $record = $terminal; $completed = $true }
+    }
+    if ($record['status'] -cnotin @('PASS', 'FAIL', 'BLOCKED', 'NOT_RUN', 'CANCELLED')) {
+        throw 'Unsupported verification activity status.'
+    }
+    $started = ConvertTo-VerificationActivityTime $record['startedAt']
+    $finished = if ($record['completedAt']) { (ConvertTo-VerificationActivityTime $record['completedAt']).ToString('o') }
+    $kind = $record['kind']
+    if (!$kind) { $kind = if ($record['benchmark'] -or $record['checkId'] -ceq 'rust-benchmark') { 'software-benchmark' } else { 'test' } }
+    $benchmark = if ($record['benchmark'] -is [Collections.IDictionary]) {
+        $stats = [ordered]@{}
+        foreach ($key in @('workload','methodology','unit','warmupCount','sampleCount','minMs','meanMs','medianMs',
+            'p95Ms','maxMs','measurementStatus','compatibilityKey')) {
+            if ($record['benchmark'].Contains($key)) { $stats[$key] = $record['benchmark'][$key] }
+        }
+        $stats
+    }
+    [ordered]@{
+        runId = $Directory.Name; checkId = $record['checkId']; repository = $record['repository']; revision = $record['revision']
+        kind = $kind; status = $record['status']; state = $record['state']; completed = $completed
+        startedAt = $started.ToString('o'); completedAt = $finished; durationMs = $record['durationMs']
+        reportPath = if ($completed) { Join-Path $Directory.FullName 'report.json' }
+        step = $record['step']; completedSteps = $record['completedSteps']; totalSteps = $record['totalSteps']
+        reason = $record['reason']; benchmark = $benchmark; counts = $record['counts']
+    }
+}
+
+function Get-VerificationActivity([string]$Storage, [string]$Repository, $Request) {
+    $limit = $Request['limit'] ?? 30
+    $offset = $Request['offset'] ?? 0
+    if ($limit -isnot [long] -and $limit -isnot [int]) { throw 'Activity limit requires an integer.' }
+    if ($offset -isnot [long] -and $offset -isnot [int]) { throw 'Activity offset requires an integer.' }
+    $scanLimit = 4096
+    if ($limit -lt 1 -or $limit -gt 100 -or $offset -lt 0 -or $offset -gt $scanLimit) {
+        throw 'Activity limit must be between 1 and 100 and offset between 0 and 4096.'
+    }
+    $allowed = @{
+        kind = @('test', 'analysis', 'software-benchmark')
+        status = @('PASS', 'FAIL', 'BLOCKED', 'NOT_RUN', 'CANCELLED')
+        state = @('active', 'completed', 'interrupted')
+    }
+    foreach ($key in $allowed.Keys) {
+        if ($Request.Contains($key) -and $Request[$key] -cnotin $allowed[$key]) { throw "Invalid Activity $key filter." }
+    }
+    $search = $Request['search']
+    if ($Request.Contains('search') -and ($search -isnot [string] -or $search.Length -gt 256)) {
+        throw 'Activity search accepts up to 256 text characters.'
+    }
+    $from = if ($Request.Contains('from')) { ConvertTo-VerificationActivityTime $Request['from'] }
+    $through = if ($Request.Contains('to')) { ConvertTo-VerificationActivityTime $Request['to'] }
+    if ($Request['to'] -is [string] -and $Request['to'] -cmatch '^\d{4}-\d{2}-\d{2}$') {
+        $through = $through.AddDays(1).AddTicks(-1)
+    }
+    if ($from -and $through -and $from -gt $through) { throw 'Invalid Activity date range.' }
+
+    $repositories = @($Repository)
+    if ($Request.Contains('repositories')) {
+        $roots = $Request['repositories']
+        if ($roots -isnot [array] -or !$roots.Count -or $roots.Count -gt 32) {
+            throw 'Activity repositories requires an array of 1 to 32 approved worktree roots.'
+        }
+        $repositories = @(foreach ($root in $roots) {
+            if ($root -isnot [string] -or ![IO.Path]::IsPathFullyQualified($root) -or ($IsWindows -and $root -match '^[\\/]{2}')) {
+                throw 'Activity repositories must be absolute local Git worktree roots.'
+            }
+            # As for Status, a selected repository must resolve to its Git worktree root.
+            if ($root -ceq $Repository) { $Repository }
+            else { (Get-ContinuityRepository $root).root }
+        })
+    }
+
+    $scanned = $unreadable = 0
+    $bytesLeft = 32MB
+    $truncated = $false
+    $rows = [Collections.Generic.List[object]]::new()
+    if ([IO.Directory]::Exists($Storage)) {
+        foreach ($directory in [IO.DirectoryInfo]::new($Storage).EnumerateDirectories()) {
+            if ($scanned -eq $scanLimit -or $bytesLeft -lt (3 * $script:reportLimit)) { $truncated = $true; break }
+            $scanned++
+            if ($directory.Name -cnotmatch '^[a-f0-9]{32}$' -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            try { $row = Get-VerificationActivityRow $directory $repositories ([ref]$bytesLeft) }
+            catch { $unreadable++; continue }
+            if (!$row) { continue }
+            if (($Request['kind'] -and $row.kind -cne $Request['kind']) -or
+                ($Request['status'] -and $row.status -cne $Request['status'])) { continue }
+            $state = if ($row.completed) { 'completed' } elseif ($row.state -ceq 'Interrupted') { 'interrupted' } else { 'active' }
+            if ($Request['state'] -and $state -cne $Request['state']) { continue }
+            $started = ConvertTo-VerificationActivityTime $row.startedAt
+            if (($from -and $started -lt $from) -or ($through -and $started -gt $through)) { continue }
+            if ($search -and (($row.checkId, $row.runId, $row.repository, $row.revision -join ' ').IndexOf(
+                $search, [StringComparison]::OrdinalIgnoreCase) -lt 0)) { continue }
+            $rows.Add($row)
+        }
+    }
+    $ordered = @($rows | Sort-Object @{ Expression = { $_.startedAt }; Descending = $true }, @{ Expression = { $_.runId } })
+    [ordered]@{
+        runs = @($ordered | Select-Object -Skip $offset -First $limit)
+        offset = $offset; limit = $limit; total = $rows.Count
+        nextOffset = if ($offset + $limit -lt $rows.Count) { $offset + $limit }
+        observedAt = [datetimeoffset]::UtcNow.ToString('o')
+        truncated = $truncated; unreadable = $unreadable
+    }
+}
+
 function Enter-VerificationPublicationLock([string]$Directory) {
     $path = Resolve-CirnetPath -Root $Directory -Relative 'run.lock'
     $timeout = [Diagnostics.Stopwatch]::StartNew()
@@ -287,11 +438,7 @@ function Get-VerificationOwnerIdentity([Diagnostics.Process]$Process) {
     "linux:${bootId}:$($fields[19])"
 }
 
-function Get-VerificationRunState([string]$Storage, [string]$RunId, [string]$Repository, [switch]$Cancel) {
-    $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
-    if ($report) { return New-VerificationResponse $report.status $report $report.reason }
-    $active = Read-VerificationRecord $Storage $RunId 'status.json' $Repository
-    if (!$active) { throw 'No operation with this run ID was found.' }
+function Test-VerificationOwnerRunning($Active) {
     try {
         $owner = [Diagnostics.Process]::GetProcessById([int]$active.ownerPid)
         try {
@@ -308,6 +455,15 @@ function Get-VerificationRunState([string]$Storage, [string]$RunId, [string]$Rep
         finally { $owner.Dispose() }
     }
     catch { $running = $false }
+    $running
+}
+
+function Get-VerificationRunState([string]$Storage, [string]$RunId, [string]$Repository, [switch]$Cancel) {
+    $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
+    if ($report) { return New-VerificationResponse $report.status $report $report.reason }
+    $active = Read-VerificationRecord $Storage $RunId 'status.json' $Repository
+    if (!$active) { throw 'No operation with this run ID was found.' }
+    $running = Test-VerificationOwnerRunning $active
     if (!$running) {
         $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
         if ($report) { return New-VerificationResponse $report.status $report $report.reason }
@@ -765,6 +921,7 @@ function Invoke-CirnetIndependentVerification {
 
     $storage = Get-VerificationStorage $StorageRoot
     switch -CaseSensitive ($Action) {
+        'Activity' { New-VerificationResponse 'PASS' (Get-VerificationActivity $storage $selected.root $request) }
         'History' { New-VerificationResponse 'PASS' @{ runs = @(Get-VerificationHistory $storage $selected.root) } }
         'Status' { Get-VerificationRunState $storage $request.runId $selected.root }
         'Cancel' { Get-VerificationRunState $storage $request.runId $selected.root -Cancel }

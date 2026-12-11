@@ -89,10 +89,17 @@ chạy thêm ma trận CI kỹ thuật. Dải chưa xác minh được chạy ma
 
 ## Kiểm thử và benchmark độc lập
 
-Mở **Kiểm thử** hoặc **Benchmark**, chọn worktree cục bộ và commit chính xác,
-rồi xem trước phép kiểm được hỗ trợ. Kiểm tra tệp thực thi, đầu vào và điều
-kiện cần có trước khi cho phép chạy. Mở kết quả để xem chẩn đoán và bằng chứng.
-Lịch sử, so sánh và xuất kết quả dùng chung engine với CLI.
+Mở **Kho mã** để thêm hoặc dò tìm checkout cục bộ đã có và xác minh liên kết.
+Dùng **Công cụ & Môi trường** để tìm công cụ và làm việc với hồ sơ sản phẩm của
+checkout đó. Bước dò tìm và kiểm tra hồ sơ báo các điều kiện cần có. Kết quả
+kiểm thử đến từ việc chạy workload đã được xem trước.
+
+Trong **Kiểm thử** hoặc **Benchmark**, chọn worktree, commit chính xác và
+workload. Dò tìm thao tác tương thích, kiểm tra bản xem trước lệnh rồi cho phép
+chạy. Không gian làm việc giữ lựa chọn và nút điều khiển lượt chạy khi chuyển
+trang. Xem chẩn đoán và bằng chứng khi lượt chạy kết thúc. Mở **Báo cáo & Bằng
+chứng** để lọc và xem kết quả đã lưu, so sánh số đo tương thích hoặc xuất
+kết quả sang JSON hay CSV.
 
 Dùng đường dẫn tuyệt đối tới `rustc` native đã duyệt. Khi dùng Rustup,
 lấy đường dẫn bằng `rustup which rustc`. Ví dụ sau xem trước và chạy kiểm
@@ -116,8 +123,16 @@ $run | ConvertTo-Json -Compress |
 ```
 
 Chọn `rust-benchmark` để đo phần mềm. Engine chạy khởi động một lần và đo
-năm lần. `History` liệt kê các lượt chạy. `Status`, `Cancel` và `Export`
-nhận `runId`. `Compare` nhận `runId` ứng với candidate và
+năm lần. `History` liệt kê các lượt chạy đã hoàn tất gần đây. Với màn hình
+theo dõi và báo cáo, `Activity` đọc một trang trạng thái đang chạy, bị gián
+đoạn hoặc đã hoàn tất từ kho bằng chứng cục bộ đã chọn. Lệnh nhận `kind`,
+`status`, `state` (`active`, `completed` hoặc `interrupted`), `search`,
+`from`, `to`, `limit` và `offset`. Ngày dùng mốc UTC và khoảng ngày bao
+gồm cả hai đầu. Bỏ `repositories` để dùng kho mã đã chọn, hoặc truyền một
+mảng đường dẫn gốc worktree cục bộ đã duyệt. Dùng `nextOffset` để đọc
+trang tiếp theo. `truncated` cho biết đã chạm giới hạn quét. Xem toàn bộ
+báo cáo qua `Status` và `Export` với `runId`. `Cancel` cũng nhận `runId`.
+`Compare` nhận `runId` ứng với candidate và
 `baselineRunId`, rồi kiểm tra khả năng so sánh giữa hai phép đo. Dùng [CLI
 chất lượng hiện có](#quản-lý-chất-lượng-hợp-nhất) để xem danh mục adapter rộng
 hơn, phân tích ảnh hưởng, tái sử dụng bằng chứng và dùng fixture tích hợp.
@@ -382,10 +397,11 @@ Dùng `--verification-storage <path>` để chọn thư mục bằng chứng c�
 theo đường dẫn tuyệt đối nằm ngoài worktree Git cho các lượt chạy độc lập.
 CLI nhận cùng thư mục qua `-StorageRoot`.
 
-Bảng điều khiển mở trang tổng quan của không gian làm việc đã ghim. Các thẻ chỉ
-số, tiến độ mốc và phân bố nhiệm vụ phản ánh snapshot đã commit. Các mục chất
-lượng và đo kiểm dùng hồ sơ bằng chứng đã chọn, đồng thời hiển thị khi chưa có
-số đo hoặc dữ liệu lịch sử.
+Bảng điều khiển hiển thị không gian làm việc đã ghim, kế hoạch đã duyệt và
+hoạt động kiểm chứng quan sát được. Tiến độ mốc chỉ tính bằng chứng tiêu chí
+hiện hành và còn áp dụng. Tiến độ đã ghi của kế hoạch được hiển thị riêng với
+lượt kiểm chứng thực sự đang chạy. Trạng thái nghiệm thu của chủ dự án và
+lịch sử đo xuất hiện khi có bằng chứng từ nguồn có thẩm quyền.
 
 Trong Cài đặt, duyệt đến đường dẫn cục bộ đáng tin cậy hoặc điền các mục còn
 trống bằng đường dẫn đề xuất. Dùng HEAD hiện tại để điền commit cục bộ chính xác,
@@ -492,4 +508,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 909cad6d6898cd6acf98cdd2827003dc1a198ff9c1a52bd816e12265d71671ad -->
+<!-- source-sha256: ca0d3a24d7d54a2849bf2696bb9f19144859a6005eb44b3ef5196ec0c098c5e2 -->

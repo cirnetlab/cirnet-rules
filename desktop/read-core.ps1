@@ -95,27 +95,87 @@ function Read-Import {
     (Read-Blob 'management/context/migration-manifest.json').text | ConvertFrom-Json -AsHashtable -Depth 16
 }
 
+function Get-WorkingPlanMetrics($Snapshot) {
+    $latest = @{}
+    $evidenceByPlan = @{}
+    foreach ($event in $Snapshot.progress) {
+        $id = $event.planId
+        if (!$latest.ContainsKey($id)) { $latest[$id] = $event.entry.status }
+        if (!$evidenceByPlan.ContainsKey($id)) { $evidenceByPlan[$id] = @{} }
+        $evidence = $evidenceByPlan[$id]
+        foreach ($observation in $event.evidence) {
+            if ($observation.applicable -eq $true -and !$evidence.ContainsKey($observation.criterionId)) {
+                $evidence[$observation.criterionId] = $observation.result
+            }
+        }
+    }
+
+    $plans = [Collections.Generic.List[object]]::new()
+    $groups = [ordered]@{}
+    foreach ($record in $Snapshot.records) {
+        if ($record.kind -cin @('roadmap', 'milestone')) {
+            $groups[$record.id] = [ordered]@{
+                id = $record.id; title = $record.title; kind = $record.kind; parentId = $record.parentId
+                approvedPlans = 0; criteriaPassed = 0; criteriaTotal = 0
+            }
+        }
+    }
+
+    $criteriaPassed = $criteriaTotal = 0
+    $active = $blocked = $verified = 0
+    foreach ($record in $Snapshot.records) {
+        if ($record.kind -cne 'plan' -or $record.status -cne 'approved') { continue }
+        $total = $record.acceptanceCriteria.Count
+        $results = $evidenceByPlan[$record.id]
+        $passed = if ($results) {
+            @($record.acceptanceCriteria | Where-Object { $results[$_.id] -ceq 'PASS' }).Count
+        } else { 0 }
+        $state = $latest[$record.id] ?? 'not-recorded'
+        if ($state -ceq 'in-progress') { $active++ }
+        if ($state -ceq 'blocked') { $blocked++ }
+        if ($state -ceq 'verified' -and $total -gt 0 -and $passed -eq $total) { $verified++ }
+        $criteriaPassed += $passed
+        $criteriaTotal += $total
+        $plans.Add([ordered]@{
+            id = $record.id; title = $record.title; parentId = $record.parentId; repository = $record.repository
+            state = $state; criteriaPassed = $passed; criteriaTotal = $total
+        })
+        for ($parent = $record.parentId; $parent; $parent = $group.parentId) {
+            $group = $groups[$parent]
+            if (!$group) { break }
+            $group.approvedPlans++
+            $group.criteriaPassed += $passed
+            $group.criteriaTotal += $total
+        }
+    }
+    [ordered]@{
+        activePlans = $active; blockedPlans = $blocked; technicallyVerifiedPlans = $verified
+        criteriaPassed = $criteriaPassed; criteriaTotal = $criteriaTotal; ownerAcceptance = $null
+        planMetrics = @($plans); roadmapProgress = @($groups.psbase.Values | ForEach-Object { $_ })
+    }
+}
+
 function Read-WorkingPlans($Checkout) {
     $planner = Join-Path $scripts 'management/DevelopmentPlan.psm1'
     if (![IO.File]::Exists($planner)) { return }
     Import-Module $planner
     $snapshot = Invoke-PlanAction $Checkout 'List' $null $false $false
     $plans = @($snapshot.records | Where-Object kind -CEQ 'plan')
-    @{
-        authority = $snapshot.authority
-        recordCount = @($snapshot.records).Count
-        approvedPlans = @($plans | Where-Object status -CEQ 'approved').Count
-        progress = @($snapshot.progress | Select-Object -First 6 | ForEach-Object {
-            @{
-                planId = $_.planId
-                recordedAt = $_.recordedAt
-                summary = $_.entry.summary
-                status = $_.entry.status
-                blockers = @($_.entry.blockers | Select-Object -First 4)
-                evidence = @($_.evidence | Select-Object -First 8)
-            }
-        })
-    }
+    $metrics = Get-WorkingPlanMetrics $snapshot
+    $metrics['authority'] = $snapshot.authority
+    $metrics['recordCount'] = @($snapshot.records).Count
+    $metrics['approvedPlans'] = @($plans | Where-Object status -CEQ 'approved').Count
+    $metrics['progress'] = @($snapshot.progress | Select-Object -First 6 | ForEach-Object {
+        @{
+            planId = $_.planId
+            recordedAt = $_.recordedAt
+            summary = $_.entry.summary
+            status = $_.entry.status
+            blockers = @($_.entry.blockers | Select-Object -First 4)
+            evidence = @($_.evidence | Select-Object -First 8)
+        }
+    })
+    $metrics
 }
 
 function Read-Repository([string]$Path) {

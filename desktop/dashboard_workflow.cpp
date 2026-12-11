@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -119,8 +120,15 @@ void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy,
         if (owner)
             reply(response, error);
     };
-    if (action != "Run" && action != "Publish")
-        QTimer::singleShot(45000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
+    if (action != "Run" && action != "Publish") {
+        const bool readsProductInputs = !profile.isEmpty() && (action == "Discover" || action == "Preview");
+        QTimer::singleShot(readsProductInputs ? ProductInspectionTimeoutMs : 45000, process, [process] {
+            if (process->state() != QProcess::NotRunning) {
+                process->setProperty("workflowTimedOut", true);
+                process->kill();
+            }
+        });
+    }
     process->setProgram(source.shell);
     QStringList args{"-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
                      "-Action", action, "-Repository", QDir::toNativeSeparators(selection.repository)};
@@ -178,8 +186,10 @@ void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy,
         const auto response = QJsonDocument::fromJson(output->json).object();
         const auto status = response.value("status").toString();
         const QStringList statuses{"PASS", "FAIL", "BLOCKED", "NOT_RUN", "CANCELLED", "RUNNING"};
-        if (exitStatus != QProcess::NormalExit || response.value("schemaVersion").toInt() != 1
-            || !statuses.contains(status)) {
+        if (process->property("workflowTimedOut").toBool()) {
+            deliver({}, copy("The workflow inspection timed out.", "Hết thời gian kiểm tra luồng thao tác."));
+        } else if (exitStatus != QProcess::NormalExit || response.value("schemaVersion").toInt() != 1
+                   || !statuses.contains(status)) {
             deliver({}, copy("The workflow response was unavailable or invalid (exit %1).",
                            "Kết quả của luồng không khả dụng hoặc không hợp lệ (mã thoát %1).").arg(exit));
         } else {
@@ -201,14 +211,12 @@ QString responseMessage(const QJsonObject &response, const QString &error)
 
 using Fields = QList<QPair<QString, QString>>;
 
-class PlanningDialog final : public QDialog {
+class PlanningWorkspace final : public QWidget {
 public:
-    PlanningDialog(const DashboardConnection &source, Copy copy, QWidget *parent)
-        : QDialog(parent), source_(source), copy_(copy)
+    PlanningWorkspace(const DashboardConnection &source, Copy copy, QWidget *parent)
+        : QWidget(parent), source_(source), copy_(copy)
     {
-        setObjectName("planningDialog");
-        setWindowTitle(copy_("Roadmap & Plans", "Lộ trình và kế hoạch"));
-        resize(840, 650);
+        setObjectName("planningWorkspace");
         auto *root = new QVBoxLayout(this);
         root->addWidget(caption(copy_("Working planning records", "Hồ sơ kế hoạch đang làm việc"), "panelTitle"));
         root->addWidget(caption(copy_("Edits are saved to the selected Git worktree. The imported Context stays read-only.",
@@ -327,9 +335,7 @@ public:
         auto *footer = new QHBoxLayout;
         footer->addStretch();
         save_ = button(footer, copy_("Save plan record", "Lưu hồ sơ kế hoạch"), "planSave", true);
-        auto *close = button(footer, copy_("Close", "Đóng"), "planClose");
         root->addLayout(footer);
-        connect(close, &QPushButton::clicked, this, &QDialog::reject);
         connect(reload_, &QPushButton::clicked, this, [this] { call("List", {}); });
         connect(add_, &QPushButton::clicked, this, [this] {
             if (confirmDiscard()) {
@@ -353,11 +359,6 @@ public:
             connect(field, &QPlainTextEdit::textChanged, this, edited);
         showRecord({});
         call("List", {});
-    }
-
-    void reject() override {
-        if (!busy_ && confirmDiscard())
-            QDialog::reject();
     }
 
 private:
@@ -578,15 +579,12 @@ private:
     bool syncCanPush_ = false;
 };
 
-class VerificationDialog final : public QDialog {
+class VerificationPage final : public VerificationWorkspace {
 public:
-    VerificationDialog(DashboardConnection source, Copy copy, bool benchmark, QSettings &preferences, QWidget *parent, bool showHistory)
-        : QDialog(parent), source_(std::move(source)), copy_(copy), benchmark_(benchmark), preferences_(preferences)
+    VerificationPage(DashboardConnection source, Copy copy, bool benchmark, QSettings &preferences, QWidget *parent)
+        : VerificationWorkspace(parent), source_(std::move(source)), copy_(copy), benchmark_(benchmark), preferences_(preferences)
     {
-        setObjectName("verificationDialog");
-        setWindowTitle(benchmark ? copy_("Software benchmark", "Đo kiểm phần mềm")
-                                 : copy_("Independent testing", "Kiểm thử độc lập"));
-        resize(850, 650);
+        setObjectName(benchmark ? "benchmarkWorkspace" : "testingWorkspace");
         auto *root = new QVBoxLayout(this);
         auto *configuration = new QVBoxLayout(card(root));
         configuration->addWidget(caption(benchmark ? copy_("Software workload", "Khối lượng đo phần mềm")
@@ -664,11 +662,6 @@ public:
         historyLayout->addWidget(historyOutput_, 1);
         tabs->addTab(history, copy_("History and reports", "Lịch sử và báo cáo"));
         root->addWidget(tabs, 1);
-        auto *footer = new QHBoxLayout;
-        footer->addStretch();
-        auto *close = button(footer, copy_("Close", "Đóng"), "verificationClose");
-        root->addLayout(footer);
-        connect(close, &QPushButton::clicked, this, &QDialog::reject);
         connect(discover_, &QPushButton::clicked, this, [this] { discover(); });
         connect(preview_, &QPushButton::clicked, this, [this] { preview(); });
         connect(run_, &QPushButton::clicked, this, [this] { run(); });
@@ -693,21 +686,18 @@ public:
             historyOutput_->clear();
             controls();
         });
-        if (showHistory) {
-            tabs->setCurrentIndex(1);
-            historyAction("History");
-        } else {
-            discover();
-        }
+        invalidate();
     }
 
-    void reject() override {
-        if (running_) {
-            status_->setText(copy_("Cancel the current run and wait for its terminal result before closing.",
-                                   "Hủy lượt đang chạy và chờ kết quả cuối trước khi đóng."));
+    bool isRunning() const override { return running_; }
+
+    void selectRepository(const QString &path, const QString &revision, const QString &profile) override {
+        if (busy_ || running_ || path.isEmpty() ||
+            (target().repository == path && target().revision == revision && productProfile_->text() == profile))
             return;
-        }
-        QDialog::reject();
+        repository_->setText(path);
+        revision_->setText(revision);
+        productProfile_->setText(profile);
     }
 
 private:
@@ -768,7 +758,9 @@ private:
             bars.append({label, samples.at(index).toDouble()});
         }
         if (bars.isEmpty()) {
-            const Fields statistics{{"medianMs", copy_("Median", "Trung vị")},
+            const Fields statistics{{"minMs", copy_("Minimum", "Nhỏ nhất")},
+                                    {"meanMs", copy_("Mean", "Trung bình")},
+                                    {"medianMs", copy_("Median", "Trung vị")},
                                     {"p95Ms", copy_("95th percentile", "Phân vị 95")},
                                     {"maxMs", copy_("Maximum", "Lớn nhất")}};
             for (const auto &[key, label] : statistics) {
@@ -788,6 +780,7 @@ private:
             bar->setValue(qRound(1000 * value / maximum));
             bar->setFormat(copy_("%1 · %2 ms", "%1 · %2 ms").arg(label).arg(value, 0, 'f', 3));
             bar->setAccessibleName(bar->format());
+            bar->setToolTip(bar->format());
             samples_->addWidget(bar);
         }
     }
@@ -825,7 +818,9 @@ private:
                 if (!reason.isEmpty())
                     choices.append(reason);
             }
-            status_->setText(responseMessage(response, error));
+            status_->setText(error.isEmpty() && response.value("status") == "PASS"
+                ? copy_("%1 runnable workloads found", "Tìm thấy %1 tác vụ có thể chạy").arg(capabilities_->count())
+                : responseMessage(response, error));
             output_->setPlainText(choices.join('\n'));
             controls();
         });
@@ -839,9 +834,11 @@ private:
         submit("Preview", {{"checkId", capabilities_->currentData().toString()}}, [this](const auto &response, const auto &error) {
             busy_ = false;
             const auto result = response.value("result").toObject();
-            status_->setText(responseMessage(response, error));
-            if (response.value("status") == "PASS")
+            const bool ready = error.isEmpty() && response.value("status") == "PASS";
+            if (ready)
                 fingerprint_ = result.value("fingerprint").toString();
+            status_->setText(!fingerprint_.isEmpty() ? copy_("Command preview ready", "Đã có bản xem trước lệnh")
+                                                     : responseMessage(response, error));
             output_->setPlainText(result.isEmpty() ? status_->text() : pretty(result));
             controls();
         });
@@ -864,6 +861,7 @@ private:
         status_->setText(copy_("Running…", "Đang chạy…"));
         tabs_->setCurrentIndex(0);
         showMeasurement({});
+        elapsed_.start();
         monitor_.start();
         submit("Run", {{"checkId", capabilities_->currentData().toString()}, {"fingerprint", fingerprint_},
                        {"authorized", true}, {"runId", runId_}},
@@ -909,7 +907,8 @@ private:
             const auto state = result.value("state").toString();
             if (!state.isEmpty()) {
                 cancellable_ = state.compare("running", Qt::CaseInsensitive) == 0;
-                status_->setText(copy_("Run %1 · %2", "Lượt chạy %1 · %2").arg(id.left(8), state));
+                status_->setText(copy_("Run %1 · %2 · %3 s", "Lượt chạy %1 · %2 · %3 giây")
+                    .arg(id.left(8), state).arg(elapsed_.elapsed() / 1000));
                 controls();
             }
         });
@@ -986,6 +985,7 @@ private:
     bool benchmark_;
     QSettings &preferences_;
     QTimer monitor_;
+    QElapsedTimer elapsed_;
     QString fingerprint_;
     QString runId_;
     bool busy_ = false;
@@ -1018,9 +1018,15 @@ private:
 
 } // namespace
 
-QDialog *makePlanningDialog(const DashboardConnection &connection, bool vietnamese, QWidget *parent)
+void requestVerification(QWidget *owner, const DashboardConnection &source, const DashboardConnection &target,
+                         bool vietnamese, const QString &action, const QJsonObject &request, WorkspaceReply reply)
 {
-    return new PlanningDialog(connection, Copy{vietnamese}, parent);
+    invoke(owner, source, Copy{vietnamese}, Workflow::verification, action, request, {}, std::move(reply), target);
+}
+
+QWidget *makePlanningWorkspace(const DashboardConnection &connection, bool vietnamese, QWidget *parent)
+{
+    return new PlanningWorkspace(connection, Copy{vietnamese}, parent);
 }
 
 QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese, QWidget *parent)
@@ -1093,8 +1099,8 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
     return view;
 }
 
-QDialog *makeVerificationDialog(const DashboardConnection &connection, bool vietnamese, bool benchmark,
-                                QSettings &preferences, QWidget *parent, bool showHistory)
+VerificationWorkspace *makeVerificationWorkspace(const DashboardConnection &connection, bool vietnamese, bool benchmark,
+                                                  QSettings &preferences, QWidget *parent)
 {
-    return new VerificationDialog(connection, Copy{vietnamese}, benchmark, preferences, parent, showHistory);
+    return new VerificationPage(connection, Copy{vietnamese}, benchmark, preferences, parent);
 }

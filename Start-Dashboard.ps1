@@ -154,7 +154,12 @@ if ($Build -or $Check) {
 }
 
 $settings = Resolve-CirnetPath $output 'dashboard.ini'
-$verification = Resolve-CirnetPath $output 'verification'
+$existingVerification = Resolve-CirnetPath $output 'verification'
+# Retain existing evidence. Use a shorter root for new worktrees so vendored
+# Windows tool executables can start inside isolated dependency trees.
+$verification = if ([IO.Directory]::Exists($existingVerification)) { $existingVerification }
+    else { Resolve-CirnetPath $storage "runs/$worktreeKey" }
+Assert-ContinuityDestination $repository $verification -Directory
 $shell = (Get-Process -Id $PID).Path
 $start = [Diagnostics.ProcessStartInfo]::new($dashboard)
 $start.WorkingDirectory = $runtime
