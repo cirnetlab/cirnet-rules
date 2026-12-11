@@ -9,7 +9,6 @@
 #include <QVector>
 
 class DashboardSettings;
-class QAction;
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -125,6 +124,4 @@ private:
     QPushButton *related_;
     QPushButton *taskOperations_;
     QPushButton *inspectorToggle_;
-    QAction *handoff_;
-    QAction *verification_;
 };

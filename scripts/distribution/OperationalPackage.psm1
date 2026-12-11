@@ -22,6 +22,11 @@ $script:EntryPoints = @(
     'management/task-engine-poc/LICENSE-BACKLOG', 'management/task-engine-poc/PROVENANCE.md',
     'AGENTS.md', 'LICENSE', 'LICENSING.md', 'THIRD_PARTY_NOTICES.md', 'VERSION'
 )
+# Format 1 packages produced before the workflow can omit the entire group.
+$script:WorkflowPaths = @(
+    'scripts/development-plan.ps1', 'scripts/management/DevelopmentPlan.psm1',
+    'scripts/run-verification.ps1', 'scripts/quality/Independent.psm1'
+)
 $script:SourceGroups = @(
     'scripts/(?:benchmark|continuity|execution|quality|shared|verification)/.+',
     'tests/(?:benchmark|quality/fixtures)/.+',
@@ -68,7 +73,7 @@ function Read-OperationalJson([string]$Path, [string]$ExpectedHash, [string]$Lab
 }
 
 function Test-CirnetOperationalPath([string]$Relative) {
-    return $Relative -cin ($script:EntryPoints + $script:Components + @(
+    return $Relative -cin ($script:EntryPoints + $script:WorkflowPaths + $script:Components + @(
         'operational.json', 'components.json', 'bin/qt.conf', 'Start-Dashboard.ps1'
     )) -or $Relative -cmatch $script:SourcePattern -or $Relative -cmatch '^toolkit/.+\z'
 }
@@ -125,7 +130,8 @@ function Get-CirnetOperationalBuildIdentity {
         dashboard = @('desktop/CMakeLists.txt', 'desktop/main.cpp', 'desktop/core_client.cpp',
             'desktop/core_client.h', 'desktop/dashboard.cpp', 'desktop/dashboard.h',
             'desktop/dashboard_pages.cpp', 'desktop/dashboard_pages.h',
-            'desktop/dashboard_settings.cpp', 'desktop/dashboard_settings.h')
+            'desktop/dashboard_settings.cpp', 'desktop/dashboard_settings.h',
+            'desktop/dashboard_workflow.cpp', 'desktop/dashboard_workflow.h')
     }
     foreach ($name in @('core', 'dashboard')) {
         $paths = [string[]]$groups[$name]
@@ -140,7 +146,9 @@ function Get-CirnetOperationalBuildIdentity {
 
 function Get-CirnetOperationalSourcePaths {
     param([string[]]$TrackedPaths)
-    return $script:EntryPoints + @($TrackedPaths | Where-Object { $_ -cmatch $script:SourcePattern })
+    return $script:EntryPoints + $script:WorkflowPaths + @($TrackedPaths | Where-Object {
+        $_ -cmatch $script:SourcePattern -and $_ -cnotin $script:WorkflowPaths
+    })
 }
 
 function Get-CirnetOperationalPayload {
@@ -200,6 +208,10 @@ function Read-CirnetOperationalPackage {
     }
     foreach ($path in ($script:EntryPoints + $script:RequiredReferences + @('components.json', 'bin/qt.conf', 'Start-Dashboard.ps1', 'toolkit/bundle.json'))) {
         if (!$files.ContainsKey($path)) { throw "Operational package is missing required file '$path'." }
+    }
+    $workflowCount = @($script:WorkflowPaths | Where-Object { $files.ContainsKey($_) }).Count
+    if ($workflowCount -gt 0 -and $workflowCount -ne $script:WorkflowPaths.Count) {
+        throw 'Operational package contains an incomplete planning or independent verification workflow.'
     }
     $toolkit = Read-CirnetBundle -Source (Resolve-CirnetPath -Root $root -Relative 'toolkit')
     if ($toolkit.Manifest.version -cne $data['version'] -or $toolkit.Manifest.revision -cne $data['revision'] -or

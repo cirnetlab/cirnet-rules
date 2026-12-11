@@ -90,7 +90,7 @@ void CoreClient::request(const DashboardConnection &connection, const QString &q
         || (!connection.profile.isEmpty() && !localAbsolute(connection.profile))
         || !QFileInfo(script).isFile() || !QFileInfo(connection.shell).isExecutable()
         || !revisionPattern.match(connection.revision).hasMatch()) {
-        fail(tr("Set trusted local tool paths, the Rules checkout and an exact source revision in Settings."));
+        fail(tr("Set trusted local tool paths, the CIRNET Testing checkout and an exact source revision in Settings."));
         return;
     }
 

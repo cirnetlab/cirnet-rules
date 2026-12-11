@@ -51,7 +51,7 @@ even when the Skill bodies are installed.
 To install the Engineering Workspace UI Skill alongside the defaults, put
 the three default names and `cirnet-engineering-workspace-ui` in `$skills`
 and use the same commands. Give the client session the path and read access
-to an approved `cirnet-rules` checkout. The bundle supplies the Skill body.
+to an approved `cirnet-testing` checkout. The bundle supplies the Skill body.
 The [canonical UI Rule](../rules/engineering-workspace-ui.md) stays in the
 checkout, so applying the Skill requires access to that source.
 
@@ -83,6 +83,18 @@ Resolve home in the environment where the client runs, including WSL, container
 and remote sessions. For project scope, adapt the
 [local instructions template](../templates/AGENTS.md) with the repository owner
 and use that client version's project skill conventions.
+
+## Bootstrap a planning project
+
+In ChatGPT Project instructions, identify the owner-approved management source
+and applicable roadmap or plan, then add the relevant approved reference files.
+Use Chat to discuss requirements and draft plans. The owner approves and saves
+the selected revision using the Dashboard or CLI.
+
+Open your coding agent separately on the approved implementation worktree.
+Give it the management checkout path and plan ID, the authorized scope and any
+existing checkpoint. See the [development workflow](development-management.md)
+for the CLI and evidence records.
 
 ## Read an authorized local checkout
 

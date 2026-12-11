@@ -55,7 +55,10 @@ tra trên Windows và Ubuntu đối chiếu manifest, hash payload và chu trìn
 
 Gói vận hành bổ sung Dashboard và Task Engine Windows x64, cầu nối cục bộ,
 Rules và các điểm vào kiểm chứng vào bundle toolkit định dạng 1 hiện có.
-Dùng checkout tin cậy đã review và thư mục thành phần cục bộ. Tệp components.json
+Gói vận hành hiện tại chứa CLI Development Plan và kiểm chứng độc lập.
+Tên tệp nén mới bắt đầu bằng `cirnet-testing-`. Gói định dạng 1 đã giải nén
+trước đây được kiểm tra theo manifest và nội dung. Dùng checkout tin cậy đã
+review và thư mục thành phần cục bộ. Tệp components.json
 ghim revision Git, định dạng, nền tảng, toolchain, fingerprint mã nguồn, hash
 bằng chứng build và SHA-256 của từng tệp runtime hoặc thông báo đã duyệt.
 Hàm Get-CirnetOperationalBuildIdentity trong mô-đun phân phối tính fingerprint
@@ -73,7 +76,8 @@ Dùng SHA-256 manifest từ kết quả tạo gói đã review. Khởi chạy b�
 7.2+ với checkout Git cục bộ được duyệt. Trình khởi chạy tìm Core và Qt theo
 đường dẫn tương đối trong ứng dụng đã cài. Máy phải có Git và các runtime
 Windows mà Core native cần. Tùy chọn giao diện mặc định lưu ở data/dashboard.ini.
-Trình khởi chạy nhận hồ sơ bằng chứng cục bộ. Checkpoint và hồ sơ chuẩn giữ nơi
+Trình khởi chạy nhận hồ sơ bằng chứng cục bộ. Chỉ thêm `-IsolatedAuthoring`
+cho worktree diễn tập không có origin. Checkpoint và hồ sơ chuẩn giữ nơi
 lưu trữ và thẩm quyền hiện có. Workload benchmark và review claim đã ghim
 dùng checkout gốc được duyệt khi engine hoặc bằng chứng đòi hỏi giữ đúng
 định danh Git và trình kiểm chứng.
@@ -91,7 +95,7 @@ Qt và toolchain, khả năng thay thế runtime và nghĩa vụ cung cấp mã 
 ## Task Continuity
 
 Chạy `scripts/task-continuity.ps1` cùng các module bằng PowerShell 7 từ checkout
-`cirnet-rules` được phép ở revision đã duyệt. Bundle đã cài cung cấp baseline và
+`cirnet-testing` được phép ở revision đã duyệt. Bundle đã cài cung cấp baseline và
 Skills. Cấp riêng quyền đọc checkout. Đặt `Repository` là thư mục gốc của worktree
 sở hữu và dùng `AgentFamily` hiện tại (`codex` hoặc `claude-code`). Với thao tác
 trên task đã xác định, dùng `TaskId` viết thường ban đầu.
@@ -101,6 +105,10 @@ hiện hữu ngoài checkout, worktree và thư mục quản trị Git. Với or
 CIRNETLAB chính tắc, lệnh checkpoint mặc định dùng
 `<root>/.cirnet/tasks/<repository-id>`. Benchmark cục bộ và đầu ra phát triển do
 Contracts cấp phát dùng `<root>/.cirnet-build-output/<repository-id>`.
+Hai origin của CIRNET Testing cùng dùng namespace lưu trữ `cirnet-rules`
+hiện có cho checkpoint và artifact. Giữ niêm phong checkpoint, Task Key và
+đường dẫn tuyệt đối của artifact. Đối chiếu thay đổi worktree hoặc cấu hình
+Git theo các phép kiểm Task Continuity hiện có.
 Đặt TEMP, TMP và TMPDIR vào thư mục tạm sở hữu trong tiến trình chạy test.
 
 `-CheckpointRoot` chỉ định kho khác hoặc kho lịch sử đã được phép. Khi không
@@ -408,7 +416,7 @@ quy định trong [tiêu chí nghiệm thu](task-continuity.md#11-kiểm-chứng
 Dùng chỉ dẫn của chủ sở hữu và worktree đã duyệt để xác định phép kiểm bắt
 buộc. Xem phụ thuộc, tác dụng phụ, định danh lệnh, thư mục làm việc và nơi
 cấp phát đầu ra trước khi chạy. Các công cụ dưới đây chạy từ checkout
-`cirnet-rules` đã duyệt và tạo bản tóm tắt cục bộ. Lệnh của chủ sở hữu vẫn
+`cirnet-testing` đã duyệt và tạo bản tóm tắt cục bộ. Lệnh của chủ sở hữu vẫn
 chạy theo quy trình của họ hoặc qua runner Task Continuity hiện có.
 
 Trên Windows và Ubuntu, phép đo có kiểm soát giám sát tiến trình được khởi
@@ -738,4 +746,4 @@ vẫn nhận receipt định dạng 1 khi tất cả đích khớp với trạng
 đã thử trước đó để phục hồi.
 
 <!-- source: en/docs/distribution.md -->
-<!-- source-sha256: 0b67febf690289128c2900cc8b42b77face25a11f3d91539fe01101ef8547036 -->
+<!-- source-sha256: 858d99eace75f568dc80baffad388e6024e11fe362baf674b37725b72cd274d5 -->

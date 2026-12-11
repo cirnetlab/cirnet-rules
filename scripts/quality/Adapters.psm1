@@ -102,7 +102,7 @@ function Get-CirnetQualityTools {
     are verified by their owning check. JS package discovery reads local files without running
     project code or invoking a package manager.
     #>
-    param([Parameter(Mandatory)][string]$Repository)
+    param([Parameter(Mandatory)][string]$Repository, [switch]$CatalogOnly)
 
     $root = [IO.Path]::GetFullPath($Repository)
     if (-not [IO.Directory]::Exists($root)) { throw 'Quality tool discovery requires an existing repository directory.' }
@@ -114,7 +114,15 @@ function Get-CirnetQualityTools {
         $reason = 'Installed tool or its local entrypoint was not found.'
         $version = $executable = $null
         $arguments = @($definition['arguments'])
-        if ($definition['program']) {
+        if ($CatalogOnly) {
+            $availability = 'NOT_RUN'
+            $reason = 'Existing adapter supports fixture integration or normalization of separately produced results.'
+            if ($id -ceq 'solidcraft') {
+                $integration = 'reference-only'
+                $reason = 'Verification selection and acceptance workflow reference.'
+            }
+        }
+        elseif ($definition['program']) {
             $program = Find-QualityExecutable $definition['program']
             if ($program -and $definition['entry']) {
                 $package = if ($id -ceq 'playwright') { '@playwright/test' } else { $id }

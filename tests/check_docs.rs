@@ -969,6 +969,12 @@ fn product_architecture_links_reject_removed_remote_branch_paths_but_allow_pins(
     assert!(report.contains("archival architecture path"), "{report}");
     fixture.write(
         "product/README.md",
+        "# Product\n\n[Legacy path on current origin](https://github.com/cirnetlab/cirnet-testing/blob/main/docs/tai-lieu-kien-tuc-chuyen-biet/cirnetlab-architecture-en.md)\n",
+    );
+    let report = Fixture::check_root(&root, 1, &["--product"]);
+    assert!(report.contains("superseded architecture path"), "{report}");
+    fixture.write(
+        "product/README.md",
         format!("# Product\n\n[Archived]({remote}/ca839dd895c4bb4e7c19d8577424cab45b54c2b9/{path})\n\n[Current](https://github.com/cirnetlab/cirnet-rules/blob/master/{ECOSYSTEM_EN})\n"),
     );
     Fixture::check_root(&root, 0, &["--product"]);

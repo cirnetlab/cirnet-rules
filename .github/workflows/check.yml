@@ -89,6 +89,15 @@ jobs:
           $engine = Join-Path $env:RUNNER_TEMP "cirnet-execution-target/debug/$binary"
           ./tests/quality/workflow.tests.ps1 -Engine $engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test roadmap editing and independent verification
+        shell: pwsh
+        run: |
+          ./tests/management/development-plan.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $compiler = (rustup which rustc).Trim()
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/quality/independent.tests.ps1 -Engine $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test Dashboard read-only Management Core contract
         shell: pwsh
         run: |

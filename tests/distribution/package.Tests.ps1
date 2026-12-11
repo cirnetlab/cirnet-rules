@@ -7,6 +7,7 @@ if (-not (Test-Path -LiteralPath $module -PathType Leaf)) {
     throw 'Cannot verify a standalone bundle because scripts/shared/Bundle.psm1 is missing.'
 }
 Import-Module $module -Force
+Import-Module (Join-Path $repo 'scripts/distribution/OperationalPackage.psm1')
 $script:passed = 0
 $script:skipped = 0
 
@@ -162,6 +163,19 @@ Read [Checklist][check].
         finally { [IO.Directory]::Delete($link) }
     }
 
+    $workflowSources = @('scripts/development-plan.ps1', 'scripts/management/DevelopmentPlan.psm1',
+        'scripts/run-verification.ps1', 'scripts/quality/Independent.psm1')
+    $operationalPaths = @(Get-CirnetOperationalSourcePaths -TrackedPaths @(
+        'scripts/quality/Independent.psm1', 'scripts/quality/Adapters.psm1', 'scripts/unreviewed.ps1'
+    ))
+    foreach ($path in $workflowSources) {
+        Assert-BundleTest (@($operationalPaths | Where-Object { $_ -ceq $path }).Count -eq 1) "Operational composition must select '$path' once."
+        Assert-BundleTest (Test-CirnetOperationalPath $path) "Operational verifier rejects '$path'."
+    }
+    Assert-BundleTest ($operationalPaths -ccontains 'scripts/task-quality.ps1' -and
+        $operationalPaths -ccontains 'scripts/quality/Adapters.psm1' -and
+        $operationalPaths -cnotcontains 'scripts/unreviewed.ps1') 'Operational composition lost an existing entry point or accepted an unreviewed one.'
+
     $output = Join-Path $session 'output'
     $revision = git --no-optional-locks -C $repo rev-parse HEAD
     if ($LASTEXITCODE) { throw 'Cannot determine test worktree revision.' }
@@ -181,6 +195,7 @@ Read [Checklist][check].
 
     $report = & $package -Output $output @selection -Apply
     Assert-BundleTest (Test-Path -LiteralPath $report.Archive -PathType Leaf) 'ZIP was not created.'
+    Assert-BundleTest ([IO.Path]::GetFileName($report.Archive).StartsWith('cirnet-testing-', [StringComparison]::Ordinal)) 'Archive did not use the current repository name.'
     $extracted = Join-Path $session 'extracted Việt Nam'
     [IO.Compression.ZipFile]::ExtractToDirectory($report.Archive, $extracted)
     $extractedBundle = & $package -Verify -Source $extracted

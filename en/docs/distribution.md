@@ -60,7 +60,10 @@ For evidence of actual client discovery, follow [setup](setup.md).
 
 The operational composition adds the Windows x64 Dashboard, Task Engine,
 local bridge, Rules and verification entrypoints to the existing format 1
-toolkit bundle. Use a trusted reviewed checkout and the local component
+toolkit bundle. Current operational packages include the Development Plan and
+independent verification CLIs. Newly created archives use the
+`cirnet-testing-` prefix. Previously unpacked format 1 packages are verified
+by manifest and content. Use a trusted reviewed checkout and the local component
 staging directory. Its components.json pins the Git revision, format, platform,
 toolchain, source fingerprints, build evidence hashes and SHA-256 of each
 approved runtime or notice file. Get-CirnetOperationalBuildIdentity in the
@@ -80,7 +83,8 @@ PowerShell 7.2+ and an approved local Git checkout. The launcher resolves the
 packaged Core and Qt runtime relative to the installed application. The host
 must provide Git and the Windows runtime dependencies for the native Core.
 The launcher stores UI preferences under data/dashboard.ini by default and
-accepts a local evidence profile. Checkpoints and canonical records retain
+accepts a local evidence profile. Add `-IsolatedAuthoring` only for an
+originless demonstration worktree. Checkpoints and canonical records retain
 their existing storage and authority. Benchmark workloads and strict pinned
 claim review use the approved originating checkout when their engines or
 retained evidence require its Git and verifier identities.
@@ -98,7 +102,7 @@ source obligations for the kit in use. [Qt LGPL guidance](https://www.qt.io/deve
 ## Task Continuity
 
 Run `scripts/task-continuity.ps1` and its modules with PowerShell 7 from an
-approved `cirnet-rules` checkout at a reviewed revision. The installed bundle
+approved `cirnet-testing` checkout at a reviewed revision. The installed bundle
 supplies the baseline and Skills. Grant separate read access to the checkout.
 Set `Repository` to the owning worktree root and use the current
 `AgentFamily` (`codex` or `claude-code`). Use the original lowercase
@@ -109,6 +113,10 @@ directory outside Git checkouts, worktrees and administration directories.
 For a canonical CIRNETLAB Git origin, checkpoint commands default to
 `<root>/.cirnet/tasks/<repository-id>`. Local benchmarks and Contracts-owned
 development outputs use `<root>/.cirnet-build-output/<repository-id>`.
+Both CIRNET Testing origins map to the existing `cirnet-rules` storage
+namespace for checkpoints and artifacts. Keep existing checkpoint seals, Task
+Keys and absolute artifact paths. Resolve worktree or Git configuration
+changes through the normal continuity checks.
 Set TEMP, TMP and TMPDIR in the test process to an owned scratch directory.
 
 An explicit `-CheckpointRoot` selects an authorized alternate or historical
@@ -424,7 +432,7 @@ both families, see the [acceptance criteria](task-continuity.md#11-verification-
 Use the owner's instructions and the approved worktree to identify required
 checks. Inspect dependencies, side effects, command identity, working directory
 and output allocation before execution. The following tools run from an
-approved `cirnet-rules` checkout and produce local summaries. Owner commands
+approved `cirnet-testing` checkout and produce local summaries. Owner commands
 still run through their own workflow or the existing Task Continuity runner.
 
 Controlled measurement on Windows and Ubuntu supervises the launched

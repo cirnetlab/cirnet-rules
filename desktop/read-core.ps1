@@ -95,6 +95,29 @@ function Read-Import {
     (Read-Blob 'management/context/migration-manifest.json').text | ConvertFrom-Json -AsHashtable -Depth 16
 }
 
+function Read-WorkingPlans($Checkout) {
+    $planner = Join-Path $scripts 'management/DevelopmentPlan.psm1'
+    if (![IO.File]::Exists($planner)) { return }
+    Import-Module $planner
+    $snapshot = Invoke-PlanAction $Checkout 'List' $null $false $false
+    $plans = @($snapshot.records | Where-Object kind -CEQ 'plan')
+    @{
+        authority = $snapshot.authority
+        recordCount = @($snapshot.records).Count
+        approvedPlans = @($plans | Where-Object status -CEQ 'approved').Count
+        progress = @($snapshot.progress | Select-Object -First 6 | ForEach-Object {
+            @{
+                planId = $_.planId
+                recordedAt = $_.recordedAt
+                summary = $_.entry.summary
+                status = $_.entry.status
+                blockers = @($_.entry.blockers | Select-Object -First 4)
+                evidence = @($_.evidence | Select-Object -First 8)
+            }
+        })
+    }
+}
+
 function Read-Repository([string]$Path) {
     $binding = Get-ContinuityRepository (Read-LocalPath $Path)
     $head = Get-ContinuityHead $binding
@@ -267,6 +290,7 @@ try {
             Get-EngineSection 'Project' @('project')
             if (!$FixtureMode) { Get-Section 'Quality verdict' { (Read-Quality Report).result | Select-Object -Property technical,acceptance,candidate } }
             Get-EngineSection 'Execution' @('execution')
+            if (!$FixtureMode) { Get-Section 'Working plans' { Read-WorkingPlans $worktree } }
         }
         'Repositories' {
             Get-EngineSection 'Bindings' @('bindings')
@@ -348,7 +372,10 @@ try {
                    agent=$report.domains.agentBenchmark }
             }
         }
-        'Evidence' { Get-Section 'Evidence report' { Read-Quality Report } }
+        'Evidence' {
+            Get-Section 'Working plans' { Read-WorkingPlans $worktree }
+            Get-Section 'Evidence report' { Read-Quality Report }
+        }
         'Rules' {
             Get-Section 'Technical references' {
                 foreach ($key in @($references.Keys | Sort-Object)) { @{ id=$key; path=$references[$key] } }

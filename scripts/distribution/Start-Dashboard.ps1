@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}\z')][string]$Revision,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}\z')][string]$ManifestSha256,
     [string]$Profile,
-    [string]$Settings
+    [string]$Settings,
+    [switch]$IsolatedAuthoring
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,7 @@ $shell = (Get-Process -Id $PID).Path
 $arguments = @('--repository', $repositoryRoot, '--revision', $Revision, '--engine', $core,
     '--pwsh', $shell, '--settings', $settingsPath, '--installed')
 if ($Profile) { $arguments += @('--profile', (Resolve-CirnetRoot -Path $Profile)) }
+if ($IsolatedAuthoring) { $arguments += '--isolated-authoring' }
 
 $start = [Diagnostics.ProcessStartInfo]::new($dashboard)
 $start.WorkingDirectory = Split-Path -Parent $dashboard

@@ -21,7 +21,7 @@ quanh đó và output lỗi để hiểu thay đổi. Quyết định theo từn
 Khi nhiệm vụ ảnh hưởng đến một quyết định kiến trúc CIRNET, dùng
 [chọn kiến trúc](../policies/architecture.md) để tìm các phần áp dụng và
 [định tuyến quyền sở hữu](../references/architecture-routing.md) để xác định
-repo sở hữu. Sau khi cài đặt, tìm chính sách trong checkout `cirnet-rules`
+repo sở hữu. Sau khi cài đặt, tìm chính sách trong checkout `cirnet-testing`
 được phép hoặc artifact kiến trúc đã xác minh.
 
 Với repo mới hoặc công việc thay đổi cấu trúc đáng kể, đọc
@@ -65,4 +65,4 @@ hoặc 250 dòng cho thân skill. Giữ quy tắc an toàn rõ ràng. Checker b�
 văn bản và cảnh báo tham khảo cho người bảo trì.
 
 <!-- source: en/docs/context.md -->
-<!-- source-sha256: 6a3a2e7a664f408d1b81fe612a9f8f64dd89fd0755d4972558a84ff17e77e78e -->
+<!-- source-sha256: 2c6c5070b81b78d4d4ee8462d8500f0a99758721654b6268a591a641b6414525 -->

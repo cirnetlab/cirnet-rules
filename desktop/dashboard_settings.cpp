@@ -115,7 +115,8 @@ QString suggestRepository()
     for (const auto &start : {QCoreApplication::applicationDirPath(), QDir::currentPath()}) {
         auto parent = QDir(start);
         for (int level = 0; level < 8; ++level) {
-            for (const auto &candidate : {parent.absolutePath(), parent.filePath("cirnet-rules")}) {
+            for (const auto &candidate : {parent.absolutePath(), parent.filePath("cirnet-testing"),
+                                          parent.filePath("cirnet-rules")}) {
                 const auto root = canonicalDirectory(candidate);
                 if (!root.isEmpty() && worktreeRoot(root)
                     && QFileInfo(QDir(root).filePath("desktop/read-core.ps1")).isFile()
@@ -336,8 +337,8 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     caption(workspaceTitle, "Workspace", "Không gian làm việc");
     workspace->addWidget(workspaceTitle);
     auto *workspaceIntro = label("meta");
-    caption(workspaceIntro, "Choose trusted local paths and pin the Rules commit used for dashboard data.",
-            "Chọn các đường dẫn cục bộ tin cậy và cố định commit Rules dùng cho dữ liệu bảng điều khiển.");
+    caption(workspaceIntro, "Choose trusted local paths and pin the CIRNET Testing commit used for historical records.",
+            "Chọn các đường dẫn cục bộ tin cậy và cố định commit CIRNET Testing dùng cho hồ sơ lịch sử.");
     workspace->addWidget(workspaceIntro);
     useSuggestions_ = button("workspaceUseSuggestions", "textAction");
     caption(useSuggestions_, "Use suggested paths", "Dùng đường dẫn đề xuất");
@@ -370,9 +371,9 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     };
 
     auto *browseRepository = browseAction("workspaceBrowseRepository");
-    repository_ = field("workspaceRepository", connection.repository, "&Rules checkout", "Kho &Rules", browseRepository);
+    repository_ = field("workspaceRepository", connection.repository, "&CIRNET Testing checkout", "Kho &CIRNET Testing", browseRepository);
     connect(browseRepository, &QPushButton::clicked, this, [this] {
-        const auto selected = QFileDialog::getExistingDirectory(this, text("Select the Rules checkout", "Chọn kho Rules"),
+        const auto selected = QFileDialog::getExistingDirectory(this, text("Select the CIRNET Testing checkout", "Chọn kho CIRNET Testing"),
                                                                  pickerStart(repository_->text(), true));
         if (!selected.isEmpty())
             repository_->setText(QDir::toNativeSeparators(selected));
@@ -380,7 +381,7 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
 
     resolveHead_ = button("workspaceResolveHead");
     caption(resolveHead_, "Use current HEAD", "Dùng HEAD hiện tại");
-    revision_ = field("workspaceRevision", connection.revision, "Pinned Rules &commit", "&Commit Rules đã cố định", resolveHead_);
+    revision_ = field("workspaceRevision", connection.revision, "Pinned source &commit", "&Commit nguồn đã cố định", resolveHead_);
     auto *browseEngine = browseAction("workspaceBrowseEngine");
     engine_ = field("workspaceEngine", connection.engine, "Task &Engine", "Task &Engine", browseEngine);
     auto *browseShell = browseAction("workspaceBrowsePowerShell");
@@ -512,8 +513,8 @@ void DashboardSettings::showMessage(Message message)
                            "Xem lại các đường dẫn đề xuất và xác minh commit đã cố định trước khi áp dụng.");
         break;
     case Message::InvalidRepository:
-        description = text("Choose the root of an existing local Rules worktree.",
-                           "Chọn thư mục gốc của một cây làm việc Rules cục bộ hiện có.");
+        description = text("Choose the root of an existing local CIRNET Testing worktree.",
+                           "Chọn thư mục gốc của một cây làm việc CIRNET Testing cục bộ hiện có.");
         break;
     case Message::InvalidRevision:
         description = text("Enter a lowercase, 40-character commit SHA or choose Use current HEAD.",
@@ -710,7 +711,7 @@ void DashboardSettings::apply()
 {
     DashboardConnection next{repository_->text().trimmed(), revision_->text().trimmed(),
                              engine_->text().trimmed(), shell_->text().trimmed(),
-                             profile_->text().trimmed(), fixture_->isChecked(), appliedConnection_.installed};
+                             profile_->text().trimmed(), fixture_->isChecked(), appliedConnection_.installed, appliedConnection_.isolatedAuthoring, appliedConnection_.verificationStorage};
     const bool changed = next.repository != appliedConnection_.repository || next.revision != appliedConnection_.revision
                       || next.engine != appliedConnection_.engine || next.shell != appliedConnection_.shell
                       || next.profile != appliedConnection_.profile || next.fixture != appliedConnection_.fixture;

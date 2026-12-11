@@ -597,6 +597,45 @@ void checkpointBrief(QVBoxLayout *layout, const QJsonObject &source, const Copy 
     }
 }
 
+void workingPlans(QVBoxLayout *layout, const QJsonObject &source, const Copy &copy, bool showEvidence)
+{
+    const auto data = read(source).toObject();
+    if (data.isEmpty()) {
+        unavailable(layout, copy, source);
+        return;
+    }
+    note(layout, copy("Staged working records · %1 approved plans", "Hồ sơ đang chuẩn bị · %1 kế hoạch đã duyệt")
+        .arg(number(copy, data.value("approvedPlans"))));
+    const auto progress = data.value("progress").toArray();
+    if (progress.isEmpty()) {
+        note(layout, copy("No development updates recorded.", "Chưa ghi nhận cập nhật phát triển."));
+        return;
+    }
+    const auto n = showEvidence ? progress.size() : qMin<qsizetype>(3, progress.size());
+    for (qsizetype index = 0; index < n; ++index) {
+        const auto row = progress.at(index).toObject();
+        divider(layout);
+        statusLine(layout, copy, text(row, "planId"), text(row, "status"));
+        note(layout, text(row, "summary"));
+        note(layout, text(row, "recordedAt"));
+        field(layout, copy("Recorded blockers", "Vướng mắc đã ghi"), list(row.value("blockers")));
+        if (!showEvidence)
+            continue;
+        for (const auto &observation : row.value("evidence").toArray()) {
+            const auto item = observation.toObject();
+            statusLine(layout, copy, text(item, "criterionId"), text(item, "result"));
+            note(layout, text(item, "observation"));
+            field(layout, copy("Recorded artifact", "Tệp bằng chứng đã ghi"), text(item, "artifact"));
+            field(layout, "SHA-256", text(item, "sha256"));
+            note(layout, item.value("applicable").toBool()
+                ? copy("Contributor observation · matches the current criterion basis",
+                       "Quan sát do người thực hiện ghi · khớp cơ sở tiêu chí hiện tại")
+                : copy("Contributor observation · historical basis",
+                       "Quan sát do người thực hiện ghi · cơ sở lịch sử"));
+        }
+    }
+}
+
 void overview(QVBoxLayout *layout, const QHash<QString, QJsonObject> &responses,
               const Copy &copy, const Navigate &navigate, const Details &details)
 {
@@ -706,6 +745,10 @@ void overview(QVBoxLayout *layout, const QHash<QString, QJsonObject> &responses,
         if (!blocked.isEmpty())
             openPage(blockers, copy("Inspect task blockers →", "Xem vướng mắc trong nhiệm vụ →"), navigate, "Tasks");
     }
+
+    auto *activity = panel(layout, copy("Development activity", "Hoạt động phát triển"));
+    workingPlans(activity, section(response, "Working plans"), copy, false);
+    openPage(activity, copy("Open progress and changelog →", "Mở tiến độ và nhật ký →"), navigate, "Progress");
 
     const auto project = read(section(response, "Project")).toObject();
     const auto legacy = project.value("legacyReference").toObject();
@@ -884,55 +927,6 @@ void roadmap(QVBoxLayout *layout, const QJsonObject &response, const Copy &copy,
         section(response, "Plans"), copy,
         copy("No staged plans.", "Chưa có kế hoạch trong bản đã ghim."));
 }
-
-void provider(QVBoxLayout *layout, const QJsonObject &source, const Copy &copy)
-{
-    const auto data = read(source).toObject();
-    if (data.isEmpty()) {
-        unavailable(layout, copy, source);
-        return;
-    }
-    badge(layout, copy, text(data, "availability"));
-    const auto mode = text(data, "mode");
-    field(layout, copy("Mode", "Chế độ"), mode == "handoff-only" ? copy("Handoff only", "Chỉ bàn giao") : mode);
-    field(layout, copy("Reported version", "Phiên bản đã báo cáo"), text(data, "version"));
-    note(layout, text(data, "reason"));
-    const auto capabilities = data.value("capabilities").toObject();
-    QStringList allowed;
-    if (capabilities.value("sameFamilyHandoff").toBool())
-        allowed.append(copy("Same-family handoff", "Bàn giao cùng họ agent"));
-    if (capabilities.value("controlledExecution").toBool())
-        allowed.append(copy("Controlled execution", "Thực thi có kiểm soát"));
-    if (capabilities.value("nativeModelExecution").toBool())
-        allowed.append(copy("Native model execution", "Thực thi mô hình native"));
-    field(layout, copy("Capabilities", "Khả năng"), allowed.join(" · "));
-    const auto flags = list(capabilities.value("advertisedFlags"));
-    field(layout, copy("Advertised CLI flags", "Tham số CLI được công bố"), flags);
-}
-
-void agents(QVBoxLayout *layout, const QJsonObject &response, const Copy &copy, const Navigate &navigate)
-{
-    auto *providers = new ResponsivePair(layout);
-    provider(panel(providers->left(), "Codex"), section(response, "Codex"), copy);
-    provider(panel(providers->right(), "Claude Code"), section(response, "Claude Code"), copy);
-    auto *handoff = panel(layout, copy("Staged handoff", "Bàn giao từ bản đã ghim"));
-    const auto source = section(response, "Handoff");
-    const auto data = read(source).toObject();
-    if (data.isEmpty()) {
-        unavailable(handoff, copy, source);
-    } else {
-        badge(handoff, copy, text(data, "state"));
-        note(handoff, text(data, "reason"));
-        const auto task = text(data, "taskId");
-        if (task.isEmpty())
-            note(handoff, copy("No eligible staged task selected.", "Chưa chọn nhiệm vụ đủ điều kiện."));
-        else
-            field(handoff, copy("Task", "Nhiệm vụ"), task);
-        field(handoff, copy("Next action", "Hành động tiếp theo"), text(data, "nextAction"));
-    }
-    openPage(handoff, copy("Open continuity →", "Mở Continuity →"), navigate, "Continuity");
-}
-
 
 void checkRow(QVBoxLayout *layout, const Copy &copy, const QJsonObject &check)
 {
@@ -1373,6 +1367,10 @@ void benchmark(QVBoxLayout *layout, const QJsonObject &response, const Copy &cop
 
 void evidence(QVBoxLayout *layout, const QJsonObject &response, const Copy &copy, const Navigate &navigate)
 {
+    auto *observations = panel(layout, copy("Development evidence", "Bằng chứng phát triển"));
+    workingPlans(observations, section(response, "Working plans"), copy, true);
+    openPage(observations, copy("Open progress and changelog →", "Mở tiến độ và nhật ký →"), navigate, "Progress");
+
     auto *summary = panel(layout, copy("Evidence coverage", "Phạm vi bằng chứng"));
     const auto source = section(response, "Evidence report");
     const auto report = read(source).toObject();
@@ -1447,8 +1445,6 @@ QWidget *makeDashboardPage(
         repositories(layout, response, copy);
     else if (key == "Roadmap")
         roadmap(layout, response, copy, details);
-    else if (key == "Agents")
-        agents(layout, response, copy, navigate);
     else if (key == "Continuity")
         continuity(layout, response, copy, details);
     else if (key == "Quality")

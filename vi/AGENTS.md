@@ -16,10 +16,15 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
   `en/rules/repository-organization.md` cùng Repository Structure trước khi bố trí.
 - Khi tạo hoặc sửa đáng kể tài liệu, áp dụng `en/policies/documentation.md` và
   Documentation Synchronization.
-- Dùng checkout `cirnet-rules` cục bộ đã duyệt cho các tham chiếu này.
+- Dùng checkout `cirnet-testing` cục bộ đã duyệt cho các tham chiếu này.
   Đọc Skill cần dùng chưa cài tại `en/skills/cirnet-repository-structure/SKILL.md`
   hoặc `en/skills/cirnet-documentation-sync/SKILL.md`. Báo hướng dẫn không truy
   cập được. Dùng artifact kiến trúc đã xác minh khi phù hợp.
+- Với lộ trình hoặc kế hoạch đã duyệt, đọc checkout do chủ dự án chỉ định
+  và kế hoạch hiện tại bằng `scripts/development-plan.ps1` trước khi sửa.
+  Đọc các quyết định, điểm chặn, kết quả kiểm chứng và checkpoint liên quan.
+  Ghi việc triển khai và bằng chứng thực tế trong phạm vi. Thay yêu cầu,
+  nghiệm thu và công bố cần quyền riêng.
 - Nêu giả định quan trọng và phân biệt quan sát với giả thuyết. Làm rõ mơ hồ
   có hệ quả hoặc quyền còn thiếu. Tiếp tục với lựa chọn thông thường có thể
   đảo ngược và công việc độc lập đã được phép.
@@ -37,7 +42,7 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
   không liên quan, nội dung được bảo vệ, chỉ thị có chức năng, văn bản kiểm
   thử hoặc bản địa hóa có chủ đích và ngoại lệ đã được chủ sở hữu duyệt.
   Đọc `en/rules/coding.md` trong
-  checkout `cirnet-rules` cục bộ đã duyệt. Nếu không truy cập được, áp dụng
+  checkout `cirnet-testing` cục bộ đã duyệt. Nếu không truy cập được, áp dụng
   chỉ dẫn này và báo phần quy ước chưa được bao phủ.
 - Xác nhận chủ sở hữu trước khi đổi API, schema, ABI, SDK hoặc phiên bản được chọn.
   Sinh tệp dẫn xuất từ đầu vào của chủ sở hữu. Quyền đọc không cấp quyền ghi.
@@ -81,4 +86,4 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
   cục bộ tương thích, báo mâu thuẫn và giữ bảo vệ liên quan.
 
 <!-- source: en/AGENTS.md -->
-<!-- source-sha256: 2fe1fb18cc09530fe5d55c48931a34bf76757e3fa0123c72fbe0f89a7d5e3434 -->
+<!-- source-sha256: 5a7505a3ed6d51883b4932040de04e061d7b7ee51159bb54f769b5e9aa5a0f66 -->

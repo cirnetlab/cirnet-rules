@@ -1,6 +1,7 @@
 #include "dashboard.h"
 #include "dashboard_pages.h"
 #include "dashboard_settings.h"
+#include "dashboard_workflow.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -47,12 +48,12 @@ struct Page {
 constexpr std::array pages{
     Page{"Overview","Dashboard","Tổng quan"},
     Page{"Repositories","Repositories","Kho mã"},
-    Page{"Roadmap","Roadmap","Lộ trình"},
+    Page{"Roadmap","Roadmap & Plans","Lộ trình và kế hoạch"},
     Page{"Tasks","Tasks","Nhiệm vụ"},
-    Page{"Agents","Agents","Agent"},
-    Page{"Continuity","Continuity","Tiếp nối"},
-    Page{"Quality","Testing & Quality","Kiểm thử và chất lượng"},
-    Page{"Benchmark","Benchmarks","Đo lường"},
+    Page{"Progress","Progress & Changelog","Tiến độ và nhật ký"},
+    Page{"Continuity","Task Continuity","Tiếp nối nhiệm vụ"},
+    Page{"Quality","Testing","Kiểm thử"},
+    Page{"Benchmark","Benchmark","Đo kiểm"},
     Page{"Evidence","Reports & Evidence","Báo cáo và bằng chứng"},
     Page{"Rules","Rules & Skills","Quy tắc và kỹ năng"},
     Page{"Archive","Archive","Lưu trữ"},
@@ -415,12 +416,7 @@ QWidget *Dashboard::makeRecordWorkspace()
     related_->setObjectName("related");
     taskOperations_ = new QPushButton;
     taskOperations_->setObjectName("taskOperations");
-    auto *menu = new QMenu(taskOperations_);
-    handoff_ = menu->addAction(QString{});
-    handoff_->setObjectName("previewHandoff");
-    verification_ = menu->addAction(QString{});
-    verification_->setObjectName("previewVerification");
-    taskOperations_->setMenu(menu);
+
     actions->addWidget(related_);
     actions->addWidget(taskOperations_);
     panel->addLayout(actions);
@@ -436,8 +432,7 @@ QWidget *Dashboard::makeRecordWorkspace()
     connect(documents_, &QListWidget::currentRowChanged, this, &Dashboard::selectRecord);
     connect(documents_, &QListWidget::itemActivated, this, [this] { openRecord(); });
     connect(related_, &QPushButton::clicked, this, &Dashboard::openRecord);
-    connect(handoff_, &QAction::triggered, this, [this] { previewTaskOperation("TaskHandoff"); });
-    connect(verification_, &QAction::triggered, this, [this] { previewTaskOperation("TaskVerification"); });
+    connect(taskOperations_, &QPushButton::clicked, this, [this] { previewTaskOperation("TaskVerification"); });
     connect(inspectorToggle_, &QPushButton::clicked, this, [this] {
         inspectorHidden_ = !inspectorHidden_;
         inspector_->setVisible(!inspectorHidden_);
@@ -546,7 +541,7 @@ void Dashboard::applySettings(const DashboardConnection &connection, bool light,
 
 void Dashboard::refresh()
 {
-    if (requestState_ == RequestState::loading || pageKey() == "Settings" || !hasConnection())
+    if (requestState_ == RequestState::loading || pageKey() == "Settings" || pageKey() == "Progress" || !hasConnection())
         return;
 
     failure_.clear();
@@ -633,9 +628,53 @@ void Dashboard::renderPage()
             for (const auto &query : std::as_const(homeObservations_))
                 current.insert(query, responses_.value(query));
         }
-        content = makeDashboardPage(key, current, vietnamese_,
+        if (key == "Progress") {
+            content = makeProgressView(connection_, vietnamese_);
+        } else {
+            auto *observations = makeDashboardPage(key, current, vietnamese_,
             [this](const QString &target) { navigate(target); },
-            [this](const QString &query, const QString &record) { requestDetail(query, record, true); });
+                [this](const QString &query, const QString &record) { requestDetail(query, record, true); });
+            if (!connection_.fixture && (key == "Roadmap" || key == "Quality" || key == "Benchmark")) {
+                content = new QWidget;
+                auto *stack = new QVBoxLayout(content);
+                stack->setContentsMargins(0, 0, 0, 0);
+                stack->setSpacing(12);
+                auto *open = new QPushButton(key == "Roadmap" ? label("Open planning workspace", "Mở không gian kế hoạch")
+                    : key == "Quality" ? label("Configure and run tests", "Cấu hình và chạy kiểm thử")
+                                       : label("Configure software benchmark", "Cấu hình đo kiểm phần mềm"));
+                open->setObjectName("openWorkflow");
+                open->setProperty("primary", true);
+                stack->addWidget(open, 0, Qt::AlignLeft);
+                stack->addWidget(observations);
+                connect(open, &QPushButton::clicked, this, [this, key] {
+                    auto *dialog = key == "Roadmap" ? makePlanningDialog(connection_, vietnamese_, this)
+                        : makeVerificationDialog(connection_, vietnamese_, key == "Benchmark", preferences_, this);
+                    dialog->setAttribute(Qt::WA_DeleteOnClose);
+                    dialog->open();
+                });
+            } else if (!connection_.fixture && key == "Evidence") {
+                content = new QWidget;
+                auto *stack = new QVBoxLayout(content);
+                stack->setContentsMargins(0, 0, 0, 0);
+                stack->setSpacing(12);
+                auto *actions = new QHBoxLayout;
+                for (const bool benchmark : {false, true}) {
+                    auto *open = new QPushButton(benchmark ? label("Benchmark run reports", "Báo cáo lượt đo kiểm")
+                                                          : label("Test run reports", "Báo cáo lượt kiểm thử"));
+                    actions->addWidget(open);
+                    connect(open, &QPushButton::clicked, this, [this, benchmark] {
+                        auto *dialog = makeVerificationDialog(connection_, vietnamese_, benchmark, preferences_, this, true);
+                        dialog->setAttribute(Qt::WA_DeleteOnClose);
+                        dialog->open();
+                    });
+                }
+                actions->addStretch();
+                stack->addLayout(actions);
+                stack->addWidget(observations);
+            } else {
+                content = observations;
+            }
+        }
     } else {
         content = new QWidget;
         auto *rail = new QVBoxLayout(content);
@@ -885,7 +924,7 @@ void Dashboard::previewTaskOperation(const QString &query)
 void Dashboard::requestDetail(const QString &query, const QString &record, bool modal)
 {
     detailModal_ = modal;
-    taskPreview_ = query == "TaskHandoff" || query == "TaskVerification";
+    taskPreview_ = query == "TaskVerification";
     if (taskPreview_) {
         recordHeading_->show();
         recordMeta_->setText(inspectedId_ + "  ·  " + shortened(inspectedRevision_));
@@ -952,40 +991,6 @@ void Dashboard::receiveDetail(const QJsonObject &response, const QString &error)
             field(label("Readiness", "Mức sẵn sàng"), task.value("state"));
             field(label("Objective", "Mục tiêu"), body.value("objective"));
             field(label("Stop condition", "Điều kiện dừng"), body.value("stopCondition"));
-        } else if (query == "TaskHandoff") {
-            const auto context = body.value("context").toObject();
-            const auto task = context.value("task").toObject();
-            const auto provider = body.value("provider").toObject();
-            const auto capabilities = provider.value("capabilities").toObject();
-            lines << label("Agent handoff preview", "Xem trước bàn giao Agent");
-            field(label("Task", "Nhiệm vụ"), body.value("taskId"));
-            field(label("Execution requirements SHA-256", "SHA-256 yêu cầu thực thi"), task.value("executionSha256"));
-            field(label("Management revision", "Revision quản lý"), response.value("revision"));
-            field(label("State", "Trạng thái"), body.value("state"));
-            field(label("Authority", "Thẩm quyền"), body.value("managementAuthority"));
-            field(label("Next action", "Thao tác tiếp theo"), body.value("nextAction"));
-            field(label("Provider", "Nhà cung cấp"), provider.value("agentFamily"));
-            field(label("Availability", "Khả dụng"), provider.value("availability"));
-            field(label("Version", "Phiên bản"), provider.value("version"));
-            field(label("Provider reason", "Lý do từ nhà cung cấp"), body.value("reason"));
-            if (capabilities.value("controlledExecution").isBool())
-                field(label("Controlled execution capability", "Khả năng thực thi có kiểm soát"),
-                      capabilities.value("controlledExecution").toBool() ? label("Available", "Khả dụng")
-                                                                        : label("Unavailable", "Không khả dụng"));
-            const auto scope = context.value("writableScope").toArray();
-            if (!scope.isEmpty()) {
-                lines << QString{} << label("Recorded writable scope", "Phạm vi ghi trong hồ sơ");
-                for (const auto &entry : scope)
-                    lines << entry.toString();
-            }
-            for (const auto &entry : context.value("repositories").toArray()) {
-                const auto repo = entry.toObject();
-                lines << QString{} << repo.value("id").toString();
-                field(label("Revision", "Revision"), repo.value("revision"));
-                field(label("Binding", "Liên kết"), repo.value("verification"));
-            }
-            lines << QString{};
-            field(label("Stop condition", "Điều kiện dừng"), context.value("stopCondition"));
         } else if (query == "TaskVerification") {
             const auto taskEnvelope = body.value("task").toObject();
             const auto task = taskEnvelope.value("result").toObject().value("task").toObject();
@@ -1010,7 +1015,7 @@ void Dashboard::receiveDetail(const QJsonObject &response, const QString &error)
             lines << section.value("id").toString() << textValue(value);
         }
     }
-    if (query == "TaskHandoff" || query == "TaskVerification") {
+    if (query == "TaskVerification") {
         lines << QString{};
         field(label("Preview observed at (UTC)", "Thời điểm đọc bản xem trước (UTC)"), response.value("observedUtc"));
     }
@@ -1058,13 +1063,11 @@ void Dashboard::updateChrome()
     heading_->setText(label(page.english, page.vietnamese));
     const auto key = pageKey();
     const bool showCore = key != "Settings" && hasConnection();
-    refresh_->setVisible(showCore);
+    refresh_->setVisible(showCore && key != "Progress");
     source_->setVisible(showCore);
-    status_->setVisible(showCore);
+    status_->setVisible(showCore && key != "Progress");
     inspectorToggle_->setText(inspectorHidden_ ? label("Show details", "Hiện chi tiết") : label("Hide details", "Ẩn chi tiết"));
-    taskOperations_->setText(label("Preview task action", "Xem trước thao tác"));
-    handoff_->setText(label("Agent handoff", "Bàn giao Agent"));
-    verification_->setText(label("Verification and evidence", "Kiểm chứng và bằng chứng"));
+    taskOperations_->setText(label("Verification and evidence", "Kiểm chứng và bằng chứng"));
     refresh_->setText(requestState_ == RequestState::loading ? label("Cancel refresh", "Hủy làm mới") : label("Refresh", "Làm mới"));
     refresh_->setToolTip(label("Refresh the current view (F5)", "Làm mới màn hình hiện tại (F5)"));
 
@@ -1082,7 +1085,10 @@ void Dashboard::updateChrome()
     }
     const auto source = connection_.fixture ? label("ISOLATED FIXTURE", "FIXTURE CÔ LẬP")
                                             : label("Committed Context · staged read-only", "Context đã commit · chỉ đọc");
-    source_->setText(source + "   /   " + (revision.isEmpty() ? QStringLiteral("—") : revision));
+    if (key == "Progress")
+        source_->setText(label("Working planning records", "Hồ sơ kế hoạch đang làm việc") + "   /   " + connection_.repository);
+    else
+        source_->setText(source + "   /   " + (revision.isEmpty() ? QStringLiteral("—") : revision));
     source_->setToolTip(connection_.repository + '\n' + revision);
     const auto date = QDateTime::fromString(reply.value("observedUtc").toString(), Qt::ISODateWithMs).toLocalTime();
     const auto time = date.isValid() ? date.toString("yyyy-MM-dd HH:mm:ss t") : reply.value("observedUtc").toString();
@@ -1224,6 +1230,10 @@ void Dashboard::applyAppearance()
         QHeaderView::section { background: @soft@; border: 0; padding: 8px; font-weight: 650; }
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }
+        QPlainTextEdit, QTabWidget::pane { background: @panel@; border: 1px solid @line@; border-radius: 7px; }
+        QPlainTextEdit { padding: 6px; selection-background-color: @selection@; selection-color: @ink@; }
+        QTabBar::tab { background: @soft@; border: 1px solid @line@; padding: 6px 12px; }
+        QTabBar::tab:selected { background: @selection@; border-color: @focus@; }
         QScrollBar:vertical { width: 11px; background: transparent; margin: 0; }
         QScrollBar::handle:vertical { background: @line@; min-height: 24px; border-radius: 5px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }

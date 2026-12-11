@@ -18,7 +18,7 @@ endif()
 set(CIRNET_DASHBOARD_QT_AVAILABLE ON CACHE INTERNAL "Qt Dashboard dependencies discovered")
 
 add_library(cirnet_dashboard STATIC
-    core_client.cpp dashboard.cpp dashboard_pages.cpp dashboard_settings.cpp)
+    core_client.cpp dashboard.cpp dashboard_pages.cpp dashboard_settings.cpp dashboard_workflow.cpp)
 target_sources(cirnet_dashboard PRIVATE dashboard_settings.h)
 target_include_directories(cirnet_dashboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cirnet_dashboard PUBLIC Qt6::Widgets)

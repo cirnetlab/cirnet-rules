@@ -125,6 +125,22 @@ try {
         $contracts.affectedComponents -ccontains 'cirnet-interface' -and $contracts.affectedComponents -ccontains 'cirnet-remote') 'Contract producers retain compatibility obligations for known direct consumers.'
     Assert-True ($contracts.requiredChecks.id -ccontains 'owner-review-required') 'Unpinned consumer relationships require owner review.'
 
+    Write-Fixture 'en/docs/development-management.md' "# Workflow guide`n"
+    Write-Fixture 'scripts/development-plan.ps1' "# Workflow entry point`n"
+    Invoke-FixtureGit @('add', '--', 'en/docs/development-management.md', 'scripts/development-plan.ps1')
+    Invoke-FixtureGit @('commit', '--quiet', '-m', 'Change testing workflow')
+    $toolkitCandidate = Invoke-FixtureGit @('rev-parse', 'HEAD')
+    foreach ($origin in @('cirnet-rules', 'cirnet-testing')) {
+        Invoke-FixtureGit @('remote', 'set-url', 'origin', "https://github.com/cirnetlab/$origin.git")
+        $toolkit = Get-CirnetQualityImpact -Repository $repo -Baseline $newCandidate -Candidate $toolkitCandidate
+        Assert-True ($toolkit.affectedComponents -ccontains 'cirnet-rules' -and
+            $toolkit.discovery.ownerGuides -ccontains 'en/docs/development-management.md' -and
+            $toolkit.requiredChecks.id -ccontains 'native-test' -and
+            $toolkit.requiredChecks.id -ccontains 'documentation' -and
+            $toolkit.unresolvedImpact.Count -eq 0) "The $origin origin lost the stable toolkit evidence scope and owner guidance."
+    }
+    $newCandidate = $toolkitCandidate
+
     Write-Fixture '.gitattributes' "src/calc.mjs filter=fixture-unavailable`n"
     Invoke-FixtureGit @('config', 'filter.fixture-unavailable.clean', 'cirnet-fixture-unavailable')
     try {

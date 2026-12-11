@@ -5,14 +5,19 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDialog>
 #include <QFile>
 #include <QFileDialog>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
+#include <QProcess>
 #include <QTextBrowser>
 #include <QPushButton>
 #include <QScreen>
@@ -41,6 +46,7 @@ private slots:
     void workspaceSettingsAndResize();
     void nativeSession();
     void nativeAppearance();
+    void independentWorkflow();
     void taskOperationPreviews();
 
 private:
@@ -121,6 +127,7 @@ void DashboardTest::navigationAndFiltering()
     auto *navigation = window.findChild<QListWidget *>("navigation");
     QVERIFY(navigation);
     QCOMPARE(navigation->count(), 12);
+    QCOMPARE(navigation->item(4)->text(), "Progress & Changelog");
     QCOMPARE(window.findChild<QLabel *>("heading")->text(), "Dashboard");
     auto *status = window.findChild<QLabel *>("availability");
     QTRY_VERIFY(status->text().contains("No records available"));
@@ -146,9 +153,7 @@ void DashboardTest::navigationAndFiltering()
     const auto url = QUrl::fromLocalFile(imagePath);
     QCOMPARE(detail->document()->resource(QTextDocument::ImageResource, url).value<QImage>().size(), QSize(1, 1));
     QVERIFY(window.findChild<QPushButton *>("taskOperations")->isVisible());
-    window.findChild<QAction *>("previewHandoff")->trigger();
-    QTRY_VERIFY(detail->toPlainText().contains("TaskHandoff selected task"));
-    window.findChild<QAction *>("previewVerification")->trigger();
+    window.findChild<QPushButton *>("taskOperations")->click();
     QTRY_VERIFY(detail->toPlainText().contains("TaskVerification selected task"));
 
     auto *refresh = window.findChild<QPushButton *>("refresh");
@@ -270,7 +275,7 @@ void DashboardTest::workspaceSettingsAndResize()
     auto *apply = window.findChild<QPushButton *>("settingsApply");
     repo->setText("https://invalid.example/");
     apply->click();
-    QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local Rules"));
+    QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local CIRNET Testing"));
     QVERIFY(!preferences.contains("repository"));
     repo->clear();
     for (const auto &name : {"workspaceRevision", "workspaceEngine", "workspacePowerShell", "workspaceProfile"})
@@ -352,11 +357,15 @@ void DashboardTest::nativeSession()
     auto *detail = window.findChild<QTextBrowser *>("detail");
     auto *filter = window.findChild<QLineEdit *>("filter");
     auto *documents = window.findChild<QListWidget *>("documents");
-    const QStringList expected{"Repositories", "Roadmap", "Tasks", "Agents", "Continuity", "Testing & Quality",
-                               "Benchmarks", "Reports & Evidence", "Rules & Skills", "Archive"};
+    const QStringList expected{"Repositories", "Roadmap & Plans", "Tasks", "Progress & Changelog", "Task Continuity", "Testing",
+                               "Benchmark", "Reports & Evidence", "Rules & Skills", "Archive"};
     for (int page = 1; page <= 10; ++page) {
         navigation->setCurrentRow(page);
         QCOMPARE(heading->text(), expected.at(page - 1));
+        if (page == 4) {
+            QTRY_VERIFY(window.findChild<QWidget *>("progressView"));
+            continue;
+        }
         QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed") && refresh->text() == "Refresh", 46000);
         if (page == 2) {
             if (auto *readRoadmap = action("Read the recorded roadmap")) {
@@ -489,13 +498,7 @@ void DashboardTest::taskOperationPreviews()
     QVERIFY(window.findChild<QPushButton *>("taskOperations")->isVisible());
 
     auto *details = window.findChild<QTextBrowser *>("detail");
-    window.findChild<QAction *>("previewHandoff")->trigger();
-    QTRY_VERIFY_WITH_TIMEOUT(details->toPlainText().contains("handoff-only")
-                             && details->toPlainText().contains("staged-read-only")
-                             && details->toPlainText().contains("NV-010")
-                             && details->toPlainText().contains("Execution requirements SHA-256"), 46000);
-    auto *verification = window.findChild<QAction *>("previewVerification");
-    verification->trigger();
+    window.findChild<QPushButton *>("taskOperations")->click();
     QTRY_VERIFY_WITH_TIMEOUT(details->toPlainText().contains("Selected task verification")
                              && details->toPlainText().contains("Owner acceptance")
                              && details->toPlainText().contains("Comparison baseline")
@@ -503,6 +506,190 @@ void DashboardTest::taskOperationPreviews()
     const auto capture = window.grab();
     QVERIFY(!capture.isNull());
     QVERIFY(capture.save(QDir(output).filePath("task-verification-preview.png")));
+}
+
+
+void DashboardTest::independentWorkflow()
+{
+    const auto workspace = qEnvironmentVariable("CIRNET_TESTING_DEMO_REPOSITORY");
+    if (workspace.isEmpty())
+        QSKIP("No isolated Windows workflow workspace selected.");
+    const auto output = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    const auto compiler = qEnvironmentVariable("CIRNET_TESTING_DEMO_RUSTC");
+    const auto shell = qEnvironmentVariable("CIRNET_DASHBOARD_SHELL");
+    const DashboardConnection connection{workspace, qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), shell, {}, false, false, true,
+        QDir(output).filePath("independent-runs")};
+    const auto snapshot = [&output](QWidget *widget, const QString &name) {
+        return widget->grab().save(QDir(output).filePath(name));
+    };
+    const auto answer = [](QMessageBox::StandardButton choice) {
+        QTimer::singleShot(0, [choice] {
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (dialog && dialog->button(choice))
+                dialog->button(choice)->click();
+        });
+    };
+    const auto cli = [&](const QString &action, const QJsonObject &request) -> QJsonObject {
+        QProcess task;
+        task.start(shell, {"-NoProfile", "-NonInteractive", "-File",
+            QDir(workspace).filePath("scripts/development-plan.ps1"),
+            "-Action", action, "-Repository", workspace, "-Isolated"});
+        if (!task.waitForStarted(5000))
+            return {};
+        task.write(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        task.closeWriteChannel();
+        if (!task.waitForFinished(30000) || task.exitCode())
+            return {};
+        return QJsonDocument::fromJson(task.readAllStandardOutput()).object().value("result").toObject();
+    };
+
+    QSettings settings(QDir(output).filePath("integrated-workflow.ini"), QSettings::IniFormat);
+    settings.setValue("autoRefresh", false);
+    settings.setValue("vietnamese", false);
+    settings.setValue("light", true);
+    settings.setValue("verificationRustc", compiler);
+    {
+        Dashboard window(connection, settings);
+        window.resize(1200, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QListWidget *>("navigation")->setCurrentRow(2);
+        auto *status = window.findChild<QLabel *>("availability");
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed"), 42000);
+        window.findChild<QPushButton *>("openWorkflow")->click();
+        auto *dialog = window.findChild<QDialog *>("planningDialog");
+        QVERIFY(dialog);
+        auto *save = dialog->findChild<QPushButton *>("planSave");
+        auto *statusLabel = dialog->findChild<QLabel *>("planStatus");
+        QTRY_VERIFY_WITH_TIMEOUT(save->isEnabled(), 30000);
+        dialog->findChild<QLineEdit *>("planId")->setText("verification-roadmap");
+        dialog->findChild<QLineEdit *>("planTitle")->setText("Independent verification rollout");
+        auto *state = dialog->findChild<QComboBox *>("planState");
+        state->setCurrentIndex(state->findData("approved"));
+        answer(QMessageBox::Save);
+        save->click();
+        QTRY_VERIFY_WITH_TIMEOUT(statusLabel->text().startsWith("Saved"), 30000);
+        QVERIFY(snapshot(dialog, "01-roadmap-edit.png"));
+        dialog->reject();
+        window.close();
+        QVERIFY(!window.isVisible());
+    }
+
+    const auto known = cli("List", {});
+    const auto milestone = QJsonObject{{"id", "local-qualification"}, {"kind", "milestone"}, {"title", "Local qualification"},
+        {"status", "approved"}, {"parentId", "verification-roadmap"}, {"order", 1}};
+    const auto savedMilestone = cli("Save", {{"basis", known.value("basis")}, {"confirmOwner", true}, {"record", milestone}});
+    QVERIFY(!savedMilestone.isEmpty());
+    const auto checkpoint = qEnvironmentVariable("CIRNET_TESTING_DEMO_TASK_KEY");
+    QVERIFY(!checkpoint.isEmpty());
+    const auto draft = QJsonObject{
+        {"id", "headless-verification"}, {"kind", "plan"}, {"title", "Verify the isolated management workflow"},
+        {"status", "approved"}, {"scope", "repository"}, {"repository", "cirnet-testing-demo"},
+        {"parentId", "local-qualification"}, {"checkpointKey", checkpoint},
+        {"revision", connection.revision}, {"paths", QJsonArray{"work"}},
+        {"requirements", QJsonArray{QJsonObject{{"id", "r-01"}, {"text", "Record the bounded implementation."}}}},
+        {"acceptanceCriteria", QJsonArray{QJsonObject{{"id", "a-01"}, {"text", "The resulting state is observed."},
+                                                       {"requirementIds", QJsonArray{"r-01"}}}}}
+    };
+    const auto saved = cli("Save", {{"basis", savedMilestone.value("basis")}, {"confirmOwner", true}, {"record", draft}});
+    QVERIFY(!saved.isEmpty());
+    const auto context = cli("Context", {{"id", "headless-verification"}});
+    QCOMPARE(context.value("approvedScope").toObject().value("revision").toString(), connection.revision);
+    QCOMPARE(context.value("record").toObject().value("checkpointKey").toString(), checkpoint);
+    const auto roadmap = cli("Context", {{"id", "verification-roadmap"}});
+    QCOMPARE(roadmap.value("approvedPlans").toArray().size(), 1);
+    const auto trackedPath = QDir(workspace).filePath("work/result.txt");
+    const QByteArray expected("headless implementation observed\n");
+    QFile implementation(trackedPath);
+    QVERIFY(implementation.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    QCOMPARE(implementation.write(expected), expected.size());
+    implementation.close();
+    QVERIFY(implementation.open(QIODevice::ReadOnly));
+    QCOMPARE(implementation.readAll(), expected);
+    implementation.close();
+    const auto digest = QString::fromLatin1(QCryptographicHash::hash(expected, QCryptographicHash::Sha256).toHex());
+    const auto progress = cli("RecordProgress", {{"id", "headless-verification"}, {"basis", context.value("basis")},
+        {"entry", QJsonObject{{"id", "headless-result"}, {"status", "verified"},
+            {"summary", "Headless implementation observed and verified"},
+            {"changes", QJsonArray{"work/result.txt"}}, {"blockers", QJsonArray{"Owner review pending"}},
+            {"checkpointKey", checkpoint}, {"repositoryRevision", connection.revision},
+            {"evidence", QJsonArray{QJsonObject{{"criterionId", "a-01"}, {"observation", "Readback matches the exact written bytes."},
+                {"result", "PASS"}, {"artifact", "work/result.txt"}, {"sha256", digest}}}}}}});
+    QCOMPARE(progress.value("progress").toArray().size(), 1);
+    Dashboard reopened(connection, settings);
+    reopened.resize(1200, 800);
+    reopened.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&reopened));
+    auto *navigation = reopened.findChild<QListWidget *>("navigation");
+    navigation->setCurrentRow(4);
+    const auto observedProgress = [&reopened] {
+        for (const auto *label : reopened.findChildren<QLabel *>())
+            if (label->isVisible() && label->text().contains("Headless implementation observed and verified"))
+                return true;
+        return false;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(observedProgress(), 30000);
+    QVERIFY(snapshot(&reopened, "02-headless-progress.png"));
+    for (const int index : {6, 7}) {
+        navigation->setCurrentRow(index);
+        auto *status = reopened.findChild<QLabel *>("availability");
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed"), 46000);
+        for (auto *open : reopened.findChildren<QPushButton *>("openWorkflow")) {
+            if (open->isVisible()) {
+                open->click();
+                break;
+            }
+        }
+        auto *dialog = reopened.findChild<QDialog *>("verificationDialog");
+        QVERIFY(dialog);
+        auto *preview = dialog->findChild<QPushButton *>("verificationPreview");
+        auto *run = dialog->findChild<QPushButton *>("verificationRun");
+        auto *result = dialog->findChild<QLabel *>("verificationStatus");
+        QTRY_VERIFY_WITH_TIMEOUT(preview->isEnabled(), 25000);
+        QVERIFY(!run->isEnabled());
+        preview->click();
+        QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
+        answer(QMessageBox::Yes);
+        run->click();
+        QTRY_VERIFY_WITH_TIMEOUT(result->text().startsWith("PASS") && !run->isEnabled(), 100000);
+        QVERIFY(snapshot(dialog, index == 6 ? "03-native-testing.png" : "04-software-benchmark.png"));
+        dialog->reject();
+        QTRY_VERIFY(!reopened.findChild<QDialog *>("verificationDialog"));
+    }
+    navigation->setCurrentRow(2);
+    QTRY_VERIFY_WITH_TIMEOUT(reopened.findChild<QLabel *>("availability")->text().startsWith("Observed"), 30000);
+    for (auto *open : reopened.findChildren<QPushButton *>("openWorkflow")) {
+        if (open->isVisible()) {
+            open->click();
+            break;
+        }
+    }
+    auto *editor = reopened.findChild<QDialog *>("planningDialog");
+    QVERIFY(editor);
+    auto *catalog = editor->findChild<QComboBox *>("planCatalog");
+    QTRY_VERIFY_WITH_TIMEOUT(catalog->findData("headless-verification") >= 0, 30000);
+    catalog->setCurrentIndex(catalog->findData("headless-verification"));
+    editor->findChild<QPushButton *>("planOpen")->click();
+    auto *planId = editor->findChild<QLineEdit *>("planId");
+    QTRY_COMPARE_WITH_TIMEOUT(planId->text(), "headless-verification", 30000);
+    editor->findChild<QLineEdit *>("planTitle")->setText("Reviewed independent verification plan");
+    editor->findChild<QLineEdit *>("planOrder")->setText("10");
+    answer(QMessageBox::Save);
+    editor->findChild<QPushButton *>("planSave")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(editor->findChild<QLabel *>("planStatus")->text().startsWith("Saved"), 30000);
+    const auto revised = cli("Read", {{"id", "headless-verification"}});
+    QCOMPARE(revised.value("history").toArray().size(), 1);
+    QCOMPARE(revised.value("progress").toArray().size(), 1);
+    const auto evidence = revised.value("progress").toArray().first().toObject().value("evidence").toArray();
+    QCOMPARE(evidence.first().toObject().value("sha256").toString(), digest);
+    QVERIFY(evidence.first().toObject().value("applicable").toBool());
+    QVERIFY(snapshot(editor, "05-plan-revision.png"));
+    editor->reject();
+
+    navigation->setCurrentRow(8);
+    QTRY_VERIFY_WITH_TIMEOUT(observedProgress(), 46000);
+    QVERIFY(snapshot(&reopened, "06-reports-and-evidence.png"));
 }
 
 QTEST_MAIN(DashboardTest)

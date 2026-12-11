@@ -90,7 +90,7 @@ pub(super) fn check_github_link(destination: &str) -> Result<(), String> {
         if !is_pinned(revision) && !file.contains('/') {
             if let Some(source) = source_of_same_name(Path::new(file)) {
                 return Err(format!(
-                    "removed Remote architecture path; use cirnet-rules/{source}"
+                    "removed Remote architecture path; use cirnet-testing/{source}"
                 ));
             }
         }
@@ -101,20 +101,14 @@ pub(super) fn check_github_link(destination: &str) -> Result<(), String> {
         if !is_pinned(revision) {
             if let Some(source) = source_of_same_name(Path::new(file)) {
                 return Err(format!(
-                    "archival architecture path; use cirnet-rules/{source}"
+                    "archival architecture path; use cirnet-testing/{source}"
                 ));
             }
         }
     }
-    let prefix = if host.eq_ignore_ascii_case("github.com") {
-        "cirnetlab/cirnet-rules/blob/"
-    } else if host.eq_ignore_ascii_case("raw.githubusercontent.com") {
-        "cirnetlab/cirnet-rules/"
-    } else {
-        return Ok(());
-    };
-    if let Some((_, suffix)) = path
-        .strip_prefix(prefix)
+    if let Some((_, suffix)) = ["cirnet-testing", "cirnet-rules"]
+        .into_iter()
+        .find_map(known_architecture_link)
         .and_then(|rest| rest.split_once("/docs/"))
     {
         if let Ok(target) = link_target(Path::new(""), &format!("docs/{suffix}")) {

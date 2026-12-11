@@ -10,7 +10,7 @@ $requirementPattern = '(?:^|/)(?:requirements|acceptance|criteria|coverage-mappi
 $contractPattern = '(?:^|/)(?:contracts?|schemas?|generated|bindings|sdk|openapi)(?:/|[-.])|(?:^|/)(?:release-set|contracts-version|public-sdk)[^/]*\.(?:json|toml)\z|\.(?:proto|fbs)\z'
 $fixtureUnitPattern = '^src/.+\.mjs\z|^tests/(?!docs\.test\.mjs\z).+\.mjs\z'
 $fixtureDocsPattern = '^docs/.+\.md\z|^tests/docs\.test\.mjs\z'
-$reviewedNativePattern = '^(?:management/task-engine-poc/|scripts/(?:quality|continuity|shared|execution|verification|benchmark)/|tests/(?:quality|continuity|execution|verification|benchmark)/)|^scripts/(?:task-quality|task-continuity|task-execution|verify-claim|report-claim)\.ps1\z'
+$reviewedNativePattern = '^(?:management/task-engine-poc/|scripts/(?:quality|continuity|shared|execution|verification|benchmark|management)/|tests/(?:quality|continuity|execution|verification|benchmark|management)/)|^scripts/(?:task-quality|task-continuity|task-execution|verify-claim|report-claim|development-plan|run-verification)\.ps1\z'
 $ownerGuides = @{
     'cirnet-rules' = @('en/docs/development-management.md', 'en/docs/distribution.md', 'en/rules/testing.md')
     'cirnet-contracts' = @('docs/en/verification.md', 'docs/en/api/compatibility.md')
@@ -116,7 +116,10 @@ function Get-ImpactOwner($Repository) {
     if ($origins.Count -eq 1) {
         if ($origins[0] -cmatch '\Ahttps://fixture\.invalid/[a-z0-9][a-z0-9-]*\z') { return 'fixture' }
         if ($origins[0] -match '\A(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)cirnetlab/(cirnet-[a-z0-9-]+)(?:\.git)?\z') {
-            return $Matches[1].ToLowerInvariant()
+            $owner = $Matches[1].ToLowerInvariant()
+            # Preserve the owner ID used by evidence and coverage mappings before the rename.
+            if ($owner -ceq 'cirnet-testing') { return 'cirnet-rules' }
+            return $owner
         }
     }
     'unclassified-repository'
@@ -279,7 +282,7 @@ function Get-CirnetQualityImpact {
                 }
                 $reasons[$docCheck] = 'A documentation input changed.'
             } elseif ($owner -ceq 'cirnet-rules' -and $path -cmatch $reviewedNativePattern) {
-                $reasons[$nativeCheck] = 'A CIRNET Rules management implementation or its test inputs changed.'
+                $reasons[$nativeCheck] = 'A CIRNET Testing management implementation or its test inputs changed.'
             } else {
                 $unresolved[$path] = if ($path -match $requirementPattern) {
                     'Approved requirements or verification instructions changed. Resolve criterion coverage with the owner.'

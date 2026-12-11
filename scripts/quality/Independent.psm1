@@ -1,0 +1,660 @@
+#requires -Version 7.2
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+Import-Module (Join-Path $PSScriptRoot '../shared/Bundle.psm1')
+Import-Module (Join-Path $PSScriptRoot '../shared/ControlledProcess.psm1')
+Import-Module (Join-Path $PSScriptRoot '../continuity/Checkpoint.psm1')
+Import-Module (Join-Path $PSScriptRoot '../continuity/Repository.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Adapters.psm1')
+
+$script:encoding = [Text.UTF8Encoding]::new($false, $true)
+$script:sourcePaths = @(
+    'hooks/architecture.rs', 'hooks/changelog.rs', 'hooks/check_docs.rs', 'hooks/context.rs',
+    'hooks/document_hygiene.rs', 'hooks/markdown.rs', 'hooks/sha256.rs', 'tests/check_docs.rs'
+)
+$script:checks = [ordered]@{
+    'rust-test' = @{ label = 'Rust documentation checker regression suite'; kind = 'test' }
+    'rust-benchmark' = @{ label = 'Rust documentation checker read-only scan'; kind = 'software-benchmark' }
+}
+$script:prerequisites = @(
+    'Exact local Git commit with the documentation checker Rust sources and regression suite'
+    'Owner-reviewed local Rust compiler and host linker (MSVC toolchain on Windows)'
+    'Writable verification storage outside Git worktrees'
+)
+$script:environmentNames = @('SystemRoot', 'SystemDrive', 'ComSpec', 'WINDIR', 'PATH', 'LIB', 'LIBPATH', 'INCLUDE',
+    'WindowsSdkDir', 'WindowsSDKVersion', 'VCINSTALLDIR', 'VCToolsInstallDir')
+$script:requestKeys = @{
+    Discover = @(); Preview = @('checkId'); Run = @('checkId', 'fingerprint', 'authorized', 'runId')
+    Status = @('runId'); Cancel = @('runId'); History = @(); Export = @('runId')
+    Compare = @('runId', 'baselineRunId')
+}
+$script:logLimit = 256KB
+$script:reportLimit = 256KB
+$script:sampleCount = 5
+$script:workload = 'valid_tree_is_read_only'
+$script:windowsSuffix = if ($IsWindows) { '.exe' } else { '' }
+
+function New-VerificationResponse([string]$Status, $Result, [string]$Reason) {
+    $response = [ordered]@{ schemaVersion = 1; status = $Status; result = $Result }
+    if ($Reason) { $response.reason = $Reason }
+    $response
+}
+
+function Read-VerificationRequest([string]$Action, [string]$Path) {
+    if ($Action -cnotin $script:requestKeys.Keys) { throw 'Unknown verification action.' }
+    $limit = 16KB
+    if ($Path) {
+        $bytes = Read-ContinuityBytes (Resolve-CirnetRoot -Path $Path) $limit
+    }
+    elseif ([Console]::IsInputRedirected) {
+        $stream = [Console]::OpenStandardInput()
+        $buffer = [byte[]]::new(4096)
+        $data = [IO.MemoryStream]::new()
+        try {
+            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                if ($data.Length + $read -gt $limit) { throw 'Verification request exceeds 16 KiB.' }
+                $data.Write($buffer, 0, $read)
+            }
+            $bytes = $data.ToArray()
+        }
+        finally { $data.Dispose() }
+    }
+    else { $bytes = [byte[]]::new(0) }
+
+    $request = if ($bytes.Length) { ConvertFrom-ContinuityJson $bytes -UniqueProperties } else { @{} }
+    if ($request -isnot [Collections.IDictionary] -or $request.Count -ne $script:requestKeys[$Action].Count -or
+        @($request.Keys | Where-Object { $_ -cnotin $script:requestKeys[$Action] }).Count) {
+        throw 'The verification request has missing or unsupported fields.'
+    }
+    foreach ($key in @('runId', 'baselineRunId')) {
+        if ($request.Contains($key) -and ($request[$key] -isnot [string] -or $request[$key] -cnotmatch '^[a-f0-9]{32}\z')) {
+            throw 'A verification run ID must be 32 lowercase hexadecimal digits.'
+        }
+    }
+    if ($request.Contains('checkId') -and ($request.checkId -isnot [string] -or $request.checkId -cnotin $script:checks.Keys)) {
+        throw 'Select a supported native software check.'
+    }
+    $request
+}
+
+function Get-VerificationCompiler([string]$Engine) {
+    if (!$Engine) { throw 'Select an owner-reviewed Rust compiler. Run rustup which rustc to locate an installed toolchain.' }
+    $path = Resolve-CirnetRoot -Path $Engine
+    if (![IO.File]::Exists($path) -or [IO.Path]::GetFileName($path) -cne "rustc$script:windowsSuffix") {
+        throw 'Select an existing local rustc executable.'
+    }
+    if ($IsWindows -and $path -match '^[\\/]{2}') { throw 'The Rust compiler must be on local storage.' }
+    $compiler = [ordered]@{ path = $path; sha256 = Get-CirnetHash -Path $path; linker = $null; host = $null }
+    if ($IsWindows) {
+        $arch = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+            'X64' { 'x86_64' }
+            'Arm64' { 'aarch64' }
+            'X86' { 'i686' }
+            default { throw 'The local Windows architecture has no supported Rust toolchain.' }
+        }
+        $compiler.host = "$arch-pc-windows-msvc"
+        $toolchain = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($path))
+        $linker = Resolve-CirnetPath -Root $toolchain -Relative "lib/rustlib/$($compiler.host)/bin/rust-lld.exe"
+        if (![IO.File]::Exists($linker)) {
+            throw 'Select the Rust MSVC compiler executable from an installed toolchain with bundled rust-lld. Run rustup which rustc to locate it.'
+        }
+        $compiler.linker = [ordered]@{ path = $linker; sha256 = Get-CirnetHash -Path $linker }
+    }
+    $compiler
+}
+
+function Get-VerificationSnapshot($Repository, [string]$Revision) {
+    if ($Revision -cnotmatch '^[a-f0-9]{40}\z') { throw 'Select an exact 40-digit lowercase Git commit.' }
+    $object = Invoke-ContinuityGit $Repository.root @('rev-parse', '--verify', "$Revision^{commit}")
+    if ($object.Text.TrimEnd([char[]]@(13, 10)) -cne $Revision) { throw 'The selected revision is not a local commit.' }
+    $tree = Invoke-ContinuityGit $Repository.root (@('ls-tree', '-l', '-z', $Revision, '--') + $script:sourcePaths)
+    $entries = [ordered]@{}
+    foreach ($record in (Get-GitRecords $tree)) {
+        $match = [regex]::Match($record, '^100(?:644|755) blob (?<object>[a-f0-9]{40}) +(?<size>[0-9]{1,10})\t(?<path>[^\r\n]+)\z')
+        if (!$match.Success -or $match.Groups['path'].Value -cnotin $script:sourcePaths) {
+            throw 'The selected revision contains an unsupported source entry for this check.'
+        }
+        $size = [long]$match.Groups['size'].Value
+        if ($size -lt 1 -or $size -gt 1MB) { throw 'A verification source blob exceeds its allocated size.' }
+        $entries.Add($match.Groups['path'].Value, [ordered]@{ gitObject = $match.Groups['object'].Value; size = [int]$size })
+    }
+    if ($entries.Count -ne $script:sourcePaths.Count) { throw 'The selected revision is missing a required documentation-checker source.' }
+    $batch = (@($entries.Values | ForEach-Object { $_.gitObject }) -join [char]10) + [char]10
+    $payload = (Invoke-ContinuityGit $Repository.root @('cat-file', '--batch') -StandardInput $batch -RawOutput).Bytes
+    $offset = 0
+    foreach ($entry in $entries.Values) {
+        $header = [Text.Encoding]::ASCII.GetBytes("$($entry.gitObject) blob $($entry.size)" + [char]10)
+        $start = $offset + $header.Length
+        $end = $start + $entry.size
+        if ($end -ge $payload.Length -or $payload[$end] -ne 10 -or
+            [Text.Encoding]::ASCII.GetString($payload, $offset, $header.Length) -cne [Text.Encoding]::ASCII.GetString($header)) {
+            throw 'Invalid Git blob stream for the selected revision.'
+        }
+        $bytes = [byte[]]::new($entry.size)
+        [Array]::Copy($payload, $start, $bytes, 0, $entry.size)
+        $entry.bytes = $bytes
+        $entry.sha256 = Get-CirnetPayloadHash -Bytes $bytes
+        $offset = $end + 1
+    }
+    if ($offset -ne $payload.Length) { throw 'Unexpected data in the Git blob stream.' }
+    $entries
+}
+
+function Get-VerificationEnvironment([string]$Repository) {
+    $environment = [ordered]@{ LANG = 'C'; LC_ALL = 'C'; TERM = 'dumb'; RUSTUP_AUTO_INSTALL = '0'; CARGO_NET_OFFLINE = 'true' }
+    foreach ($name in $script:environmentNames) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (!$value) { continue }
+        if ($name -in @('PATH', 'LIB', 'LIBPATH', 'INCLUDE')) {
+            $value = (@($value.Split([IO.Path]::PathSeparator) | Where-Object {
+                [IO.Path]::IsPathFullyQualified($_) -and !(Test-ContinuityInside $Repository ([IO.Path]::GetFullPath($_)))
+            }) -join [IO.Path]::PathSeparator)
+        }
+        if ($value) { $environment[$name] = $value }
+    }
+    $environment
+}
+
+function New-VerificationPlan($Repository, [string]$Revision, $Compiler, $Sources, [string]$Check, $Environment, [string]$Storage) {
+    $benchmark = $Check -ceq 'rust-benchmark'
+    $checker = "check-docs$script:windowsSuffix"
+    $tests = "verification-tests$script:windowsSuffix"
+    $compile = @('--edition=2021', '--color=never', '-C', 'opt-level=2')
+    # The bundled MSVC-compatible linker completes within the compiler lifetime.
+    if ($Compiler.linker) {
+        $compile += @('-C', "linker=$($Compiler.linker.path)", '-C', 'linker-flavor=lld-link', '-C', 'link-arg=/DEBUG:NONE')
+    }
+    $program = "<run-directory>/$tests"
+    $testArguments = @('--color', 'never', '--test-threads', '1')
+    if ($benchmark) { $testArguments += @('--exact', $script:workload) }
+    $commands = @(
+        [ordered]@{ id = 'compiler-version'; executable = $Compiler.path; arguments = @('--version', '--verbose'); repetitions = 1; timeoutSeconds = 10 }
+        [ordered]@{ id = 'build-checker'; executable = $Compiler.path; arguments = $compile + @('hooks/check_docs.rs', '-o', $checker); repetitions = 1; timeoutSeconds = 120 }
+        [ordered]@{ id = 'build-tests'; executable = $Compiler.path; arguments = $compile + @('--test', 'tests/check_docs.rs', '-o', $tests); repetitions = 1; timeoutSeconds = 120 }
+        [ordered]@{ id = 'run-tests'; executable = $program; arguments = $testArguments; repetitions = ($benchmark ? ($script:sampleCount + 1) : 1); timeoutSeconds = ($benchmark ? 30 : 120) }
+    )
+    $sourceDigests = [ordered]@{}
+    foreach ($name in $script:sourcePaths) {
+        $sourceDigests[$name] = [ordered]@{ gitObject = $Sources[$name].gitObject; sha256 = $Sources[$name].sha256 }
+    }
+    $runner = [ordered]@{
+        backend = Get-CirnetHash -Path $PSCommandPath
+        containment = Get-CirnetHash -Path (Join-Path $PSScriptRoot '../shared/ControlledProcess.cs')
+        containmentModule = Get-CirnetHash -Path (Join-Path $PSScriptRoot '../shared/ControlledProcess.psm1')
+        linuxWorker = Get-CirnetHash -Path (Join-Path $PSScriptRoot '../shared/controlled-process-linux.ps1')
+    }
+    $plan = [ordered]@{
+        checkId = $Check; repository = $Repository.root; revision = $Revision
+        sourceMode = 'committed-source'; workingDirectory = '<run-directory>'; storageRoot = $Storage
+        compiler = $Compiler; sources = $sourceDigests; commands = $commands; prerequisites = $script:prerequisites
+        scope = 'Run the documentation checker and tests from the selected Git revision in isolated local scratch using the listed commands.'
+        environmentSha256 = Get-ContinuityValueHash $Environment
+        runner = $runner
+        benchmark = if ($benchmark) {
+            [ordered]@{
+                workload = $script:workload; warmupCount = 1; sampleCount = $script:sampleCount
+                unit = 'ms'; methodology = 'Wall-clock process launch, read-only scan test and containment completion. Compilation and warmup are excluded.'
+            }
+        }
+    }
+    $plan.fingerprint = Get-ContinuityValueHash $plan
+    $plan
+}
+
+function Get-VerificationStorage([string]$Root) {
+    if (!$Root) {
+        $base = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+        if (!$base) { $base = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)) '.local/share' }
+        if ([IO.Directory]::Exists($base)) { $base = (Get-Item -LiteralPath $base).FullName }
+        $Root = Join-Path $base 'CIRNET/verification/v1'
+    }
+    $storage = Resolve-CirnetRoot -Path $Root
+    if ($IsWindows -and $storage -match '^[\\/]{2}') { throw 'Verification storage must be local.' }
+    for ($parent = $storage; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+        if (Test-Path -LiteralPath (Join-Path $parent '.git')) { throw 'Verification storage must be outside Git worktrees.' }
+    }
+    $storage
+}
+
+function Write-VerificationJson([string]$Path, $Value, [switch]$Replace) {
+    $temporary = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        Write-ContinuityNewFile $temporary (ConvertTo-ContinuityBytes $Value)
+        [IO.File]::Move($temporary, $Path, $Replace.IsPresent)
+    }
+    finally { [IO.File]::Delete($temporary) }
+}
+
+function Read-VerificationRecord([string]$Storage, [string]$RunId, [string]$Name, [string]$Repository) {
+    $path = Resolve-CirnetPath -Root $Storage -Relative "$RunId/$Name"
+    if (![IO.File]::Exists($path)) { return }
+    $record = ConvertFrom-ContinuityJson (Read-ContinuityBytes $path $script:reportLimit) -UniqueProperties
+    if ($record['schemaVersion'] -ne 1 -or $record['repository'] -cne $Repository -or $record['runId'] -cne $RunId) {
+        throw 'The verification record does not belong to the selected repository and run.'
+    }
+    $record
+}
+
+function Get-VerificationHistory([string]$Storage, [string]$Repository) {
+    if (![IO.Directory]::Exists($Storage)) { return }
+    $directories = [IO.DirectoryInfo]::new($Storage).EnumerateDirectories() | Where-Object {
+        $_.Name -cmatch '^[a-f0-9]{32}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    } | Sort-Object LastWriteTimeUtc -Descending
+    $count = 0
+    foreach ($item in $directories) {
+        $path = Resolve-CirnetPath -Root $Storage -Relative "$($item.Name)/report.json"
+        if (![IO.File]::Exists($path)) { continue }
+        try { $report = Read-VerificationRecord $Storage $item.Name 'report.json' $Repository }
+        catch { continue }
+        [ordered]@{
+            runId = $report.runId; checkId = $report.checkId; repository = $report.repository; revision = $report.revision
+            status = $report.status; state = $report.state; completedAt = $report.completedAt; reportPath = $report.reportPath
+            benchmark = $report.benchmark; counts = $report.counts
+        }
+        if (++$count -ge 30) { break }
+    }
+}
+
+function Enter-VerificationPublicationLock([string]$Directory) {
+    $path = Resolve-CirnetPath -Root $Directory -Relative 'run.lock'
+    $timeout = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+        catch [IO.IOException] {
+            if ($timeout.Elapsed.TotalMilliseconds -ge 2000) { throw 'The run publication lock is unavailable.' }
+            Start-Sleep -Milliseconds 30
+        }
+    }
+}
+
+function Get-VerificationRunState([string]$Storage, [string]$RunId, [string]$Repository, [switch]$Cancel) {
+    $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
+    if ($report) { return New-VerificationResponse $report.status $report $report.reason }
+    $active = Read-VerificationRecord $Storage $RunId 'status.json' $Repository
+    if (!$active) { throw 'No operation with this run ID was found.' }
+    try {
+        $owner = [Diagnostics.Process]::GetProcessById([int]$active.ownerPid)
+        try { $running = !$owner.HasExited -and $owner.StartTime.ToUniversalTime().Ticks -eq $active.ownerStartTicks }
+        finally { $owner.Dispose() }
+    }
+    catch { $running = $false }
+    if (!$running) {
+        $active.state = 'Interrupted'
+        return New-VerificationResponse 'BLOCKED' $active 'The verification host exited before recording confirmed results.'
+    }
+    $marker = Resolve-CirnetPath -Root $Storage -Relative "$RunId/cancel.requested"
+    if ($Cancel) {
+        $lock = Enter-VerificationPublicationLock ([IO.Path]::GetDirectoryName($marker))
+        try {
+            $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
+            if ($report) { return New-VerificationResponse $report.status $report $report.reason }
+            if (![IO.File]::Exists($marker)) { Write-ContinuityNewFile $marker ([byte[]]::new(0)) }
+            $active.state = 'Cancelling'
+            return New-VerificationResponse 'NOT_RUN' $active
+        }
+        finally { $lock.Dispose() }
+    }
+    if ([IO.File]::Exists($marker)) { $active.state = 'Cancelling' }
+    $report = Read-VerificationRecord $Storage $RunId 'report.json' $Repository
+    if ($report) { return New-VerificationResponse $report.status $report $report.reason }
+    New-VerificationResponse 'NOT_RUN' $active
+}
+
+function New-VerificationCancellation([string]$Marker) {
+    # The polling callback runs without a PowerShell runspace while the process is contained.
+    if (!$('Cirnet.Verification.CancellationFile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+
+namespace Cirnet.Verification
+{
+    public sealed class CancellationFile : IDisposable
+    {
+        private readonly CancellationTokenSource source = new CancellationTokenSource();
+        private readonly Timer timer;
+        public CancellationToken Token => source.Token;
+
+        public CancellationFile(string marker)
+        {
+            timer = new Timer(_ => {
+                if (File.Exists(marker)) source.Cancel();
+            }, null, 0, 40);
+        }
+
+        public void Dispose()
+        {
+            using (var stopped = new ManualResetEvent(false))
+                if (timer.Dispose(stopped)) stopped.WaitOne();
+            source.Dispose();
+        }
+    }
+}
+'@
+    }
+    [Cirnet.Verification.CancellationFile]::new($Marker)
+}
+
+function Save-VerificationStream([string]$RunDirectory, [string]$Name, [byte[]]$Bytes, [bool]$Overflow) {
+    if ($null -eq $Bytes) { return @{ path = $null; sha256 = $null; bytes = 0; overflow = $Overflow; excerpt = '' } }
+    $path = Join-Path $RunDirectory $Name
+    Write-ContinuityNewFile $path $Bytes
+    [ordered]@{
+        path = $path; sha256 = Get-CirnetPayloadHash -Bytes $Bytes; bytes = $Bytes.Length
+        overflow = $Overflow; excerpt = [Text.Encoding]::UTF8.GetString($Bytes, 0, [Math]::Min(2048, $Bytes.Length))
+    }
+}
+
+function Invoke-VerificationCommand($Command, [string]$Work, [string]$RunDirectory, $Environment,
+    [Threading.CancellationToken]$CancellationToken, [string]$LogName) {
+    $executable = $Command.executable
+    if ($executable.StartsWith('<run-directory>/')) {
+        $executable = Join-Path $Work $executable.Substring('<run-directory>/'.Length)
+    }
+    $info = [Diagnostics.ProcessStartInfo]::new($executable)
+    $info.WorkingDirectory = $Work
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.Environment.Clear()
+    foreach ($entry in $Environment.GetEnumerator()) { $info.Environment[$entry.Key] = $entry.Value }
+    $info.Environment['CARGO_MANIFEST_DIR'] = $Work
+    $info.Environment['CARGO_BIN_EXE_check-docs'] = Join-Path $Work "check-docs$script:windowsSuffix"
+    $info.Environment['TMPDIR'] = $Work
+    $info.Environment['TEMP'] = $Work
+    $info.Environment['TMP'] = $Work
+    foreach ($argument in $Command.arguments) { $info.ArgumentList.Add($argument) }
+    $limits = @{
+        TimeoutSeconds = $Command.timeoutSeconds; StdoutLimit = $script:logLimit
+        StderrLimit = $script:logLimit; CancellationToken = $CancellationToken
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $process = Invoke-CirnetControlledProcess -Info $info @limits
+    $clock.Stop()
+    $code = if ($process.State -eq 'Finished') { $process.ExitCode }
+    $stdout = $stderr = $null
+    $logs = [ordered]@{
+        id = $LogName; state = [string]$process.State; exitCode = $code
+        durationMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 3)
+        stdout = $null; stderr = $null
+    }
+    if ($process.State -eq 'Finished') {
+        $stdout = $process.Stdout
+        $stderr = $process.Stderr
+        $logs.stdout = Save-VerificationStream $RunDirectory "$LogName.stdout.log" $stdout $process.StdoutOverflow
+        $logs.stderr = Save-VerificationStream $RunDirectory "$LogName.stderr.log" $stderr $process.StderrOverflow
+    }
+    [ordered]@{ logs = $logs; stdout = $stdout }
+}
+
+function Get-VerificationMeasurement($Plan, [string]$Version, [double[]]$Samples) {
+    $method = $Plan.benchmark
+    $sort = @($Samples | Sort-Object)
+    $stats = $Samples | Measure-Object -Average
+    $compatible = Get-ContinuityValueHash ([ordered]@{
+        methodology = $method; commands = $Plan.commands; compiler = $Plan.compiler; compilerVersion = $Version
+        fixture = $Plan.sources['tests/check_docs.rs'].sha256; environment = $Plan.environmentSha256; runner = $Plan.runner
+        os = [Runtime.InteropServices.RuntimeInformation]::OSDescription
+        architecture = [string][Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+        machine = [Environment]::MachineName
+    })
+    [ordered]@{
+        workload = $method.workload; methodology = $method.methodology; unit = $method.unit
+        warmupCount = $method.warmupCount; sampleCount = $Samples.Length; samplesMs = $Samples
+        minMs = $sort[0]; medianMs = $sort[[int][Math]::Floor($Samples.Length / 2)]; maxMs = $sort[-1]
+        meanMs = [Math]::Round($stats.Average, 3); measurementStatus = 'MEASURED'; compatibilityKey = $compatible
+    }
+}
+
+function Get-VerificationComparison($Baseline, $Candidate) {
+    if (!$Baseline -or !$Candidate -or !$Baseline.benchmark -or !$Candidate.benchmark -or
+        $Baseline.status -ne 'PASS' -or $Candidate.status -ne 'PASS' -or
+        $Baseline.benchmark.measurementStatus -ne 'MEASURED' -or $Candidate.benchmark.measurementStatus -ne 'MEASURED' -or
+        $Baseline.benchmark.compatibilityKey -cne $Candidate.benchmark.compatibilityKey) {
+        throw 'Comparison requires two successful measurements of the same workload, compiler, machine and methodology.'
+    }
+    $baselineMs = [double]$Baseline.benchmark.medianMs
+    $candidateMs = [double]$Candidate.benchmark.medianMs
+    if ($baselineMs -le 0 -or $candidateMs -le 0) { throw 'The benchmark reports have invalid median durations.' }
+    [ordered]@{
+        compatible = $true; unit = 'ms'; baselineRunId = $Baseline.runId; runId = $Candidate.runId
+        baselineRevision = $Baseline.revision; revision = $Candidate.revision
+        baselineMedianMs = $baselineMs; medianMs = $candidateMs
+        deltaMs = [Math]::Round($candidateMs - $baselineMs, 3)
+        changePercent = [Math]::Round((($candidateMs / $baselineMs) - 1) * 100, 2)
+    }
+}
+
+function Set-VerificationResult($Report, [string]$Status, [string]$State, [string]$Reason) {
+    $Report.status = $Status
+    $Report.state = $State
+    $Report.reason = $Reason
+}
+
+function Invoke-VerificationPlan($Plan, $Sources, $Environment, [string]$Storage, [string]$RunId) {
+    [void][IO.Directory]::CreateDirectory($Storage)
+    $directory = Resolve-CirnetPath -Root $Storage -Relative $RunId
+    if ([IO.Directory]::Exists($directory)) { throw 'This verification run ID already belongs to another operation.' }
+    [void][IO.Directory]::CreateDirectory($directory)
+    try { Write-ContinuityNewFile (Join-Path $directory 'run.lock') ([byte[]]::new(0)) }
+    catch [IO.IOException] { throw 'This verification run ID already belongs to another operation.' }
+
+    $started = [datetime]::UtcNow
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    try {
+        $active = [ordered]@{
+            schemaVersion = 1; status = 'NOT_RUN'; state = 'Running'; runId = $RunId; checkId = $Plan.checkId
+            repository = $Plan.repository; revision = $Plan.revision; startedAt = $started.ToString('o')
+            ownerPid = $self.Id; ownerStartTicks = $self.StartTime.ToUniversalTime().Ticks
+            step = 'prepare'; completedSteps = 0; totalSteps = 3 + $Plan.commands[-1].repetitions
+        }
+    }
+    finally { $self.Dispose() }
+
+    $report = [ordered]@{
+        schemaVersion = 1; runId = $RunId; checkId = $Plan.checkId; repository = $Plan.repository; revision = $Plan.revision
+        status = 'BLOCKED'; state = 'Interrupted'; reason = 'The operation did not complete.'
+        startedAt = $active.startedAt; completedAt = $null; durationMs = $null
+        provenance = $Plan; compilerVersion = $null; counts = $null; benchmark = $null
+        steps = [Collections.Generic.List[object]]::new(); reportPath = Join-Path $directory 'report.json'
+    }
+    $statusPath = Join-Path $directory 'status.json'
+    $marker = Join-Path $directory 'cancel.requested'
+    $work = Join-Path $directory 'work'
+    $cancellation = $null
+    Write-VerificationJson $statusPath $active
+    try {
+        $cancellation = New-VerificationCancellation $marker
+        $null = Resolve-CirnetPath -Root $directory -Relative 'work'
+        [void][IO.Directory]::CreateDirectory($work)
+        foreach ($name in $script:sourcePaths) {
+            $target = Resolve-CirnetPath -Root $work -Relative $name
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            Write-ContinuityNewFile $target $Sources[$name].bytes
+        }
+        $samples = [Collections.Generic.List[double]]::new()
+        $completed = $true
+        :commands foreach ($command in $Plan.commands) {
+            for ($index = 0; $index -lt $command.repetitions; $index++) {
+                if ([IO.File]::Exists($marker) -or $cancellation.Token.IsCancellationRequested) {
+                    Set-VerificationResult $report 'CANCELLED' 'Cancelled' 'Cancellation was requested.'
+                    $completed = $false
+                    break commands
+                }
+                $active.step = $command.id
+                Write-VerificationJson $statusPath $active -Replace
+                if ($command.executable -ceq $Plan.compiler.path -and
+                    (Get-CirnetHash -Path $Plan.compiler.path) -cne $Plan.compiler.sha256) {
+                    throw 'The selected compiler changed after authorization.'
+                }
+                if ($command.id -cin @('build-checker', 'build-tests') -and $Plan.compiler.linker -and
+                    (Get-CirnetHash -Path $Plan.compiler.linker.path) -cne $Plan.compiler.linker.sha256) {
+                    throw 'The selected linker changed after authorization.'
+                }
+                $name = $command.id
+                if ($command.repetitions -gt 1) { $name += "-$index" }
+                $outcome = Invoke-VerificationCommand $command $work $directory $Environment $cancellation.Token $name
+                $step = $outcome.logs
+                $report.steps.Add($step)
+                $active.completedSteps++
+                if ($step.state -ne 'Finished') {
+                    $status = if ($step.state -eq 'Cancelled') { 'CANCELLED' } else { 'BLOCKED' }
+                    Set-VerificationResult $report $status $step.state "The $name step ended with process state $($step.state)."
+                    $completed = $false
+                    break commands
+                }
+                if ($step.stdout.overflow -or $step.stderr.overflow) {
+                    Set-VerificationResult $report 'BLOCKED' 'OutputIncomplete' "The $name step exceeded its log capture limit."
+                    $completed = $false
+                    break commands
+                }
+                if ($command.id -ceq 'compiler-version') {
+                    $version = $script:encoding.GetString($outcome.stdout).Trim()
+                    if ($step.exitCode -ne 0 -or $version -cnotmatch '\Arustc 1\.\d+\.\d+\b' -or $version.Length -gt 4096) {
+                        Set-VerificationResult $report 'BLOCKED' 'Unavailable' 'The selected compiler did not report its Rust toolchain identity.'
+                        $completed = $false
+                        break commands
+                    }
+                    if ($Plan.compiler.host -and $version -cnotmatch ('(?m)^host: ' + [regex]::Escape($Plan.compiler.host) + '\s*$')) {
+                        Set-VerificationResult $report 'BLOCKED' 'Unavailable' 'Select an installed Rust MSVC toolchain for this Windows check.'
+                        $completed = $false
+                        break commands
+                    }
+                    $report.compilerVersion = $version.Replace([string][char]13, '')
+                }
+                elseif ($command.id -ceq 'run-tests') {
+                    try { $test = ConvertFrom-CirnetQualityResult -Tool 'cargo-test' -Bytes $outcome.stdout }
+                    catch { $test = $null }
+                    if ($test) { $report.counts = $test.counts }
+                    if ($step.exitCode -ne 0 -or ($test -and $test.technicalVerdict -eq 'FAIL')) {
+                        Set-VerificationResult $report 'FAIL' 'Finished' 'The native Rust test process reported a failure. See its captured diagnostics.'
+                        $completed = $false
+                        break commands
+                    }
+                    if (!$test -or $test.technicalVerdict -ne 'PASS' -or ($Plan.benchmark -and $test.counts.passed -ne 1)) {
+                        Set-VerificationResult $report 'NOT_RUN' 'Finished' 'The requested test workload did not produce a completed passing test.'
+                        $completed = $false
+                        break commands
+                    }
+                    if ($Plan.benchmark -and $index -gt 0) { $samples.Add($step.durationMs) }
+                }
+                elseif ($step.exitCode -ne 0) {
+                    $missingLinker = $step.stderr.excerpt -match 'linker .+ not found|linker .+ was not found'
+                    $status = if ($missingLinker) { 'BLOCKED' } else { 'FAIL' }
+                    $state = if ($missingLinker) { 'Unavailable' } else { 'Finished' }
+                    Set-VerificationResult $report $status $state "The $name step exited with code $($step.exitCode). See its captured diagnostics."
+                    $completed = $false
+                    break commands
+                }
+            }
+        }
+        if ($completed) {
+            if ([IO.File]::Exists($marker) -or $cancellation.Token.IsCancellationRequested) {
+                Set-VerificationResult $report 'CANCELLED' 'Cancelled' 'Cancellation was requested before result publication.'
+            }
+            else {
+                if ($Plan.benchmark) { $report.benchmark = Get-VerificationMeasurement $Plan $report.compilerVersion ($samples.ToArray()) }
+                Set-VerificationResult $report 'PASS' 'Finished' ''
+            }
+        }
+    }
+    catch {
+        Set-VerificationResult $report 'BLOCKED' 'Interrupted' $_.Exception.Message
+    }
+    finally {
+        if ($cancellation) { $cancellation.Dispose() }
+        if ([IO.Directory]::Exists($work) -and $report.state -ne 'CleanupUnconfirmed') {
+            try {
+                $scratch = Resolve-CirnetPath -Root $directory -Relative 'work'
+                Remove-Item -LiteralPath $scratch -Recurse -Force
+            }
+            catch { $report['cleanupReason'] = 'The isolated build scratch directory could not be removed.' }
+        }
+    }
+    $report.completedAt = [datetime]::UtcNow.ToString('o')
+    $report.durationMs = [Math]::Round(([datetime]::UtcNow - $started).TotalMilliseconds, 3)
+    # Cancellation and report publication share one cutoff, even during cleanup.
+    $lock = Enter-VerificationPublicationLock $directory
+    try {
+        if ([IO.File]::Exists($marker) -and $report.state -ne 'CleanupUnconfirmed') {
+            $report.benchmark = $null
+            Set-VerificationResult $report 'CANCELLED' 'Cancelled' 'Cancellation was requested before result publication.'
+        }
+        Write-VerificationJson $report.reportPath $report
+    }
+    finally { $lock.Dispose() }
+    New-VerificationResponse $report.status $report $report.reason
+}
+
+function Invoke-CirnetIndependentVerification {
+    param([string]$Action, [string]$Repository, [string]$Revision, [string]$Engine, [string]$RequestFile, [string]$StorageRoot)
+
+    $request = Read-VerificationRequest $Action $RequestFile
+    $selected = Get-ContinuityRepository $Repository
+    if ($Action -ceq 'Discover') {
+        $reason = 'The sources and reviewed compiler are available. The host linker is checked during execution.'
+        $availability = 'AVAILABLE'
+        try {
+            $null = Get-VerificationSnapshot $selected $Revision
+            $null = Get-VerificationCompiler $Engine
+        }
+        catch { $availability = 'BLOCKED'; $reason = $_.Exception.Message }
+        $capabilities = @(
+            foreach ($id in $script:checks.Keys) {
+                [ordered]@{
+                    id = $id; label = $script:checks[$id].label; kind = $script:checks[$id].kind
+                    integration = 'native'; availability = $availability; reason = $reason; prerequisites = $script:prerequisites
+                }
+            }
+            foreach ($entry in (Get-CirnetQualityTools -Repository $selected.root -CatalogOnly)) {
+                [ordered]@{
+                    id = $entry.id; label = $entry.id; kind = 'analysis'; integration = $entry.integration
+                    availability = $entry.availability; reason = $entry.reason
+                    capabilities = $entry.capabilities; prerequisites = $entry.prerequisites
+                }
+            }
+            [ordered]@{
+                id = 'agent-benchmark'; label = 'AI Agent benchmark'; kind = 'agent-benchmark'
+                integration = 'separate'; availability = 'NOT_RUN'
+                reason = 'Existing Agent evaluation entrypoint requires separate authorization.'
+                prerequisites = @('Separately authorized and configured Agent evaluation')
+            }
+        )
+        return New-VerificationResponse 'PASS' @{ repository = $selected.root; revision = $Revision; capabilities = $capabilities }
+    }
+    if ($Action -cin @('Preview', 'Run')) {
+        if ($Action -ceq 'Run' -and ($request.authorized -isnot [bool] -or !$request.authorized -or
+            $request.fingerprint -isnot [string] -or $request.fingerprint -cnotmatch '^[a-f0-9]{64}\z')) {
+            throw 'Execution requires explicit owner authorization and the preview fingerprint.'
+        }
+        $compiler = Get-VerificationCompiler $Engine
+        $sources = Get-VerificationSnapshot $selected $Revision
+        $environment = Get-VerificationEnvironment $selected.root
+        $storage = Get-VerificationStorage $StorageRoot
+        $plan = New-VerificationPlan $selected $Revision $compiler $sources $request.checkId $environment $storage
+        if ($Action -ceq 'Preview') { return New-VerificationResponse 'PASS' $plan }
+        if ($request.fingerprint -cne $plan.fingerprint) { throw 'The authorized command and source fingerprint changed. Preview the check again.' }
+        return Invoke-VerificationPlan $plan $sources $environment $storage $request.runId
+    }
+
+    $storage = Get-VerificationStorage $StorageRoot
+    switch -CaseSensitive ($Action) {
+        'History' { New-VerificationResponse 'PASS' @{ runs = @(Get-VerificationHistory $storage $selected.root) } }
+        'Status' { Get-VerificationRunState $storage $request.runId $selected.root }
+        'Cancel' { Get-VerificationRunState $storage $request.runId $selected.root -Cancel }
+        'Export' {
+            $report = Read-VerificationRecord $storage $request.runId 'report.json' $selected.root
+            if (!$report) { throw 'The selected verification run has no completed report.' }
+            New-VerificationResponse 'PASS' @{ report = $report }
+        }
+        'Compare' {
+            $baseline = Read-VerificationRecord $storage $request.baselineRunId 'report.json' $selected.root
+            $candidate = Read-VerificationRecord $storage $request.runId 'report.json' $selected.root
+            New-VerificationResponse 'PASS' (Get-VerificationComparison $baseline $candidate)
+        }
+    }
+}
+
+Export-ModuleMember -Function Invoke-CirnetIndependentVerification

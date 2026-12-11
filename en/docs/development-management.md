@@ -1,4 +1,87 @@
-# Development management foundation
+# Development management
+
+## Owner and coding agent workflow
+
+1. Discuss the roadmap, milestone and plan with AI Chat. In **Roadmap &
+   Plans**, the owner saves the approved scope, requirements and acceptance
+   criteria. Use another task only when it helps split the work.
+2. Open the coding agent directly on the authorized worktree and provide the
+   approved management checkout and plan ID. The agent retrieves the plan and
+   applicable references, checks scope and continuity, then implements and
+   verifies the agreed work.
+3. The agent records implementation changes, results, evidence and blockers
+   against the selected plan revision. Reopen the Dashboard or refresh
+   **Progress & Changelog** to review the dated entries.
+4. The owner reviews results and records acceptance through the applicable
+   approval process. Use **Testing** and **Benchmark** for independent checks.
+
+For example, tell the coding agent “Implement approved plan plan-1 from this
+management checkout in the approved worktree. Read the current plan and
+checkpoint, then record actual changes and verification results.”
+
+The shared CLI `scripts/development-plan.ps1` reads and writes
+`management/development-plans.json` in the selected Git worktree. List the
+records and load an approved plan with the Dashboard closed.
+
+```powershell
+./scripts/development-plan.ps1 -Action List -Repository $management
+'{"id":"plan-1"}' |
+    pwsh -NoProfile -NonInteractive -File scripts/development-plan.ps1 -Action Context -Repository $management
+```
+
+The owner uses `Save` to create or revise roadmap, milestone and plan
+records. Use the current `result.basis`, the intended record and
+`-ConfirmOwner` or `confirmOwner: true` for a write. Record actual
+changes through `RecordProgress` using the selected plan ID, basis and
+progress entry. Structured JSON can also be passed through `-RequestFile`.
+Reload on a conflict and review the affected work before reapplying a change.
+A material amendment keeps earlier revisions and observations while
+reassessing applicability. Use [Task Continuity](distribution.md#task-continuity)
+for checkpoints and interrupted work. Plan approval identifies scope. Changes
+to requirements, independent acceptance and publication each require authorization.
+
+For rehearsal, pass `-Isolated` with a disposable Git worktree that has a
+local commit and no origin. The Dashboard launch option `--isolated-authoring`
+enables that same scope. Keep imported Context records staged and follow the
+[governance gates](#phase-7-pilot-and-governance-gates).
+
+## Independent testing and benchmark
+
+Open **Testing** or **Benchmark**, select a local worktree and exact commit,
+and preview a supported check. Review the executable, inputs and prerequisites,
+then authorize the run. Open the result for diagnostics and evidence. Run
+history, comparison and export use the same engine as the CLI.
+
+Use an absolute path to a reviewed native `rustc` executable obtained with
+`rustup which rustc` when using Rustup. This example previews and runs a
+software test after the owner approves the preview.
+
+```powershell
+$target = @('-Repository', $checkout, '-Revision', $commit, '-Engine', $rustc)
+./scripts/run-verification.ps1 -Action Discover -Repository $checkout -Revision $commit -Engine $rustc
+$preview = '{"checkId":"rust-test"}' |
+    pwsh -NoProfile -NonInteractive -File scripts/run-verification.ps1 -Action Preview @target |
+    ConvertFrom-Json
+# Review the preview before supplying authorization.
+$run = @{
+    checkId = 'rust-test'
+    fingerprint = $preview.result.fingerprint
+    authorized = $true
+    runId = [guid]::NewGuid().ToString('N')
+}
+$run | ConvertTo-Json -Compress |
+    pwsh -NoProfile -NonInteractive -File scripts/run-verification.ps1 -Action Run @target
+```
+
+Choose `rust-benchmark` for the software benchmark. It records one warm-up
+and five measured runs. `History` lists runs. `Status`, `Cancel` and
+`Export` take a `runId`. `Compare` takes the candidate `runId` and
+`baselineRunId` and checks whether measurements are compatible. Use the
+existing [quality CLI](#unified-quality-management) for the broader adapter
+catalog, change impact, evidence reuse and fixture integrations. Optional
+[Agent benchmarking](behavioral-evaluation.md) uses its own authorization.
+
+## Staged Context and retained engineering interfaces
 
 The [staged Context store](../../management/context/project-state.md) is a local-first projection of the committed Context baseline. It is available for review and read-only use. Existing Chat and agent clients retain their configured Context source. DEC-001, DEC-003 and DEC-008 retain authority until the owner explicitly changes them. [Source authority](https://github.com/cirnetlab/cirnet-context/blob/bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf/AGENTS.md)
 
@@ -7,14 +90,14 @@ The [staged Context store](../../management/context/project-state.md) is a local
 | Planning and specifications | [State](../../management/context/project-state.md), [Roadmap](../../management/context/roadmap.md) and approved task records own the plan, scope, dependencies and acceptance criteria. Existing technical specs keep their respective owners. |
 | Tasks, decisions and issues | `management/context/tasks/`, `decisions/` and `known-issues/` hold the editable records for future adoption. Identifiers stay stable. Completed tasks and resolved or superseded records live in the sealed archive. |
 | Agent execution and progress | [Task Continuity](task-continuity.md) owns execution checkpoints, resume and handoff. Progress, owner approval, acceptance and publication are distinct events. |
-| Quality gates, evidence and adapters | The current verification, benchmark, controlled-process, packaging and installation engines retain their entrypoints and evidence ownership. A future adapter calls those entrypoints. |
+| Quality gates, evidence and adapters | The current verification, benchmark, controlled-process, packaging and installation engines retain their entrypoints and evidence ownership. The independent workflow uses the supported local entrypoints. |
 | Historical material | [Changelog](../../management/context/archive/changelog.md), calendar indexes, original evidence links and preserved records are readable. The [migration manifest](../../management/context/migration-manifest.json) binds each imported file to its source and records the byte-verified recovery bundle. [Context license](../../management/context/LICENSE) |
 
 Git-backed Markdown owns planning and task data. The native Rust core reads it locally and provides the same query results to human and JSON consumers.
 
 ## Read and validate with Python
 
-Run from the Rules checkout using Python 3.10 or later and its standard library.
+Run from the CIRNET Testing checkout using Python 3.10 or later and its standard library.
 
 ```powershell
 python -I -B management/records.py get NV-004
@@ -28,7 +111,7 @@ Lookup resolves exactly one record per ID. Validation checks lifecycle placement
 
 ## Task Engine boundary
 
-The [native Task Engine](../../management/task-engine-poc/Cargo.toml) extends the Phase 2 crate at its existing path. It reads raw Git objects for `management/context/` from an exact, locally available 40-character hexadecimal commit ID in the selected Rules worktree. It checks the migration manifest, Context license and sealed archive inventory and content before validating records and returning results. The reader uses local Git objects and disables remote transports. [Upstream provenance and notices](../../management/task-engine-poc/PROVENANCE.md)
+The [native Task Engine](../../management/task-engine-poc/Cargo.toml) extends the Phase 2 crate at its existing path. It reads raw Git objects for `management/context/` from an exact, locally available 40-character hexadecimal commit ID in the selected CIRNET Testing worktree. It checks the migration manifest, Context license and sealed archive inventory and content before validating records and returning results. The reader uses local Git objects and disables remote transports. [Upstream provenance and notices](../../management/task-engine-poc/PROVENANCE.md)
 
 | Boundary | Contract |
 | --- | --- |
@@ -39,7 +122,7 @@ The [native Task Engine](../../management/task-engine-poc/Cargo.toml) extends th
 
 ### Native CLI
 
-Run from the Rules checkout with a supported Rust toolchain and an external Cargo target directory. These commands use the Phase 2 baseline commit to inspect the staged import.
+Run from the CIRNET Testing checkout with a supported Rust toolchain and an external Cargo target directory. These commands use the Phase 2 baseline commit to inspect the staged import.
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path ([IO.Path]::GetTempPath()) 'cirnet-task-target'
@@ -88,6 +171,8 @@ Fixture scope approval and acceptance use separate records under `receipts/`. Sc
 Transactions use a bounded OS lock, revalidate requests under the lock and record the operation, affected paths, prior and new digests, and approval reference. The engine publishes a sealed generation by atomically switching `CURRENT` on the local fixture filesystem. `recover` checks `PENDING`, finishes a valid authorized publication, or discards the pending intent if its receipt was removed before publication. Conflicting or corrupt state requires review. These guarantees cover cooperating readers and writers and supported local filesystem operations. Power-loss durability and publication into Git-backed Context are outside this fixture boundary.
 
 ## Controlled Agent execution
+
+This retained interface supports isolated fixtures and separately authorized Agent evaluation.
 
 The [execution coordinator](../../scripts/task-execution.ps1) consumes the existing native selection and execution context. `Providers` probes native CLI identity and capabilities only. `Handoff` returns read-only context at an exact committed revision. Codex and Claude Code use same-family Task Continuity handoff when exact provider containment is unavailable. The coordinator assumes trusted local binaries and never establishes approval by observing a CLI flag or a process exit.
 
@@ -140,8 +225,8 @@ Use `applicable`, `stale`, `incompatible`, `incomplete` and `unavailable` separa
 
 ## Qt Dashboard
 
-The Dashboard reads an exact Rules snapshot, including its staged Context import.
-Use a trusted CIRNET Rules checkout, an existing build of cirnet-task, and
+The Dashboard reads staged Context records from an exact source commit and refreshes planning records from the selected management worktree.
+Use a trusted CIRNET Testing checkout, an existing build of cirnet-task, and
 PowerShell 7.2 or later. Build with Qt 6.5+ Widgets, C++20 and CMake 3.22+.
 Enable testing when the Qt Test component is available.
 
@@ -156,7 +241,11 @@ ctest --test-dir $build -C Release --output-on-failure
 Use the Qt runtime that matches the build compiler. On Windows, add its bin
 directory to the session PATH, then launch cirnet-dashboard.exe from the build
 output. The base Qt directory, output directory, executable paths and exact
-Rules commit in the example refer to local selections.
+CIRNET Testing commit in the example refer to local selections.
+
+Use `--verification-storage <path>` to select an absolute local evidence
+directory outside Git worktrees for independent runs. The CLI accepts the
+same directory through `-StorageRoot`.
 
 The Dashboard opens to a summary of the pinned workspace. KPI cards, milestone
 progress and task distribution reflect the committed snapshot. Quality and
@@ -204,23 +293,17 @@ and assets in desktop were independently authored for this checkout.
 
 ## Phase 7 pilot and governance gates
 
-In the Dashboard's Tasks view, **Preview task action** opens **Agent handoff**
-or **Verification and evidence** for the selected task. These previews use the
-task's exact committed revision and execution SHA-256. If the worktree HEAD
-has advanced, select the new revision and reload the task. Handoff uses the
-existing Codex provider probe and leaves execution authorization with the
-operator. Verification uses the selected quality baseline, candidate and
-available evidence from the local profile. The task and the quality
-comparison retain separate source identities.
+Phase 7 evaluated supervised Windows installation and recovery from a
+reviewed operational package. The existing fixture and Task Engine preserve
+that evidence and its authorization model. Task Continuity retains the
+original task identities and seals. Technical results and owner acceptance
+are distinct records.
 
-The proposed initial pilot is supervised Windows work in Rules to install and
-recover the operational package. A pilot owner must approve the exact plan,
-record scope, execution authority, and independent review process. Staged
-Context reports eligibility and blockers through the Task Engine. The
-Dashboard previews remain available for existing records while live changes
-and native dispatch require separate activation. A technical result does not
-record acceptance. The pilot remains open until independent review and owner
-acceptance are recorded through their owning boundaries.
+The current GitHub repository is [CIRNET Testing](https://github.com/cirnetlab/cirnet-testing)
+(ID `1449897513`). Its former repository URL identifies the same repository.
+Use the name and path of the verified local checkout. Checkpoint and artifact
+discovery accepts either origin and uses the original namespace. Historical
+records keep their original repository IDs and references.
 
 Review the reversible migration sequence before taking any identity-changing
 step. Keep Context authoritative through preparation and rehearsal. Preserve
@@ -233,6 +316,8 @@ Use an isolated rehearsal and maintain one writable canonical record store
 during any authorized cutover.
 
 ## Roadmap
+
+Historical toolkit implementation phases
 
 1. Clean Foundation & Context Archive.
 2. Planning & Task Management.

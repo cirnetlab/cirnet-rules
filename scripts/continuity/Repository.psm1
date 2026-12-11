@@ -123,11 +123,13 @@ function Get-ContinuityLocalStorage($Repository, [ValidateSet('checkpoints', 'ar
     if (![IO.Directory]::Exists($base)) { throw 'CIRNET_LOCAL_STORAGE_ROOT is unavailable.' }
 
     $origins = @(Get-ContinuityLocalOrigin $Repository)
-    $ids = 'rules|contracts|remote|interface|simulator|hardware|embedded-hardware|cli'
+    $ids = 'rules|testing|contracts|remote|interface|simulator|hardware|embedded-hardware|cli'
     if ($origins.Count -ne 1 -or $origins[0] -notmatch "^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)cirnetlab/(cirnet-(?:$ids))(?:\.git)?\z") {
         throw 'Centralized CIRNET storage requires one canonical CIRNETLAB origin in the owning Git repository.'
     }
     $id = $Matches[1].ToLowerInvariant()
+    # The rename preserves the on-disk namespace and seals for this repository identity.
+    if ($id -ceq 'cirnet-testing') { $id = 'cirnet-rules' }
     $relative = if ($Kind -eq 'checkpoints') { ".cirnet/tasks/$id" } else { ".cirnet-build-output/$id" }
     $destination = Resolve-CirnetPath -Root $base -Relative $relative
     Assert-ContinuityDestination $Repository $destination -Directory

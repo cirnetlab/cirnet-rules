@@ -50,7 +50,7 @@ sách chuẩn ngay cả khi đã cài nội dung Skill.
 Để cài Skill giao diện không gian làm việc kỹ thuật cùng bộ mặc định, đưa
 ba tên mặc định và `cirnet-engineering-workspace-ui` vào `$skills` rồi dùng
 cùng các lệnh trên. Cung cấp cho phiên client đường dẫn và quyền đọc một
-checkout `cirnet-rules` đã duyệt. Bundle cung cấp nội dung Skill. Rule UI
+checkout `cirnet-testing` đã duyệt. Bundle cung cấp nội dung Skill. Rule UI
 chuẩn tại `en/rules/engineering-workspace-ui.md` nằm trong checkout, nên cần
 quyền đọc nguồn đó để áp dụng Skill.
 
@@ -80,6 +80,17 @@ và [skill Antigravity](https://antigravity.google/docs/skills?app=antigravity).
 Xác định home trong môi trường client chạy, kể cả WSL, container và phiên remote.
 Với project scope, cùng owner điều chỉnh [mẫu chỉ dẫn local](../templates/AGENTS.md)
 và dùng quy ước skill project theo version client.
+
+## Thiết lập Project lập kế hoạch
+
+Trong chỉ dẫn ChatGPT Project, nêu nguồn quản lý và lộ trình hoặc kế hoạch do
+chủ dự án duyệt, rồi thêm các tệp tham chiếu đã duyệt có liên quan. Dùng Chat
+để trao đổi yêu cầu và soạn kế hoạch. Chủ dự án duyệt và lưu bản đã chọn bằng
+Dashboard hoặc CLI.
+
+Mở coding agent riêng trong worktree triển khai được phép. Cung cấp đường dẫn
+checkout quản lý, ID kế hoạch, phạm vi được phép và checkpoint hiện có. Xem
+[quy trình phát triển](development-management.md) để dùng CLI và hồ sơ bằng chứng.
 
 ## Đọc checkout local được cho phép
 
@@ -115,4 +126,4 @@ Dùng [plugin Superpowers chính thức](https://github.com/obra/superpowers) qu
 
 
 <!-- source: en/docs/setup.md -->
-<!-- source-sha256: 6526e2f858bf382ad1bcc480b892bc1ebdabbe5191242c0e18ef049b9026f92f -->
+<!-- source-sha256: 56543ee952c2aa88a8562ca2e734c05dce6d9951e9310c0d04dcc3752a38b94a -->

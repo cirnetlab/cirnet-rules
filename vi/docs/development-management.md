@@ -1,4 +1,85 @@
-# Nền tảng quản lý phát triển
+# Quản lý phát triển
+
+## Quy trình cho chủ dự án và coding agent
+
+1. Trao đổi lộ trình, milestone và kế hoạch với AI Chat. Trong **Lộ trình &
+   Kế hoạch**, chủ dự án lưu phạm vi, yêu cầu và tiêu chí nghiệm thu đã duyệt.
+   Chỉ tách thêm nhiệm vụ khi việc chia nhỏ giúp triển khai.
+2. Mở coding agent trực tiếp trong worktree được phép và cung cấp checkout
+   quản lý cùng ID kế hoạch đã duyệt. Agent đọc kế hoạch và các tham chiếu
+   áp dụng, kiểm tra phạm vi và checkpoint rồi triển khai và kiểm chứng.
+3. Agent ghi thay đổi triển khai, kết quả, bằng chứng và điểm chặn theo bản
+   kế hoạch đã chọn. Mở lại Dashboard hoặc làm mới **Tiến độ & Changelog**
+   để xem các mục theo ngày.
+4. Chủ dự án rà soát kết quả và ghi nhận nghiệm thu theo quy trình phê duyệt
+   áp dụng. Dùng **Kiểm thử** và **Benchmark** cho các phép kiểm độc lập.
+
+Ví dụ, yêu cầu coding agent “Triển khai kế hoạch plan-1 đã duyệt từ checkout
+quản lý này trong worktree được phép. Đọc kế hoạch và checkpoint hiện tại,
+sau đó ghi thay đổi và kết quả kiểm chứng thực tế.”
+
+CLI dùng chung `scripts/development-plan.ps1` đọc và ghi
+`management/development-plans.json` trong worktree Git đã chọn. Liệt kê
+các hồ sơ và nạp kế hoạch đã duyệt khi Dashboard đóng.
+
+```powershell
+./scripts/development-plan.ps1 -Action List -Repository $management
+'{"id":"plan-1"}' |
+    pwsh -NoProfile -NonInteractive -File scripts/development-plan.ps1 -Action Context -Repository $management
+```
+
+Chủ dự án dùng `Save` để tạo hoặc sửa lộ trình, milestone và kế hoạch.
+Khi ghi, gửi `result.basis` hiện tại, hồ sơ dự kiến và
+`-ConfirmOwner` hoặc `confirmOwner: true`. Dùng `RecordProgress` để ghi thay đổi thực tế
+với ID kế hoạch, basis và mục tiến độ. Có thể truyền JSON qua `-RequestFile`.
+Nếu xung đột, tải lại và rà soát phần việc bị ảnh hưởng trước khi ghi lại.
+Sửa đổi quan trọng giữ bản và kết quả đã ghi, đồng thời đánh giá lại mức áp
+dụng. Dùng [Task Continuity](distribution.md#task-continuity) cho checkpoint
+và công việc bị gián đoạn. Duyệt kế hoạch xác định phạm vi. Thay đổi yêu cầu,
+nghiệm thu độc lập và công bố cần quyền riêng.
+
+Để diễn tập, truyền `-Isolated` với worktree Git dùng riêng, có commit cục bộ
+và không có origin. Tùy chọn khởi chạy Dashboard `--isolated-authoring` bật
+phạm vi tương ứng. Giữ hồ sơ Context đã nhập ở trạng thái chuẩn bị và theo dõi
+[các cổng quản trị](#pilot-phase-7-và-các-cổng-quản-trị).
+
+## Kiểm thử và benchmark độc lập
+
+Mở **Kiểm thử** hoặc **Benchmark**, chọn worktree cục bộ và commit chính xác,
+rồi xem trước phép kiểm được hỗ trợ. Kiểm tra tệp thực thi, đầu vào và điều
+kiện cần có trước khi cho phép chạy. Mở kết quả để xem chẩn đoán và bằng chứng.
+Lịch sử, so sánh và xuất kết quả dùng chung engine với CLI.
+
+Dùng đường dẫn tuyệt đối tới `rustc` native đã duyệt. Khi dùng Rustup,
+lấy đường dẫn bằng `rustup which rustc`. Ví dụ sau xem trước và chạy kiểm
+thử phần mềm sau khi chủ dự án duyệt bản xem trước.
+
+```powershell
+$target = @('-Repository', $checkout, '-Revision', $commit, '-Engine', $rustc)
+./scripts/run-verification.ps1 -Action Discover -Repository $checkout -Revision $commit -Engine $rustc
+$preview = '{"checkId":"rust-test"}' |
+    pwsh -NoProfile -NonInteractive -File scripts/run-verification.ps1 -Action Preview @target |
+    ConvertFrom-Json
+# Review the preview before supplying authorization.
+$run = @{
+    checkId = 'rust-test'
+    fingerprint = $preview.result.fingerprint
+    authorized = $true
+    runId = [guid]::NewGuid().ToString('N')
+}
+$run | ConvertTo-Json -Compress |
+    pwsh -NoProfile -NonInteractive -File scripts/run-verification.ps1 -Action Run @target
+```
+
+Chọn `rust-benchmark` để đo phần mềm. Engine chạy khởi động một lần và đo
+năm lần. `History` liệt kê các lượt chạy. `Status`, `Cancel` và `Export`
+nhận `runId`. `Compare` nhận `runId` ứng với candidate và
+`baselineRunId`, rồi kiểm tra khả năng so sánh giữa hai phép đo. Dùng [CLI
+chất lượng hiện có](#quản-lý-chất-lượng-hợp-nhất) để xem danh mục adapter rộng
+hơn, phân tích ảnh hưởng, tái sử dụng bằng chứng và dùng fixture tích hợp.
+[Benchmark Agent](behavioral-evaluation.md) là tùy chọn với quyền riêng.
+
+## Context đã chuẩn bị và các giao diện kỹ thuật được duy trì
 
 [Kho Context đã chuẩn bị](../../management/context/project-state.md) là bản chiếu cục bộ của mốc Context đã commit. Kho phục vụ review và tra cứu chỉ đọc. Các client Chat và Agent tiếp tục dùng nguồn Context đã cấu hình. DEC-001, DEC-003 và DEC-008 vẫn có hiệu lực cho đến khi chủ dự án thay đổi rõ ràng. [Nguồn thẩm quyền](https://github.com/cirnetlab/cirnet-context/blob/bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf/AGENTS.md)
 
@@ -7,14 +88,14 @@
 | Lập kế hoạch và đặc tả | [State](../../management/context/project-state.md), [Roadmap](../../management/context/roadmap.md) và hồ sơ nhiệm vụ đã duyệt chứa kế hoạch, phạm vi, phụ thuộc và tiêu chí nghiệm thu. Các đặc tả kỹ thuật giữ chủ quản hiện hành. |
 | Nhiệm vụ, quyết định và vấn đề | `management/context/tasks/`, `decisions/` và `known-issues/` chứa hồ sơ có thể chỉnh sửa khi chính thức áp dụng. ID giữ nguyên. Nhiệm vụ đã kết thúc và hồ sơ đã giải quyết hoặc bị thay thế nằm trong kho lịch sử đã niêm phong. |
 | Thực thi và tiến độ Agent | [Task Continuity](task-continuity.md) quản lý checkpoint, tiếp tục và bàn giao. Tiến độ, phê duyệt phạm vi, nghiệm thu và phát hành là các sự kiện riêng. |
-| Kiểm chứng, bằng chứng và adapter | Các engine kiểm chứng, benchmark, kiểm soát tiến trình, đóng gói và cài đặt giữ điểm vào và trách nhiệm quản lý bằng chứng. Adapter sau này gọi các điểm vào đó. |
+| Kiểm chứng, bằng chứng và adapter | Các engine kiểm chứng, benchmark, kiểm soát tiến trình, đóng gói và cài đặt giữ điểm vào và trách nhiệm quản lý bằng chứng. Quy trình độc lập dùng các điểm vào cục bộ được hỗ trợ. |
 | Lịch sử | Có thể đọc [Changelog](../../management/context/archive/changelog.md), chỉ mục theo ngày, liên kết bằng chứng gốc và hồ sơ đã lưu. [Manifest nhập liệu](../../management/context/migration-manifest.json) gắn mỗi tệp với nguồn và ghi nhận gói Git phục hồi đã đối chiếu từng byte. [Giấy phép Context](../../management/context/LICENSE) |
 
 Markdown trong Git là nguồn chuẩn của kế hoạch và dữ liệu nhiệm vụ. Lõi Rust đọc dữ liệu cục bộ và cung cấp cùng kết quả truy vấn dưới dạng dễ đọc và JSON.
 
 ## Đọc và kiểm tra bằng Python
 
-Chạy từ checkout Rules với Python 3.10 trở lên và thư viện chuẩn.
+Chạy từ checkout CIRNET Testing với Python 3.10 trở lên và thư viện chuẩn.
 
 ```powershell
 python -I -B management/records.py get NV-004
@@ -28,7 +109,7 @@ Mỗi ID phân giải đến đúng một hồ sơ. Lệnh kiểm tra đối chi
 
 ## Ranh giới Task Engine
 
-[Task Engine native](../../management/task-engine-poc/Cargo.toml) mở rộng crate Giai đoạn 2 tại đường dẫn hiện có. Engine đọc các đối tượng Git gốc của `management/context/` từ mã commit chính xác gồm 40 ký tự hệ thập lục phân có sẵn cục bộ trong worktree Rules được chọn. Engine kiểm tra manifest nhập liệu, giấy phép Context, danh sách tệp và nội dung kho lịch sử đã niêm phong trước khi xác thực hồ sơ và trả kết quả. Trình đọc dùng Git object cục bộ và vô hiệu hóa kết nối tới remote. [Nguồn upstream và thông báo giấy phép](../../management/task-engine-poc/PROVENANCE.md)
+[Task Engine native](../../management/task-engine-poc/Cargo.toml) mở rộng crate Giai đoạn 2 tại đường dẫn hiện có. Engine đọc các đối tượng Git gốc của `management/context/` từ mã commit chính xác gồm 40 ký tự hệ thập lục phân có sẵn cục bộ trong worktree CIRNET Testing được chọn. Engine kiểm tra manifest nhập liệu, giấy phép Context, danh sách tệp và nội dung kho lịch sử đã niêm phong trước khi xác thực hồ sơ và trả kết quả. Trình đọc dùng Git object cục bộ và vô hiệu hóa kết nối tới remote. [Nguồn upstream và thông báo giấy phép](../../management/task-engine-poc/PROVENANCE.md)
 
 | Ranh giới | Hợp đồng |
 | --- | --- |
@@ -39,7 +120,7 @@ Mỗi ID phân giải đến đúng một hồ sơ. Lệnh kiểm tra đối chi
 
 ### CLI native
 
-Chạy từ checkout Rules với toolchain Rust được hỗ trợ và thư mục đích Cargo bên ngoài repository. Các lệnh sau dùng commit mốc Giai đoạn 2 để xem dữ liệu đã nhập trong kho chuẩn bị.
+Chạy từ checkout CIRNET Testing với toolchain Rust được hỗ trợ và thư mục đích Cargo bên ngoài repository. Các lệnh sau dùng commit mốc Giai đoạn 2 để xem dữ liệu đã nhập trong kho chuẩn bị.
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path ([IO.Path]::GetTempPath()) 'cirnet-task-target'
@@ -88,6 +169,8 @@ Phê duyệt phạm vi và nghiệm thu fixture dùng hồ sơ riêng trong `rec
 Giao dịch dùng khóa hệ điều hành với thời gian chờ hữu hạn, xác thực lại yêu cầu khi đang giữ khóa và ghi lại thao tác, đường dẫn bị ảnh hưởng, mã băm trước và sau cùng tham chiếu phê duyệt. Engine công bố một thế hệ dữ liệu đã niêm phong bằng cách chuyển `CURRENT` nguyên tử trên hệ thống tệp cục bộ của fixture. `recover` kiểm tra `PENDING`, hoàn tất lần công bố hợp lệ đã được cấp quyền hoặc bỏ ý định đang chờ nếu biên nhận bị gỡ trước khi công bố. Trạng thái xung đột hoặc hư hỏng cần được rà soát. Các bảo đảm này áp dụng cho tiến trình đọc, ghi có phối hợp và các thao tác hệ thống tệp cục bộ được hỗ trợ. Khả năng duy trì dữ liệu khi mất điện và công bố vào Context lưu trong Git nằm ngoài phạm vi fixture.
 
 ## Thực thi Agent có kiểm soát
+
+Giao diện được duy trì cho fixture cô lập và đánh giá Agent được cấp quyền riêng.
 
 [Bộ điều phối thực thi](../../scripts/task-execution.ps1) dùng kết quả chọn nhiệm vụ và ngữ cảnh thực thi của engine native. `Providers` chỉ dò danh tính và khả năng CLI thật. `Handoff` trả ngữ cảnh chỉ đọc tại commit chính xác. Codex và Claude Code dùng bàn giao Task Continuity cùng loại Agent khi chưa xác minh được giới hạn quyền của provider. Bộ điều phối dựa vào tệp thực thi cục bộ đáng tin cậy. Cờ CLI hoặc mã thoát không xác lập quyền thực thi.
 
@@ -141,7 +224,7 @@ Các giá trị `applicable`, `stale`, `incompatible`, `incomplete` và `unavail
 ## Bảng điều khiển Qt
 
 Bảng điều khiển đọc một snapshot Rules chính xác cùng bản nhập Context đang
-ở trạng thái chuẩn bị. Dùng checkout CIRNET Rules đáng tin cậy, bản build
+ở trạng thái chuẩn bị. Dùng checkout CIRNET Testing đáng tin cậy, bản build
 cirnet-task hiện có và PowerShell 7.2 trở lên. Build với Qt 6.5+ Widgets,
 C++20 và CMake 3.22+. Bật kiểm thử khi có thành phần Qt Test.
 
@@ -156,7 +239,11 @@ ctest --test-dir $build -C Release --output-on-failure
 Dùng bộ Qt runtime tương ứng với trình biên dịch đã build. Trên Windows, thêm
 thư mục bin của Qt vào PATH của phiên làm việc rồi mở cirnet-dashboard.exe từ
 thư mục đầu ra. Chọn thư mục Qt, thư mục đầu ra, đường dẫn tệp thực thi và commit
-Rules chính xác trên máy cục bộ cho các biến trong ví dụ.
+CIRNET Testing chính xác trên máy cục bộ cho các biến trong ví dụ.
+
+Dùng `--verification-storage <path>` để chọn thư mục bằng chứng cục bộ
+theo đường dẫn tuyệt đối nằm ngoài worktree Git cho các lượt chạy độc lập.
+CLI nhận cùng thư mục qua `-StorageRoot`.
 
 Bảng điều khiển mở trang tổng quan của không gian làm việc đã ghim. Các thẻ chỉ
 số, tiến độ mốc và phân bố nhiệm vụ phản ánh snapshot đã commit. Các mục chất
@@ -176,7 +263,7 @@ Hồ sơ JSON cục bộ phiên bản 1 có thể được chọn qua --profile 
 - contextRepository, checkpointRoot và checkpointTask để xem liên kết kho mã,
   tìm và kiểm chứng checkpoint Continuity ở chế độ chỉ đọc.
 - qualityRepository, qualityBaseline và qualityCandidate cho kế hoạch và báo cáo
-  chất lượng hiện có. Mặc định dùng checkout Rules và snapshot đã chọn cho kho
+  chất lượng hiện có. Mặc định dùng checkout CIRNET Testing và snapshot đã chọn cho kho
   mã và candidate. Trường Requirements và Claim đã ghim theo tham số CLI
   chất lượng ở phần trên. ClaimResultPath là đường dẫn tương đối trong kho
   chất lượng đã chọn. Review claim nghiêm ngặt từ checkout chứa trình kiểm
@@ -204,21 +291,15 @@ trong desktop được viết độc lập cho checkout này.
 
 ## Pilot Phase 7 và các cổng quản trị
 
-Trong màn hình Nhiệm vụ, **Xem trước thao tác** mở **Bàn giao Agent** hoặc
-**Kiểm chứng và bằng chứng** cho nhiệm vụ đang chọn. Bản xem trước dùng đúng
-revision đã commit và SHA-256 thực thi của nhiệm vụ. Nếu HEAD của worktree đã
-thay đổi, hãy chọn revision mới và tải lại nhiệm vụ. Bàn giao dùng phép thăm dò
-nhà cung cấp Codex hiện có và để người vận hành xác nhận quyền thực thi.
-Kiểm chứng dùng baseline, candidate và bằng chứng khả dụng trong hồ sơ cục bộ.
-Nhiệm vụ và phép so sánh chất lượng giữ định danh nguồn riêng.
+Giai đoạn 7 đánh giá cài đặt và phục hồi Windows có giám sát từ gói vận
+hành đã review. Fixture và Task Engine hiện có giữ bằng chứng và mô hình
+cấp quyền tương ứng. Task Continuity giữ định danh nhiệm vụ và niêm phong
+gốc. Kết quả kỹ thuật và nghiệm thu là hai hồ sơ riêng.
 
-Pilot đề xuất là cài đặt và phục hồi gói vận hành Rules trên Windows dưới
-giám sát. Chủ pilot cần duyệt chính xác kế hoạch, phạm vi hồ sơ, quyền thực
-thi và quy trình review độc lập. Context chuẩn bị báo điều kiện bắt đầu và
-blocker qua Task Engine. Dashboard cho xem trước hồ sơ hiện có. Thay đổi
-chính thức và điều phối Agent native cần kích hoạt riêng. Kết quả kỹ thuật
-và nghiệm thu là hai sự kiện riêng. Pilot tiếp tục mở cho đến khi cơ chế chủ
-quản ghi nhận review độc lập và nghiệm thu của chủ dự án.
+Kho GitHub hiện tại là [CIRNET Testing](https://github.com/cirnetlab/cirnet-testing)
+(ID `1449897513`). URL cũ chỉ cùng kho mã. Dùng tên và đường dẫn checkout
+cục bộ đã xác minh. Việc tìm checkpoint và artifact chấp nhận cả hai origin
+và dùng namespace gốc. Hồ sơ lịch sử giữ ID kho và tham chiếu đã ghi.
 
 Rà soát trình tự migration có thể hoàn nguyên trước khi đổi định danh. Giữ
 Context làm nguồn thẩm quyền trong lúc chuẩn bị và diễn tập. DEC-001, DEC-003
@@ -231,6 +312,8 @@ trì một kho hồ sơ chuẩn có quyền ghi khi chuyển giao được phê 
 
 ## Lộ trình
 
+Các giai đoạn triển khai toolkit trước đây
+
 1. Nền tảng sạch và lưu trữ Context.
 2. Lập kế hoạch và quản lý nhiệm vụ.
 3. Thực thi và theo dõi tiến độ Agent.
@@ -240,4 +323,4 @@ trì một kho hồ sơ chuẩn có quyền ghi khi chuyển giao được phê 
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 248bd81b8e2ed5aa53909bc0ba4c9490562f5f517649c1f0ca2c965a7727bdd6 -->
+<!-- source-sha256: 2b192aa47ac712129e0a8a4d9007808b7a93aec882f14f6f521cec90b7fd20e7 -->
