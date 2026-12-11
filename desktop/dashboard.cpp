@@ -1217,16 +1217,18 @@ void Dashboard::applyAppearance()
         QPushButton:checked { border-color: @focus@; background: @selection@; }
         QPushButton:disabled, QComboBox:disabled { color: @muted@; background: @soft@; }
         QLineEdit:focus, QComboBox:focus, QPushButton:focus { border: 1px solid @focus@; }
-        QTableWidget, QListWidget#documents {
+        QTableWidget, QListWidget#documents, QListWidget#planningPendingRecords {
             background: @panel@; border: 1px solid @line@; border-radius: 9px;
             selection-background-color: @selection@; selection-color: @ink@;
         }
         QListWidget#documents::item { min-height: 37px; padding: 2px 9px; }
+        QListWidget#planningPendingRecords::item { min-height: 28px; padding: 2px 7px; }
         QTableWidget::item { padding-left: 7px; }
         QTableWidget::item:selected, QListWidget#documents::item:selected {
             background: @selection@; color: @ink@;
         }
-        QTableWidget::item:focus, QListWidget#documents::item:focus { border: 1px solid @focus@; }
+        QTableWidget::item:focus, QListWidget#documents::item:focus,
+        QListWidget#planningPendingRecords::item:focus { border: 1px solid @focus@; }
         QHeaderView::section { background: @soft@; border: 0; padding: 8px; font-weight: 650; }
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }

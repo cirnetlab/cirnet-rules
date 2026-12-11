@@ -734,6 +734,8 @@ void DashboardTest::operationalControls()
     QTRY_VERIFY(apply->isEnabled());
     auto *records = planning->findChild<QListWidget *>("planningPendingRecords");
     QCOMPARE(records->count(), 1);
+    QVERIFY(records->isVisible());
+    QVERIFY(!planning->findChild<QLabel *>("planningSyncEmpty")->isVisible());
     records->item(0)->setCheckState(Qt::Unchecked);
     QVERIFY(!preview->isEnabled());
     QVERIFY(!apply->isEnabled());
@@ -809,6 +811,9 @@ void DashboardTest::nativeOperationalProduct()
     sync->setCurrentIndex(3);
     auto *syncState = plan->findChild<QLabel *>("planningSyncStatus");
     QTRY_VERIFY_WITH_TIMEOUT(syncState->text().startsWith(QString::fromUtf8("Cục bộ")), 35000);
+    QVERIFY2(!syncState->text().endsWith(QChar(0x00b7)), qPrintable(syncState->text()));
+    QVERIFY(plan->findChild<QLabel *>("planningSyncEmpty")->isVisible());
+    QVERIFY(!plan->findChild<QListWidget *>("planningPendingRecords")->isVisible());
     QVERIFY(!plan->findChild<QPushButton *>("planningPreviewCommit")->isEnabled());
     QVERIFY(plan->grab().save(QDir(folder).filePath("01-planning-sync-dark-vi.png")));
     plan->reject();

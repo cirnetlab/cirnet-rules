@@ -277,6 +277,11 @@ public:
         pending_->setAccessibleName(copy_("Records to include in the publication commit", "Hồ sơ sẽ đưa vào commit công bố"));
         pending_->setMaximumHeight(140);
         syncLayout->addWidget(pending_);
+        pending_->hide();
+        syncEmpty_ = caption(copy_("No local planning changes to select.", "Không có thay đổi kế hoạch cục bộ để chọn."));
+        syncEmpty_->setObjectName("planningSyncEmpty");
+        syncEmpty_->hide();
+        syncLayout->addWidget(syncEmpty_);
         auto *syncActions = new QHBoxLayout;
         syncRefresh_ = button(syncActions, copy_("Refresh local Git state", "Làm mới trạng thái Git cục bộ"), "planningSyncRefresh");
         syncCommit_ = button(syncActions, copy_("Preview selected commit", "Xem trước commit đã chọn"), "planningPreviewCommit");
@@ -453,6 +458,8 @@ private:
                     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
                     item->setCheckState(Qt::Checked);
                 }
+                pending_->setVisible(pending_->count() > 0);
+                syncEmpty_->setVisible(observed && pending_->count() == 0);
             }
             if (action == "PreviewPublication" && observed)
                 syncPreview_ = result;
@@ -462,8 +469,9 @@ private:
                 {"committed", copy_("Committed", "Đã commit")}, {"published", copy_("Published", "Đã công bố")},
                 {"conflicting", copy_("Conflicting", "Xung đột")}
             };
+            const auto reason = result.value("reason").toString();
             syncState_->setText(!observed || state.isEmpty() ? responseMessage(response, error)
-                : states.value(state, state) + "  ·  " + result.value("reason").toString());
+                : reason.isEmpty() ? states.value(state, state) : states.value(state, state) + "  ·  " + reason);
             syncDetails_->setPlainText(result.isEmpty() ? syncState_->text() : pretty(result));
             if (action == "Publish" && observed) {
                 basis_.clear();
@@ -553,6 +561,7 @@ private:
     QPushButton *save_ = nullptr;
     QLabel *syncState_ = nullptr;
     QListWidget *pending_ = nullptr;
+    QLabel *syncEmpty_ = nullptr;
     QPlainTextEdit *syncDetails_ = nullptr;
     QPushButton *syncRefresh_ = nullptr;
     QPushButton *syncCommit_ = nullptr;
