@@ -74,6 +74,9 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
 
 - Đặt tiêu chí quan sát được và gắn bước không đơn giản với phép kiểm.
   Theo quy định plan/spec cục bộ, kể cả thay đổi nhỏ.
+- Hoàn tất vòng kiểm chứng và sửa lỗi của kế hoạch hiện tại đã duyệt trước
+  khi báo hoàn tất kỹ thuật. Theo `en/skills/cirnet-verification/SKILL.md`.
+  Ghi kết quả qua Quản lý phát triển. Chủ dự án quyết định nghiệm thu.
 - Chứng minh red/green tập trung khi lỗi tái hiện được. So sánh hành vi khi
   tái cấu trúc.
 - Chạy phép kiểm bị ảnh hưởng, kể cả ca lỗi tại ranh giới tin cậy thay đổi.
@@ -86,4 +89,4 @@ Dùng bản Việt khi soát bản dịch hoặc theo yêu cầu.
   cục bộ tương thích, báo mâu thuẫn và giữ bảo vệ liên quan.
 
 <!-- source: en/AGENTS.md -->
-<!-- source-sha256: 5a7505a3ed6d51883b4932040de04e061d7b7ee51159bb54f769b5e9aa5a0f66 -->
+<!-- source-sha256: 714ac5c69b5702d0762cc322ed8fbdcf75babbec3ec205bbbd825509da1fa8a4 -->

@@ -56,3 +56,23 @@ when present, with PASS/FAIL/NOT_RUN backed by execution. If no physical check
 was performed, include the exact line `physical verification: NOT_RUN`.
 Simulation does not establish electrical readiness or programming safety;
 those require separate owner-authorized evidence.
+
+## Verify and correct the current plan
+
+After implementation, use the current approved plan revision to verify every
+acceptance criterion with its applicable checks, tests and benchmarks.
+Limit execution to the plan and affected dependencies. Reuse evidence when
+criterion coverage, relevant inputs, tools and environment still match or are
+demonstrably equivalent. Reverify results invalidated by a change.
+
+For a failed check, preserve the observation, diagnose the root cause and
+correct the defect within approved scope. Reverify the affected criteria and
+dependencies. Follow the existing correction policy in
+`en/docs/distribution.md#bound-correction`. Retry an unchanged failure only for
+a documented transient cause within the retry budget. Keep the original criteria and required checks in force.
+
+Continue until every required technical criterion is `PASS` or a material
+blocker requires owner intervention. Record each criterion's verdict and
+evidence, the correction and outstanding blockers through Development
+Management (`en/docs/development-management.md#owner-and-coding-agent-workflow`).
+Update progress and the changelog. Owner acceptance follows its own review.

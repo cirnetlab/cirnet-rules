@@ -7,11 +7,13 @@
    criteria. Use another task only when it helps split the work.
 2. Open the coding agent directly on the authorized worktree and provide the
    approved management checkout and plan ID. The agent retrieves the plan and
-   applicable references, checks scope and continuity, then implements and
-   verifies the agreed work.
-3. The agent records implementation changes, results, evidence and blockers
-   against the selected plan revision. Reopen the Dashboard or refresh
-   **Progress & Changelog** to review the dated entries.
+   applicable references, checks scope and continuity, then implements the
+   agreed work.
+3. The agent follows [Verification](../skills/cirnet-verification/SKILL.md#verify-and-correct-the-current-plan)
+   for the approved plan, correcting failures and reverifying affected results
+   until technical completion or a material blocker. The agent records the
+   outcome against that plan revision. Refresh **Progress & Changelog** to
+   review the dated entries.
 4. The owner reviews results and records acceptance through the applicable
    approval process. Use **Testing** and **Benchmark** for independent checks.
 
@@ -33,8 +35,14 @@ The owner uses `Save` to create or revise roadmap, milestone and plan
 records. Use the current `result.basis`, the intended record and
 `-ConfirmOwner` or `confirmOwner: true` for a write. Record actual
 changes through `RecordProgress` using the selected plan ID, basis and
-progress entry. Structured JSON can also be passed through `-RequestFile`.
-Reload on a conflict and review the affected work before reapplying a change.
+progress entry. Record each criterion's `criterionId`, `result` and
+`observation` under `evidence`. Include an artifact reference and its SHA-256
+when available. Record corrections in `changes` and unresolved blockers in
+`blockers`. Use `verified` for progress when all required technical criteria
+pass, and `blocked` when owner intervention is needed. Dated progress entries
+form the planning changelog. Structured JSON can also be passed through
+`-RequestFile`. Reload on a conflict and review the affected work before
+reapplying a change.
 A material amendment keeps earlier revisions and observations while
 reassessing applicability. Use [Task Continuity](distribution.md#task-continuity)
 for checkpoints and interrupted work. Plan approval identifies scope. Changes

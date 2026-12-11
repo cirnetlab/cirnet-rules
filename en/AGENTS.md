@@ -71,6 +71,9 @@ Use Vietnamese for translation review or on request.
 
 - Set observable criteria and pair nontrivial steps with checks. Follow local
   plan/spec rules, including small changes.
+- Complete the verification and correction loop for the current approved plan
+  before reporting technical completion. Follow `en/skills/cirnet-verification/SKILL.md`.
+  Record the outcome through Development Management and leave acceptance to the owner.
 - Show focused red/green for reproducible bugs. Compare behavior for refactors.
 - Run affected checks including changed trust-boundary failures. Review results
   and diff. Report changes, reasons and limits with PASS, FAIL, NOT_RUN or BLOCKED.

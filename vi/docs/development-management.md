@@ -7,10 +7,12 @@
    Chỉ tách thêm nhiệm vụ khi việc chia nhỏ giúp triển khai.
 2. Mở coding agent trực tiếp trong worktree được phép và cung cấp checkout
    quản lý cùng ID kế hoạch đã duyệt. Agent đọc kế hoạch và các tham chiếu
-   áp dụng, kiểm tra phạm vi và checkpoint rồi triển khai và kiểm chứng.
-3. Agent ghi thay đổi triển khai, kết quả, bằng chứng và điểm chặn theo bản
-   kế hoạch đã chọn. Mở lại Dashboard hoặc làm mới **Tiến độ & Changelog**
-   để xem các mục theo ngày.
+   áp dụng, kiểm tra phạm vi và checkpoint rồi triển khai phần việc đã duyệt.
+3. Agent thực hiện [Kiểm chứng](../skills/cirnet-verification/SKILL.md#kiểm-chứng-và-sửa-lỗi-cho-kế-hoạch-hiện-tại)
+   cho kế hoạch đã duyệt, sửa lỗi và kiểm chứng lại phần bị ảnh hưởng đến khi
+   hoàn tất kỹ thuật hoặc gặp điểm chặn đáng kể. Agent ghi kết quả theo
+   revision của kế hoạch đó. Làm mới **Tiến độ & Changelog** để xem các mục
+   theo ngày.
 4. Chủ dự án rà soát kết quả và ghi nhận nghiệm thu theo quy trình phê duyệt
    áp dụng. Dùng **Kiểm thử** và **Benchmark** cho các phép kiểm độc lập.
 
@@ -30,9 +32,15 @@ các hồ sơ và nạp kế hoạch đã duyệt khi Dashboard đóng.
 
 Chủ dự án dùng `Save` để tạo hoặc sửa lộ trình, milestone và kế hoạch.
 Khi ghi, gửi `result.basis` hiện tại, hồ sơ dự kiến và
-`-ConfirmOwner` hoặc `confirmOwner: true`. Dùng `RecordProgress` để ghi thay đổi thực tế
-với ID kế hoạch, basis và mục tiến độ. Có thể truyền JSON qua `-RequestFile`.
-Nếu xung đột, tải lại và rà soát phần việc bị ảnh hưởng trước khi ghi lại.
+`-ConfirmOwner` hoặc `confirmOwner: true`. Dùng `RecordProgress` để ghi thay
+đổi thực tế với ID kế hoạch, basis và mục tiến độ. Trong `evidence`, ghi
+`criterionId`, `result` và `observation` cho từng tiêu chí. Kèm tham chiếu
+artifact và SHA-256 khi có. Ghi nội dung sửa trong `changes` và điểm chặn
+chưa giải quyết trong `blockers`. Dùng trạng thái tiến độ `verified` khi mọi
+tiêu chí kỹ thuật bắt buộc đạt, và `blocked` khi cần chủ dự án can thiệp.
+Các mục tiến độ theo ngày tạo thành changelog của kế hoạch. Có thể truyền
+JSON qua `-RequestFile`. Nếu xung đột, tải lại và rà soát phần việc bị ảnh
+hưởng trước khi ghi lại.
 Sửa đổi quan trọng giữ bản và kết quả đã ghi, đồng thời đánh giá lại mức áp
 dụng. Dùng [Task Continuity](distribution.md#task-continuity) cho checkpoint
 và công việc bị gián đoạn. Duyệt kế hoạch xác định phạm vi. Thay đổi yêu cầu,
@@ -454,4 +462,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 8cb8da4bafac015d0ec690e8f3eeca39f1f798dfef615d29704b7d1e7bee510d -->
+<!-- source-sha256: 45a671cb434bce7f4619a77093d36c23a83830f2d9810728e721a9f7cdfb4697 -->

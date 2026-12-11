@@ -58,5 +58,27 @@ trên thực thi. Nếu chưa kiểm chứng vật lý, thêm chính xác dòng
 điện hoặc an toàn nạp chương trình; các điều đó cần bằng chứng riêng được bên
 sở hữu cho phép.
 
+## Kiểm chứng và sửa lỗi cho kế hoạch hiện tại
+
+Sau khi triển khai, dùng revision hiện tại của kế hoạch đã duyệt để kiểm chứng
+từng tiêu chí nghiệm thu bằng các phép kiểm, bài kiểm thử và benchmark phù hợp.
+Giới hạn thực thi ở kế hoạch và các thành phần phụ thuộc bị ảnh hưởng. Dùng lại
+bằng chứng nếu phạm vi bao phủ tiêu chí, đầu vào liên quan, công cụ và môi
+trường vẫn khớp hoặc đã chứng minh tương đương. Kiểm chứng lại những kết quả
+mất hiệu lực do thay đổi.
+
+Khi phép kiểm thất bại, giữ lại kết quả quan sát, chẩn đoán nguyên nhân gốc
+và sửa lỗi trong phạm vi đã duyệt. Kiểm chứng lại các tiêu chí và thành phần
+phụ thuộc bị ảnh hưởng. Tuân thủ chính sách giới hạn các lần sửa trong
+`vi/docs/distribution.md#giới-hạn-các-lần-sửa`. Chỉ chạy lại phép kiểm thất bại
+với đầu vào giữ nguyên khi đã ghi nhận nguyên nhân tạm thời và vẫn còn lượt thử lại. Giữ nguyên các tiêu chí
+và phép kiểm bắt buộc.
+
+Tiếp tục đến khi mọi tiêu chí kỹ thuật bắt buộc đạt `PASS` hoặc gặp điểm chặn
+đáng kể cần chủ dự án can thiệp. Ghi kết luận và bằng chứng theo từng tiêu chí,
+nội dung sửa và điểm chặn còn lại qua Quản lý phát triển
+(`vi/docs/development-management.md#quy-trình-cho-chủ-dự-án-và-coding-agent`).
+Cập nhật tiến độ và changelog. Chủ dự án nghiệm thu qua bước rà soát riêng.
+
 <!-- source: en/skills/cirnet-verification/SKILL.md -->
-<!-- source-sha256: 84cc921604061fb8e4b6bfdebd2cddc41515e646ee8d5734b8cf2ab8e9095c8e -->
+<!-- source-sha256: c8645e9155ef4cd46bee9bb658f73e993162c7dd30642c0b1e8229d7186687ad -->
