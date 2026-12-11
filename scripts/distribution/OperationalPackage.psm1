@@ -146,8 +146,9 @@ function Get-CirnetOperationalBuildIdentity {
 
 function Get-CirnetOperationalSourcePaths {
     param([string[]]$TrackedPaths)
-    return $script:EntryPoints + $script:WorkflowPaths + @($TrackedPaths | Where-Object {
-        $_ -cmatch $script:SourcePattern -and $_ -cnotin $script:WorkflowPaths
+    $required = $script:EntryPoints + $script:WorkflowPaths + @('scripts/quality/Product.psm1')
+    return $required + @($TrackedPaths | Where-Object {
+        $_ -cmatch $script:SourcePattern -and $_ -cnotin $required
     })
 }
 

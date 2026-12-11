@@ -45,6 +45,34 @@ local commit and no origin. The Dashboard launch option `--isolated-authoring`
 enables that same scope. Keep imported Context records staged and follow the
 [governance gates](#phase-7-pilot-and-governance-gates).
 
+### Publish planning records through Git
+
+Use `-Action SyncStatus` on the approved checkout before publication. The
+published status reflects the last locally observed `origin/cirnet-planning`
+ref. If it shows a conflict, review the competing records and reconcile
+against the current state before retrying. Local planning work remains
+available before you publish it.
+
+1. Call `PreviewPublication` with `{"operation":"commit","recordIds":["plan-1"]}`
+   to review the record scope. Omit `recordIds` to preview all pending records.
+   After the owner authorizes that selection, call `Publish` with the same
+   request, the preview's `fingerprint` and `"confirmOwner":true`.
+2. Call `PreviewPublication` again with `{"operation":"push"}`. After the
+   owner separately authorizes that push, call `Publish` with the same
+   operation, its new `fingerprint` and `"confirmOwner":true`.
+3. An authorized GitHub reader resolves `refs/heads/cirnet-planning` and
+   reads `management/development-plans.json` at the reviewed exact commit.
+   With that revision available locally, supply `publishedRevision` to
+   `List`, `Read`, `Context` or `Export`. Remote readers can open evidence
+   links only when the referenced artifacts are accessible to them.
+
+The dedicated branch publishes planning records and their history without
+changing the current source branch or index. Refresh local Git state rereads
+the local tracking ref. When the owner separately authorizes updating it,
+fetch that single ref with the following command, then reopen the preview.
+
+    git fetch origin refs/heads/cirnet-planning:refs/remotes/origin/cirnet-planning
+
 ## Independent testing and benchmark
 
 Open **Testing** or **Benchmark**, select a local worktree and exact commit,
@@ -81,21 +109,85 @@ existing [quality CLI](#unified-quality-management) for the broader adapter
 catalog, change impact, evidence reuse and fixture integrations. Optional
 [Agent benchmarking](behavioral-evaluation.md) uses its own authorization.
 
+### Product verification profiles
+
+In **Testing** or **Benchmark**, set **Product profile** to the reviewed
+JSON file for the selected worktree and exact revision. The CLI uses the same
+profile and engine.
+
+```powershell
+./scripts/run-verification.ps1 -Action Discover -Repository $checkout -Revision $commit -ProductProfile $profile
+```
+
+Set `$profile` to an absolute local path. A profile binds the product
+checkout and revision, reviewed workload selector, executable, owner guide
+and dependency location. Review the command and prerequisites in Preview.
+Pass the returned fingerprint to the existing Run request after authorization.
+A changed profile or source requires a new preview. Keep raw results and
+compare runs only when the workload and measured environment are compatible.
+
+For example, build a local profile for Interface's owner-defined boundaries
+check from a reviewed checkout, full commit and installed Node path.
+
+    @{
+        schemaVersion = 1
+        repository = $checkout
+        revision = $commit
+        checks = @(@{
+            id = 'npm:check:boundaries'
+            adapter = 'npm-node'
+            selector = 'check:boundaries'
+            executable = $node
+            ownerGuide = 'docs/en/contributing/verification.md'
+        })
+    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $profile -Encoding utf8
+
+Supported product selectors include Cargo tests and Clippy, direct Node
+package scripts, Vitest, Playwright, ESLint and the Interface component-palette
+benchmark. Provide an existing dependency directory with dependencyRoot when
+the selected check needs one. For Playwright select the reviewed local browser
+cache with browserRoot. Discovery may report missing prerequisites. Keep the
+CMake/CTest and RTL paths with the existing owner verification engines.
+
 ## Staged Context and retained engineering interfaces
 
-The [staged Context store](../../management/context/project-state.md) is a local-first projection of the committed Context baseline. It is available for review and read-only use. Existing Chat and agent clients retain their configured Context source. DEC-001, DEC-003 and DEC-008 retain authority until the owner explicitly changes them. [Source authority](https://github.com/cirnetlab/cirnet-context/blob/bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf/AGENTS.md)
+The [staged Context store](../../management/context/project-state.md) is a
+read-only projection for review. Existing clients continue to use original
+Context and its [governance](https://github.com/cirnetlab/cirnet-context/blob/bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf/AGENTS.md).
+DEC-001, DEC-003 and DEC-008 remain effective there until the owner authorizes
+their replacement.
 
-| Boundary | Owner and storage |
+### Migration manifest and proposed record ownership
+
+The [file manifest](../../management/context/migration-manifest.json) pins
+Context commit `bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf` and tree
+`24f6fc9a9c86f28ba9dba8aac82026272069bf0c`. The local reconciliation against
+Testing baseline `d1923f3bb8dfb8bb064db469038f4f4355bdc53a` verified all 73
+source files. The import contains 24 operational and 22 historical files.
+The recovery bundle preserves 27 snapshot-only files, including the original
+architecture, Rules, Skills and Project Instructions. The imported bytes
+match the original except for the 103 link rewrites listed in the manifest.
+[Context license](../../management/context/LICENSE)
+
+| Record | Retained mapping and owner after authorized cutover |
 | --- | --- |
-| Planning and specifications | [State](../../management/context/project-state.md), [Roadmap](../../management/context/roadmap.md) and approved task records own the plan, scope, dependencies and acceptance criteria. Existing technical specs keep their respective owners. |
-| Tasks, decisions and issues | `management/context/tasks/`, `decisions/` and `known-issues/` hold the editable records for future adoption. Identifiers stay stable. Completed tasks and resolved or superseded records live in the sealed archive. |
-| Agent execution and progress | [Task Continuity](task-continuity.md) owns execution checkpoints, resume and handoff. Progress, owner approval, acceptance and publication are distinct events. |
-| Quality gates, evidence and adapters | The current verification, benchmark, controlled-process, packaging and installation engines retain their entrypoints and evidence ownership. The independent workflow uses the supported local entrypoints. |
-| Historical material | [Changelog](../../management/context/archive/changelog.md), calendar indexes, original evidence links and preserved records are readable. The [migration manifest](../../management/context/migration-manifest.json) binds each imported file to its source and records the byte-verified recovery bundle. [Context license](../../management/context/LICENSE) |
+| Live roadmap, milestones, plans, progress and revision history | Testing's `management/development-plans.json` is the sole live planning ledger. At the reviewed baseline the file was absent and `List` returned zero records and progress entries. The [imported roadmap](../../management/context/roadmap.md) and [State](../../management/context/project-state.md) preserve legacy priorities, requirements, dependencies and blockers. |
+| Open legacy tasks | Stable IDs `NV-003` and `NV-004` remain `IN_REVIEW`, and `NV-005` remains `APPROVED`. Testing retains these records in [tasks](../../management/context/tasks/README.md). An approved successor plan can reference the legacy path and take over future planning and progress. Preserve the original approval, status and evidence and keep one authority for subsequent updates. |
+| Decisions and issues | Testing retains `DEC-001` through `DEC-011` and open `ISSUE-001`, `ISSUE-004` and `ISSUE-005` in the [decision index](../../management/context/decisions.md) and [issue index](../../management/context/known-issues.md). The adopted governance records must document any authorized replacement and preserve the previous decision history. |
+| Archived records | `NV-001`, `NV-002`, `NV-006`, `NV-007`, `NV-008`, `NV-009`, `NV-010` and `NV-011`, resolved `ISSUE-002` and `ISSUE-003`, and [dated history](../../management/context/archive/changelog.md) stay in the sealed archive. Keep original IDs, statuses, approval references, evidence links and the verified bundle. |
+| Execution, Rules and evidence | [Task Continuity](task-continuity.md) in each owning worktree holds checkpoints, Task Keys and repository bindings. Technical Rules, Skills and [architecture sources](../policies/architecture.md) retain their existing owners. Verification engines and product owners retain their evidence. Preserve exact revisions and report access limits for local evidence. |
 
-Git-backed Markdown owns planning and task data. The native Rust core reads it locally and provides the same query results to human and JSON consumers.
+Reconciliation found no content drift or ledger collisions at the reviewed
+revisions. The import preserves product-roadmap deferrals, unresolved scope,
+and the records that still require review. Historical readers can resolve
+exact IDs, including archived ones. Any future successor mapping requires
+owner review of the source ID, requirements, dependencies, pending acceptance
+and evidence before it can acquire authority.
 
 ## Read and validate with Python
+
+The native Rust core also reads the staged Markdown records and exposes
+queries as text and JSON.
 
 Run from the CIRNET Testing checkout using Python 3.10 or later and its standard library.
 
@@ -305,15 +397,47 @@ Use the name and path of the verified local checkout. Checkpoint and artifact
 discovery accepts either origin and uses the original namespace. Historical
 records keep their original repository IDs and references.
 
-Review the reversible migration sequence before taking any identity-changing
-step. Keep Context authoritative through preparation and rehearsal. Preserve
-DEC-001, DEC-003 and DEC-008 pending explicit owner decisions. Check both
-the local destination and the GitHub repository identity before approval.
-Verify checkpoint seals, Task Keys, repository bindings and artifact paths
-before moving storage or worktrees. Approve governance activation,
-publication, rename, relocation and Context retirement independently.
-Use an isolated rehearsal and maintain one writable canonical record store
-during any authorized cutover.
+### Reversible Context cutover
+
+Local readiness checks passed. Official cutover is **BLOCKED** pending owner
+authorization. Retrieval through an authorized fresh Chat session is
+**NOT_RUN**. Reuse the Phase 7 recovery rehearsal and the verified rename
+compatibility. A repository alias preserves the existing checkpoint and
+artifact namespace. A worktree must still match its checkpoint binding.
+
+1. **Reconcile the final freeze revision.** With owner authorization, pause
+   original Context writers, record the exact commit/tree and wait for
+   in-flight writes. Check actual drift against the manifest and the current
+   planning ledger. Review mappings without changing IDs or approval status.
+   Back up refs, client settings, checkpoint seals and bindings, and artifact
+   references. Verify checksums and restore the backup in isolation.
+2. **Review governance and publish.** Obtain approval for the replacement
+   decisions, sole writer and exact publication scope. Disable routine writes
+   while publishing the reviewed commit and any separately approved
+   ledger state. Verify the repository identity, revision and record bytes.
+3. **Update approved consumers.** Point applicable Dashboard, CLI and Chat
+   consumers to the reviewed Testing checkout or published revisions. Apply
+   the [proposed Project Instructions](../../agent-chat.md) in each authorized
+   client and retain pinned historical sources. Preserve checkpoint and
+   artifact locations and their original bindings. If a rename or relocation
+   is required, verify the destination and request separate authorization.
+4. **Verify fresh sessions and activate.** For each intended account, verify
+   the authorized revision, published roadmap, plans, progress and changelog.
+   Retrieve a legacy active ID and a dated archived changelog entry. Confirm writes require explicit
+   owner authorization. Report absent published data and keep activation
+   pending while required records are unavailable. After the owner accepts
+   the checks and authorizes activation, enable Testing as the
+   sole writer and record the activation revision. Independently review the
+   first authorized update.
+5. **Retire original Context read-only.** After owner acceptance and separate
+   retirement authorization, preserve the frozen original repository, exact
+   historical URLs, bundle and recovery evidence.
+
+Before activation, rollback restores the prior consumer configuration and
+reopens the original writer after confirming no candidate writes occurred.
+After activation, pause both writers. Preserve the Testing revisions and
+approved events, reconcile them under owner review, then reopen only the
+approved authority and recheck consumer access and checkpoint recovery.
 
 ## Roadmap
 

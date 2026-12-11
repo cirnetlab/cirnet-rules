@@ -98,6 +98,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tests/quality/independent.tests.ps1 -Engine $compiler
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test planning synchronization and product verification
+        shell: pwsh
+        run: |
+          ./tests/management/synchronization.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/quality/product.tests.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test Dashboard read-only Management Core contract
         shell: pwsh
         run: |

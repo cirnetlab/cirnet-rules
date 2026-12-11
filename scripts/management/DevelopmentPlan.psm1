@@ -2,8 +2,12 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../continuity/Repository.psm1')
+Import-Module (Join-Path $PSScriptRoot '../shared/ControlledProcess.psm1')
 
 $ledgerPath = 'management/development-plans.json'
+$sharedPlanRef = 'refs/heads/cirnet-planning'
+$trackedPlanRef = 'refs/remotes/origin/cirnet-planning'
+$preparedPlanRef = 'refs/cirnet/planning/prepared'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $recordFields = @('id', 'kind', 'title', 'parentId', 'scope', 'repository', 'revision', 'paths', 'status',
     'priority', 'order', 'description', 'dependencies', 'requirements', 'acceptanceCriteria',
@@ -401,6 +405,115 @@ function Get-LocalPlanReferences($Ledger, [string]$Root) {
     $references
 }
 
+
+function Get-PlanningRef($Repository, [string]$Ref) {
+    $symbolic = Invoke-ContinuityGit $Repository.root @('symbolic-ref', '--quiet', '--no-recurse', $Ref) @(0, 1, 128)
+    if ($symbolic.Code -eq 0) { Stop-PlanOperation 'A planning synchronization ref is symbolic and requires review.' 'BLOCKED' }
+    $revision = (Invoke-ContinuityGit $Repository.root @('rev-parse', '--quiet', '--verify', $Ref) @(0, 1)).Text.Trim()
+    if ($revision -and $revision -cnotmatch '^[0-9a-f]{40}\z') {
+        Stop-PlanOperation 'A planning synchronization ref has an unsupported object identity.' 'BLOCKED'
+    }
+    $revision
+}
+
+function Test-PlanAncestor($Repository, [string]$Ancestor, [string]$Descendant) {
+    $Ancestor -ceq $Descendant -or
+        (Invoke-ContinuityGit $Repository.root @('merge-base', '--is-ancestor', $Ancestor, $Descendant) @(0, 1)).Code -eq 0
+}
+
+function Get-PlanSyncRefs($Repository) {
+    $prepared = Get-PlanningRef $Repository $preparedPlanRef
+    $published = Get-PlanningRef $Repository $trackedPlanRef
+    $base = if ($prepared) { $prepared } else { $published }
+    $reason = ''
+    if ($prepared -and $published -and $prepared -cne $published) {
+        if (Test-PlanAncestor $Repository $prepared $published) { $base = $published }
+        elseif (-not (Test-PlanAncestor $Repository $published $prepared)) {
+            $reason = 'The prepared and published planning histories diverged. Review both exact revisions before reconciling.'
+        }
+    }
+    @{ prepared = $prepared; published = $published; base = $base; reason = $reason }
+}
+
+function Get-CommitPlanLedger($Repository, [string]$Revision, [switch]$Publication) {
+    $treeArgs = @('ls-tree', '-r', '-z', $Revision)
+    if (-not $Publication) { $treeArgs += @('--', $ledgerPath) }
+    $tree = (Invoke-ContinuityGit $Repository.root $treeArgs).Text
+    if ($tree -cnotmatch '^100644 blob [0-9a-f]{40}\tmanagement/development-plans\.json\x00\z') {
+        if (-not $Publication -and -not $tree) { return @{ schemaVersion = 1; records = @(); progress = @() } }
+        Stop-PlanOperation 'A Git planning snapshot has an unsupported tree or ledger path.' 'BLOCKED'
+    }
+    $content = (Invoke-ContinuityGit $Repository.root @('cat-file', 'blob', "$($Revision):$ledgerPath") -RawOutput).Bytes
+    $stream = [IO.MemoryStream]::new($content)
+    try { $ledger = ConvertFrom-PlanJson (Read-PlanText $stream 16MB) }
+    finally { $stream.Dispose() }
+    Assert-PlanLedger $ledger
+    $ledger
+}
+
+function Get-PlanProgressKey($Progress) {
+    "$($Progress.planId)/$($Progress.entry.id)"
+}
+
+function Get-PlanLedgerDelta($Before, $After) {
+    $previous = Get-RecordIndex $Before
+    $current = Get-RecordIndex $After
+    $changes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+    foreach ($id in $previous.psbase.Keys) {
+        $old = $previous[$id].versions
+        if (-not $current.Contains($id) -or $current[$id].versions.Count -lt $old.Count) { return }
+        for ($i = 0; $i -lt $old.Count; $i++) {
+            if ((Get-ContinuityValueHash $old[$i]) -cne (Get-ContinuityValueHash $current[$id].versions[$i])) { return }
+        }
+    }
+    foreach ($id in $current.psbase.Keys) {
+        $count = if ($previous.Contains($id)) { $previous[$id].versions.Count } else { 0 }
+        $latest = $current[$id].versions
+        $newCount = $latest.Count - $count
+        if ($newCount) {
+            $changes[$id] = [ordered]@{
+                id = $id; title = $latest[-1].record.title; revisionCount = $newCount
+                revisionNumbers = @(($count + 1)..$latest.Count); progressCount = 0; progressIds = @()
+            }
+        }
+    }
+    $observed = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    foreach ($event in $After.progress) { $observed.Add((Get-PlanProgressKey $event), $event) }
+    foreach ($event in $Before.progress) {
+        $key = Get-PlanProgressKey $event
+        if (-not $observed.ContainsKey($key) -or
+            (Get-ContinuityValueHash $event) -cne (Get-ContinuityValueHash $observed[$key])) { return }
+        [void]$observed.Remove($key)
+    }
+    foreach ($event in $After.progress) {
+        if (-not $observed.ContainsKey((Get-PlanProgressKey $event))) { continue }
+        $id = $event.planId
+        if (-not $changes.Contains($id)) {
+            $changes[$id] = [ordered]@{
+                id = $id; title = $current[$id].versions[-1].record.title; revisionCount = 0
+                revisionNumbers = @(); progressCount = 0; progressIds = @()
+            }
+        }
+        $changes[$id].progressCount++
+        $changes[$id].progressIds += $event.entry.id
+    }
+    @{ changes = $changes; newProgress = $observed }
+}
+
+function Get-PublishedPlanState($Repository, $Revision) {
+    if ($Revision -isnot [string] -or $Revision -cnotmatch '^[0-9a-f]{40}\z') {
+        Stop-PlanOperation 'publishedRevision must be an exact lowercase 40-character Git commit ID.'
+    }
+    $known = Get-PlanningRef $Repository $trackedPlanRef
+    $present = (Invoke-ContinuityGit $Repository.root @('rev-parse', '--quiet', '--verify', "$Revision^{commit}") @(0, 1)).Text.Trim()
+    if (-not $known -or $present -cne $Revision -or -not (Test-PlanAncestor $Repository $Revision $known)) {
+        Stop-PlanOperation 'The exact commit is not available in the locally observed origin planning history.' 'BLOCKED'
+    }
+    @{
+        basis = $null; ledger = Get-CommitPlanLedger $Repository $Revision -Publication
+        references = @{}; publishedRevision = $Revision; authority = 'published-planning'
+    }
+}
 function Get-PlanState($Repository) {
     $path = Resolve-ContinuityFile $Repository.root $ledgerPath
     $head = Get-ContinuityHead $Repository
@@ -434,6 +547,27 @@ function Get-PlanState($Repository) {
         $raw = ''
         $ledger = [ordered]@{ schemaVersion = 1; records = @(); progress = @() }
     }
+    $refs = Get-PlanSyncRefs $Repository
+    $baseLedger = if ($refs.base) { Get-CommitPlanLedger $Repository $refs.base -Publication }
+    else { @{ schemaVersion = 1; records = @(); progress = @() } }
+    $delta = Get-PlanLedgerDelta $baseLedger $ledger
+    if ($refs.base -and -not $refs.reason -and $null -eq $delta) {
+        # A pristine reader can use the shared snapshot without checking out the publication branch.
+        $pristine = if (-not $exists) { $true } else {
+            $changesFromHead = Get-PlanLedgerDelta (Get-CommitPlanLedger $Repository $head) $ledger
+            $cleanAtHead = $null -ne $changesFromHead -and $changesFromHead.changes.Count -eq 0
+            $cleanAtPrepared = $false
+            if (!$cleanAtHead -and $refs.prepared) {
+                $changesFromPrepared = Get-PlanLedgerDelta (Get-CommitPlanLedger $Repository $refs.prepared -Publication) $ledger
+                $cleanAtPrepared = $null -ne $changesFromPrepared -and $changesFromPrepared.changes.Count -eq 0
+            }
+            $cleanAtHead -or $cleanAtPrepared
+        }
+        if ($pristine -and $null -ne (Get-PlanLedgerDelta $ledger $baseLedger)) {
+            $ledger = $baseLedger
+            $delta = Get-PlanLedgerDelta $baseLedger $ledger
+        }
+    }
     $references = Get-LocalPlanReferences $ledger $Repository.root
     $basis = Get-ContinuityValueHash @{
         root = $Repository.root
@@ -443,8 +577,13 @@ function Get-PlanState($Repository) {
         index = $stage
         bytes = Get-ContinuityTextHash $raw
         exists = $exists
+        prepared = $refs.prepared
+        published = $refs.published
     }
-    @{ path = $path; basis = $basis; exists = $exists; ledger = $ledger; references = $references }
+    @{
+        path = $path; basis = $basis; exists = $exists; ledger = $ledger; references = $references
+        authority = 'staged-authoring'; publishedRevision = $null; sync = $refs; baseLedger = $baseLedger; delta = $delta
+    }
 }
 
 function Assert-PlanWriteScope($Repository, [bool]$Isolated) {
@@ -630,7 +769,10 @@ function Get-PlanProgressView($State, $Index, $PlanIds) {
             $id = $observation.criterionId
             $recorded = if ($event.Contains('evidenceBasis')) { $event.evidenceBasis[$id] }
             $applicable = $null -ne $recorded -and $current[$planId][$id] -ceq $recorded
-            $basisStatus = if ($applicable) { 'current' } elseif ($recorded) { 'stale' } else { 'not-recorded' }
+            $basisStatus = if ($applicable) { 'current' }
+            elseif ($recorded -and $State.publishedRevision) { 'unverified' }
+            elseif ($recorded) { 'stale' }
+            else { 'not-recorded' }
             [ordered]@{
                 criterionId = $id
                 observation = $observation.observation
@@ -645,6 +787,7 @@ function Get-PlanProgressView($State, $Index, $PlanIds) {
                     approvedRevision = $approvedRevision
                     reportedRevision = $event.entry.repositoryRevision
                     artifactStatus = if ($observation.artifact) { 'declared-sha256' } else { 'unattached' }
+                    artifactAvailability = if ($observation.artifact) { 'unverified' } else { 'unattached' }
                 }
             }
         })
@@ -667,8 +810,9 @@ function Get-PlanReadResult($State, $Index, [string]$Id, [bool]$Context) {
         Stop-PlanOperation 'Context requires an approved planning record.' 'BLOCKED'
     }
     $result = [ordered]@{
-        authority = 'staged-authoring'
+        authority = $State.authority
         sourcePath = $ledgerPath
+        publishedRevision = $State.publishedRevision
         basis = $State.basis
         record = $record
         recordMeta = Get-PlanVersionMeta $latest $Index $State.references
@@ -721,7 +865,319 @@ function Assert-PlanBasis($Request, $State) {
     }
 }
 
+
+function Get-PlanPublicationTarget($Repository, [bool]$Isolated) {
+    $origins = @(Get-ContinuityLocalOrigin $Repository)
+    if ($Isolated) {
+        if ($origins.Count -ne 1 -or -not [IO.Path]::IsPathFullyQualified($origins[0])) {
+            Stop-PlanOperation 'An isolated push requires one explicit local bare Git origin.' 'BLOCKED'
+        }
+        $origin = [IO.Path]::GetFullPath($origins[0])
+        if ([IO.Path]::GetDirectoryName($origin) -ine [IO.Path]::GetDirectoryName($Repository.root) -or
+            -not [IO.Directory]::Exists($origin) -or
+            ((Get-Item -LiteralPath $origin).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Invoke-ContinuityGit $origin @('rev-parse', '--is-bare-repository')).Text.Trim() -cne 'true') {
+            Stop-PlanOperation 'The isolated push destination must be a regular sibling bare repository.' 'BLOCKED'
+        }
+        $protocol = 'file'
+    }
+    else {
+        Assert-PlanWriteScope $Repository $false
+        $origin = $origins[0]
+        if ($origin -cnotmatch '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)cirnetlab/cirnet-testing(?:\.git)?/?\z') {
+            Stop-PlanOperation 'Publication requires the canonical CIRNET Testing origin.' 'BLOCKED'
+        }
+        $protocol = if ($origin.StartsWith('https://')) { 'https' } else { 'ssh' }
+    }
+    $fetch = (Invoke-ContinuityGit $Repository.root @('remote', 'get-url', '--all', 'origin')).Text.TrimEnd([char[]]@(10, 13))
+    $push = (Invoke-ContinuityGit $Repository.root @('remote', 'get-url', '--push', '--all', 'origin')).Text.TrimEnd([char[]]@(10, 13))
+    if ($fetch -cne $origins[0] -or $push -cne $origins[0]) {
+        Stop-PlanOperation 'The configured Git destination differs from the verified origin.' 'BLOCKED'
+    }
+    @{ address = $origin; protocol = $protocol }
+}
+
+function Invoke-PlanRemoteGit($Repository, [string[]]$Arguments, [string]$Protocol, $Guard) {
+    $process = [Diagnostics.ProcessStartInfo]::new((Get-Command git -CommandType Application | Select-Object -First 1).Path)
+    $process.WorkingDirectory = $Repository.root
+    $process.UseShellExecute = $false
+    $process.RedirectStandardOutput = $true
+    $process.RedirectStandardError = $true
+    $process.RedirectStandardInput = $true
+    foreach ($name in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE',
+            'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG_PARAMETERS',
+            'GIT_CONFIG_COUNT', 'GIT_CONFIG', 'GIT_PROTOCOL_FROM_USER')) {
+        [void]$process.Environment.Remove($name)
+    }
+    $process.Environment['GIT_NO_LAZY_FETCH'] = '1'
+    $process.Environment['GIT_ALLOW_PROTOCOL'] = $Protocol
+    $process.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $hooks = Join-Path $Repository.gitDirectory 'HEAD'
+    if ($null -ne $Guard) {
+        $hooks = $Guard.directory
+        $process.Environment['CIRNET_PLAN_REMOTE'] = $Guard.address
+        $process.Environment['CIRNET_PLAN_OLD_OID'] = $Guard.old
+        $process.Environment['CIRNET_PLAN_NEW_OID'] = $Guard.new
+    }
+    $options = @('--no-optional-locks', '--no-replace-objects', '--no-pager',
+        '-c', "core.hooksPath=$hooks", '-c', 'core.fsmonitor=false',
+        '-c', 'remote.origin.mirror=false', '-c', 'push.pushOption=', '-c', 'http.followRedirects=false')
+    foreach ($argument in ($options + $Arguments)) { $process.ArgumentList.Add($argument) }
+    $result = Invoke-CirnetControlledProcess -Info $process -TimeoutSeconds 45 -StdoutLimit 64KB -StderrLimit 64KB -InputBytes ([byte[]]@())
+    if ($result.State -ne 'Finished' -or $result.ExitCode -ne 0 -or $result.StdoutOverflow) {
+        Stop-PlanOperation 'Git publication did not complete. Review remote access and refresh the locally observed planning ref before retrying.' 'BLOCKED'
+    }
+    $utf8.GetString($result.Stdout).TrimEnd([char[]]@(10, 13))
+}
+
+function Get-PlanSyncStatus($State) {
+    $refs = $State.sync
+    $status = [ordered]@{
+        state = 'local'; sourcePath = $ledgerPath; destination = $sharedPlanRef
+        publicationObservation = 'local-remote-tracking-ref'
+        committedRevision = $refs.prepared; publishedRevision = $refs.published
+        pendingRecordIds = @(); canCommit = $false; canPush = $false; reason = $refs.reason
+    }
+    if (-not $status.reason -and $null -eq $State.delta) {
+        $status.reason = 'The local ledger rewrites or omits previously committed revisions or progress. Review the exact histories before publication.'
+    }
+    if ($status.reason) {
+        $status.state = 'conflicting'
+        return $status
+    }
+    $status.pendingRecordIds = Get-SortedPlanValues @($State.delta.changes.psbase.Keys)
+    $status.canCommit = $status.pendingRecordIds.Count -ne 0
+    $status.canPush = $refs.prepared -and $refs.prepared -cne $refs.published -and $refs.prepared -ceq $refs.base
+    $status.state = if ($status.canCommit) { 'modified' }
+    elseif ($status.canPush) { 'committed' }
+    elseif ($refs.published) { 'published' }
+    else { 'local' }
+    $status
+}
+
+function Select-PlanPublication($State, [string[]]$Ids) {
+    $selection = [Collections.Generic.HashSet[string]]::new($Ids, [StringComparer]::Ordinal)
+    $baseIndex = Get-RecordIndex $State.baseLedger
+    $currentIndex = Get-RecordIndex $State.ledger
+    $records = @(foreach ($id in $baseIndex.psbase.Keys) {
+        if ($selection.Contains($id)) { $currentIndex[$id] } else { $baseIndex[$id] }
+    })
+    $records += @(foreach ($id in $currentIndex.psbase.Keys) {
+        if ($selection.Contains($id) -and -not $baseIndex.Contains($id)) { $currentIndex[$id] }
+    })
+    $progress = $State.baseLedger.progress + @(foreach ($event in $State.ledger.progress) {
+        if ($selection.Contains($event.planId) -and $State.delta.newProgress.ContainsKey((Get-PlanProgressKey $event))) {
+            $event
+        }
+    })
+    $ledger = [ordered]@{ schemaVersion = 1; records = $records; progress = $progress }
+    try { Assert-PlanLedger $ledger }
+    catch { Stop-PlanOperation 'The selected records do not form a valid ledger. Include their required parent or dependency changes and preview again.' 'BLOCKED' }
+    $ledger
+}
+
+function Get-PlanPushLedger($Repository, $State) {
+    $refs = $State.sync
+    if ($refs.published) {
+        $range = "$($refs.published)..$($refs.prepared)"
+        $commits = (Invoke-ContinuityGit $Repository.root @('rev-list', '--reverse', '--max-count=257', $range)).Text.Trim() -split '\r?\n'
+    }
+    else {
+        $commits = (Invoke-ContinuityGit $Repository.root @('rev-list', '--reverse', '--max-count=257', $refs.prepared)).Text.Trim() -split '\r?\n'
+    }
+    if ($commits.Count -gt 256) { Stop-PlanOperation 'The prepared publication history exceeds the review limit.' 'BLOCKED' }
+    $parent = $refs.published
+    $prior = if ($parent) { Get-CommitPlanLedger $Repository $parent -Publication }
+    else { @{ schemaVersion = 1; records = @(); progress = @() } }
+    $before = $prior
+    foreach ($commit in $commits) {
+        $line = (Invoke-ContinuityGit $Repository.root @('rev-list', '--parents', '--max-count=1', $commit)).Text.Trim()
+        $expected = if ($parent) { "$commit $parent" } else { $commit }
+        if ($line -cne $expected) { Stop-PlanOperation 'The prepared planning history is not a linear publication.' 'BLOCKED' }
+        $ledger = Get-CommitPlanLedger $Repository $commit -Publication
+        if ($null -eq (Get-PlanLedgerDelta $prior $ledger)) {
+            Stop-PlanOperation 'The prepared history rewrites prior planning records or progress.' 'BLOCKED'
+        }
+        $parent = $commit
+        $prior = $ledger
+    }
+    @{ ledger = $prior; delta = Get-PlanLedgerDelta $before $prior }
+}
+
+function Get-PlanPublicationPreview($Repository, $State, $Request, [bool]$Isolated) {
+    $operation = Get-PlanChoice $Request['operation'] 'operation' @('commit', 'push')
+    $status = Get-PlanSyncStatus $State
+    if ($status.reason) { Stop-PlanOperation $status.reason 'BLOCKED' }
+    $target = $null
+    if ($operation -ceq 'commit') {
+        Assert-PlanWriteScopeForPublication $Repository $Isolated
+        if (-not $status.canCommit) { Stop-PlanOperation 'There are no pending planning record changes to commit.' 'BLOCKED' }
+        $ids = @(foreach ($value in (Get-PlanArray $Request['recordIds'] 'recordIds' 1024)) {
+            Get-PlanId $value 'record ID'
+        })
+        Assert-UniqueValues $ids 'recordIds'
+        if (-not $ids.Count) { $ids = $status.pendingRecordIds }
+        foreach ($id in $ids) {
+            if (-not $State.delta.changes.Contains($id)) { Stop-PlanOperation 'A selected record has no pending changes.' 'BLOCKED' }
+        }
+        $ids = Get-SortedPlanValues $ids
+        $ledger = Select-PlanPublication $State $ids
+        $delta = $State.delta
+    }
+    else {
+        if ($Request.Contains('recordIds')) { Stop-PlanOperation 'Push publishes the exact prepared history and takes no recordIds.' }
+        if (-not $status.canPush) { Stop-PlanOperation 'There is no unpublished fast-forward planning commit to push.' 'BLOCKED' }
+        $target = Get-PlanPublicationTarget $Repository $Isolated
+        $prepared = Get-PlanPushLedger $Repository $State
+        $ledger = $prepared.ledger
+        $delta = $prepared.delta
+        $ids = Get-SortedPlanValues @($delta.changes.psbase.Keys)
+    }
+    $text = (ConvertTo-Json -InputObject $ledger -Depth 16) + [char]10
+    if ($utf8.GetByteCount($text) -gt 16MB) { Stop-PlanOperation 'The publication ledger exceeds the supported size limit.' 'BLOCKED' }
+    $preview = [ordered]@{
+        operation = $operation; sourcePath = $ledgerPath; destination = $sharedPlanRef
+        remote = if ($target) { $target.address }; recordIds = $ids
+        committedRevision = $State.sync.prepared; publishedRevision = $State.sync.published
+        ledgerSha256 = Get-ContinuityTextHash $text
+        changes = @(foreach ($id in $ids) { $delta.changes[$id] })
+    }
+    $preview['fingerprint'] = Get-ContinuityValueHash @{ preview = $preview; worktree = $State.basis }
+    @{ preview = $preview; text = $text; target = $target }
+}
+
+function Assert-PlanWriteScopeForPublication($Repository, [bool]$Isolated) {
+    if ($Isolated -and @(Get-ContinuityLocalOrigin $Repository).Count) {
+        $null = Get-PlanPublicationTarget $Repository $true
+        return
+    }
+    Assert-PlanWriteScope $Repository $Isolated
+}
+
+function Save-PlanPublication($Repository, $State, $Publication) {
+    $root = $Repository.root
+    $blob = (Invoke-ContinuityGit $root @('hash-object', '-w', '--stdin', '--no-filters') -StandardInput $Publication.text).Text.Trim()
+    $management = (Invoke-ContinuityGit $root @('mktree') -StandardInput "100644 blob $blob$([char]9)development-plans.json$([char]10)").Text.Trim()
+    $tree = (Invoke-ContinuityGit $root @('mktree') -StandardInput "040000 tree $management$([char]9)management$([char]10)").Text.Trim()
+    $arguments = @('commit-tree', $tree, '--no-gpg-sign', '-m', 'Publish reviewed development planning records')
+    if ($State.sync.base) { $arguments += @('-p', $State.sync.base) }
+    $commit = (Invoke-ContinuityGit $root $arguments).Text.Trim()
+    $zero = '0' * 40
+    $prepared = if ($State.sync.prepared) { $State.sync.prepared } else { $zero }
+    $published = if ($State.sync.published) { $State.sync.published } else { $zero }
+    if ((Get-PlanState $Repository).basis -cne $State.basis) {
+        Stop-PlanOperation 'The planning ledger or Git basis changed during publication. Review a fresh preview.' 'BLOCKED'
+    }
+    # Validate the two shared refs in the same transaction as the prepared ref update.
+    $transaction = "start$([char]10)verify $trackedPlanRef $published$([char]10)update $preparedPlanRef $commit $prepared$([char]10)prepare$([char]10)commit$([char]10)"
+    $hooks = "core.hooksPath=$(Join-Path $Repository.gitDirectory 'HEAD')"
+    $result = Invoke-ContinuityGit $root @('-c', $hooks, 'update-ref', '--no-deref', '--stdin') @(0, 1, 128) -StandardInput $transaction
+    if ($result.Code -ne 0) { Stop-PlanOperation 'A planning Git ref changed during publication. Review a fresh preview.' 'BLOCKED' }
+}
+
+function Send-PlanPublication($Repository, $State, $Publication) {
+    $target = $Publication.target
+    $address = if ($target.protocol -ceq 'file') { $target.address.Replace('\', '/') } else { $target.address }
+    $expected = if ($State.sync.published) { "$($State.sync.published)$([char]9)$sharedPlanRef" } else { '' }
+    $advertised = Invoke-PlanRemoteGit $Repository @('ls-remote', '--refs', '--upload-pack=git-upload-pack', $address, $sharedPlanRef) $target.protocol
+    if ($advertised -cne $expected -or (Get-PlanState $Repository).basis -cne $State.basis) {
+        Stop-PlanOperation 'The remote planning ref or local basis changed. Refresh the locally observed ref and review before pushing.' 'BLOCKED'
+    }
+    if ((Get-PlanPublicationTarget $Repository ($target.protocol -ceq 'file')).address -cne $target.address) {
+        Stop-PlanOperation 'The verified origin changed after publication preview.' 'BLOCKED'
+    }
+    # Require the exact server advertisement from the same push that updates the ref.
+    # The server checks the old object ID at update time, and ordinary push stays fast-forward only.
+    $directory = [IO.Directory]::CreateTempSubdirectory('cirnet-planning-')
+    $hookPath = Join-Path $directory.FullName 'pre-push'
+    $hook = @"
+
+#!/bin/sh
+set -f
+[ "`$2" = "`$CIRNET_PLAN_REMOTE" ] || exit 1
+IFS=' ' read -r local_ref local_oid remote_ref remote_oid extra || exit 1
+[ -z "`$extra" ] && [ "`$local_oid" = "`$CIRNET_PLAN_NEW_OID" ] &&
+  [ "`$remote_ref" = refs/heads/cirnet-planning ] && [ "`$remote_oid" = "`$CIRNET_PLAN_OLD_OID" ] || exit 1
+if IFS= read -r extra; then exit 1; fi
+exit 0
+"@
+    $old = if ($State.sync.published) { $State.sync.published } else { '0' * 40 }
+    $guard = @{ directory = $directory.FullName; address = $address; old = $old; new = $State.sync.prepared }
+    try {
+        [IO.File]::WriteAllText($hookPath, $hook.Replace([string][char]13, '').TrimStart([char]10) + [char]10, $utf8)
+        if (!$IsWindows) {
+            [IO.File]::SetUnixFileMode($hookPath, [IO.UnixFileMode]::UserRead -bor
+                [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute)
+        }
+        $null = Invoke-PlanRemoteGit $Repository @('push', '--porcelain', '--no-follow-tags', '--no-signed',
+            '--recurse-submodules=no', '--receive-pack=git-receive-pack', $address,
+            "$($State.sync.prepared):$sharedPlanRef") $target.protocol $guard
+    }
+    finally {
+        [IO.File]::Delete($hookPath)
+        $directory.Delete()
+    }
+
+    $tracked = Get-PlanningRef $Repository $trackedPlanRef
+    if ($tracked -ceq $State.sync.prepared) { return }
+    if ($tracked -cne $State.sync.published) {
+        Stop-PlanOperation 'Git published the snapshot and the local tracking ref also changed. Refresh to see the current state.' 'BLOCKED'
+    }
+    $expectedTracking = if ($tracked) { $tracked } else { '0' * 40 }
+    $result = Invoke-ContinuityGit $Repository.root @('-c', "core.hooksPath=$(Join-Path $Repository.gitDirectory 'HEAD')",
+        'update-ref', '--no-deref', $trackedPlanRef, $State.sync.prepared, $expectedTracking) @(0, 1, 128)
+    if ($result.Code -ne 0) {
+        Stop-PlanOperation 'Git published the snapshot and the local tracking ref could not be updated. Refresh to see the current state.' 'BLOCKED'
+    }
+}
+
+function Invoke-PlanPublication($Repository, [string]$Action, $Request, [bool]$Owner, [bool]$Isolated) {
+    $fields = @('operation', 'recordIds')
+    if ($Action -ceq 'Publish') { $fields += @('fingerprint', 'confirmOwner') }
+    Assert-PlanFields $Request $fields "$Action request"
+    if ($Action -ceq 'PreviewPublication') {
+        return (Get-PlanPublicationPreview $Repository (Get-PlanState $Repository) $Request $Isolated).preview
+    }
+    if ($Request.Contains('confirmOwner') -and $Request['confirmOwner'] -isnot [bool]) {
+        Stop-PlanOperation 'confirmOwner must be a boolean.'
+    }
+    if (-not ($Owner -or $Request['confirmOwner'])) {
+        Stop-PlanOperation 'Publication requires explicit owner confirmation for the reviewed operation.' 'BLOCKED'
+    }
+    $worktreeLock = Lock-PlanWorktree $Repository.root
+    $publicationLock = $null
+    try {
+        $publicationLock = Lock-PlanWorktree $Repository.commonDirectory
+        $state = Get-PlanState $Repository
+        $publication = Get-PlanPublicationPreview $Repository $state $Request $Isolated
+        if ($Request['fingerprint'] -isnot [string] -or $Request['fingerprint'] -cne $publication.preview.fingerprint) {
+            Stop-PlanOperation 'Publication scope or Git state changed. Review a fresh preview before confirming.' 'BLOCKED'
+        }
+        if ($publication.preview.operation -ceq 'commit') { Save-PlanPublication $Repository $state $publication }
+        else { Send-PlanPublication $Repository $state $publication }
+        Get-PlanSyncStatus (Get-PlanState $Repository)
+    }
+    finally {
+        foreach ($held in @($publicationLock, $worktreeLock)) {
+            if ($null -eq $held) { continue }
+            try { $held.ReleaseMutex() }
+            finally { $held.Dispose() }
+        }
+    }
+}
 function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner, [bool]$Isolated) {
+    if ($Action -in @('PreviewPublication', 'Publish')) {
+        return Invoke-PlanPublication $Repository $Action $Request $Owner $Isolated
+    }
+    if ($Action -ceq 'SyncStatus') {
+        if ($null -ne $Request) { Assert-PlanFields $Request @() 'SyncStatus request' }
+        try { return Get-PlanSyncStatus (Get-PlanState $Repository) }
+        catch {
+            if (-not $_.Exception.Data.Contains('PlanStatus')) { throw }
+            $unavailable = @{ sync = @{ prepared = ''; published = ''; reason = $_.Exception.Message }; delta = $null }
+            return Get-PlanSyncStatus $unavailable
+        }
+    }
     switch ($Action) {
         'Save' {
             Assert-PlanFields $Request @('basis', 'confirmOwner', 'record') 'Save request'
@@ -736,20 +1192,33 @@ function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner,
             Assert-PlanFields $Request @('id', 'basis', 'entry') 'RecordProgress request'
             Assert-PlanFields $Request['entry'] $progressFields 'entry'
         }
-        { $_ -in @('Read', 'Context') } { Assert-PlanFields $Request @('id') "$Action request" }
+        { $_ -in @('Read', 'Context') } { Assert-PlanFields $Request @('id', 'publishedRevision') "$Action request" }
+        { $_ -in @('List', 'Export') -and $null -ne $Request } { Assert-PlanFields $Request @('publishedRevision') "$Action request" }
     }
     $writes = $Action -in @('Save', 'RecordProgress')
     $mutex = if ($writes) { Lock-PlanWorktree $Repository.root }
     try {
         if ($writes) { Assert-PlanWriteScope $Repository $Isolated }
-        $state = Get-PlanState $Repository
+        $fromPublication = $null -ne $Request -and $Request.Contains('publishedRevision')
+        if ($Action -ceq 'Export' -and -not $fromPublication) {
+            Stop-PlanOperation 'Export requires an exact publishedRevision.'
+        }
+        $state = if ($fromPublication) { Get-PublishedPlanState $Repository $Request['publishedRevision'] }
+        else { Get-PlanState $Repository }
         $index = Get-RecordIndex $state.ledger
 
         switch ($Action) {
+            'Export' {
+                return [ordered]@{
+                    authority = $state.authority; sourcePath = $ledgerPath
+                    publishedRevision = $state.publishedRevision; ledger = $state.ledger
+                }
+            }
             'List' {
                 return [ordered]@{
-                    authority = 'staged-authoring'
+                    authority = $state.authority
                     sourcePath = $ledgerPath
+                    publishedRevision = $state.publishedRevision
                     basis = $state.basis
                     records = @(
                         foreach ($version in ($index.psbase.Values | ForEach-Object { $_.versions[-1] } | Sort-Object -Property { $_.record.order }, { $_.record.id })) {

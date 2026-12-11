@@ -1,6 +1,8 @@
 #requires -Version 7.0
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Expected native failures are checked against the exact CLI exit contract below.
+$PSNativeCommandUseErrorActionPreference = $false
 
 $manager = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts/development-plan.ps1'
 $pwsh = (Get-Process -Id $PID).Path
@@ -36,7 +38,8 @@ function Invoke-Plan([string]$Action, $Request, [string]$Status = 'PASS', [switc
     $exitCode = $LASTEXITCODE
     $reply = $output | ConvertFrom-Json -AsHashtable
     Assert-True ($reply.schemaVersion -eq 1 -and $reply.status -ceq $Status) "Expected $Action $Status, got $output."
-    Assert-True (($exitCode -eq 0) -eq ($Status -ceq 'PASS')) "$Action exit code disagreed with its status."
+    $expectedExit = @{PASS=0;FAIL=1;BLOCKED=2}[$Status]
+    Assert-True ($exitCode -eq $expectedExit) "$Action exit $exitCode disagreed with status $Status."
     $reply
 }
 
@@ -192,7 +195,6 @@ try {
     [IO.File]::Delete($ledger)
     Invoke-Plan List $null BLOCKED | Out-Null
 
-    'Development planning tests passed.'
 }
 finally {
     $expectedPrefix = [IO.Path]::TrimEndingDirectorySeparator($temp) + [IO.Path]::DirectorySeparatorChar
@@ -200,3 +202,6 @@ finally {
         Remove-Item -LiteralPath $fixture -Recurse -Force
     }
 }
+
+'Development planning tests passed.'
+exit 0

@@ -1231,6 +1231,9 @@ void Dashboard::applyAppearance()
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }
         QPlainTextEdit, QTabWidget::pane { background: @panel@; border: 1px solid @line@; border-radius: 7px; }
+        QProgressBar { background: @soft@; border: 1px solid @line@; border-radius: 5px;
+            text-align: center; min-height: 18px; }
+        QProgressBar::chunk { background: @selection@; border-radius: 4px; }
         QPlainTextEdit { padding: 6px; selection-background-color: @selection@; selection-color: @ink@; }
         QTabBar::tab { background: @soft@; border: 1px solid @line@; padding: 6px 12px; }
         QTabBar::tab:selected { background: @selection@; border-color: @focus@; }

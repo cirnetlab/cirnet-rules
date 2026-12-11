@@ -15,10 +15,12 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -96,7 +98,7 @@ using Reply = std::function<void(const QJsonObject &, const QString &)>;
 
 void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy, Workflow workflow,
             const QString &action, const QJsonObject &input, const QString &engine, Reply reply,
-            const DashboardConnection &target = {})
+            const DashboardConnection &target = {}, const QString &profile = {})
 {
     const bool planning = workflow == Workflow::planning;
     const auto &selection = planning ? source : target;
@@ -117,7 +119,7 @@ void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy,
         if (owner)
             reply(response, error);
     };
-    if (action != "Run")
+    if (action != "Run" && action != "Publish")
         QTimer::singleShot(45000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
     process->setProgram(source.shell);
     QStringList args{"-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
@@ -130,6 +132,8 @@ void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy,
             args << "-Engine" << QDir::toNativeSeparators(engine);
         if (!source.verificationStorage.isEmpty())
             args << "-StorageRoot" << QDir::toNativeSeparators(source.verificationStorage);
+        if (!profile.isEmpty())
+            args << "-ProductProfile" << QDir::toNativeSeparators(profile);
     }
     process->setArguments(args);
     process->setWorkingDirectory(root);
@@ -263,6 +267,55 @@ public:
         tabs->addTab(constraints, copy_("Scope and criteria", "Phạm vi và tiêu chí"));
         history_ = textArea(true, "planHistory");
         tabs->addTab(history_, copy_("History and evidence", "Lịch sử và bằng chứng"));
+        auto *sync = new QWidget;
+        auto *syncLayout = new QVBoxLayout(sync);
+        syncState_ = caption(copy_("Refresh to read the latest local Git state.", "Làm mới để đọc trạng thái Git cục bộ."));
+        syncState_->setObjectName("planningSyncStatus");
+        syncLayout->addWidget(syncState_);
+        pending_ = new QListWidget;
+        pending_->setObjectName("planningPendingRecords");
+        pending_->setAccessibleName(copy_("Records to include in the publication commit", "Hồ sơ sẽ đưa vào commit công bố"));
+        pending_->setMaximumHeight(140);
+        syncLayout->addWidget(pending_);
+        auto *syncActions = new QHBoxLayout;
+        syncRefresh_ = button(syncActions, copy_("Refresh local Git state", "Làm mới trạng thái Git cục bộ"), "planningSyncRefresh");
+        syncCommit_ = button(syncActions, copy_("Preview selected commit", "Xem trước commit đã chọn"), "planningPreviewCommit");
+        syncPush_ = button(syncActions, copy_("Preview publication", "Xem trước công bố"), "planningPreviewPush");
+        syncLayout->addLayout(syncActions);
+        syncDetails_ = textArea(true, "planningPublicationPreview");
+        syncLayout->addWidget(syncDetails_, 1);
+        syncApply_ = button(syncLayout, copy_("Apply reviewed preview", "Áp dụng bản xem trước đã duyệt"), "planningApplyPublication", true);
+        const int syncIndex = tabs->addTab(sync, copy_("Git synchronization", "Đồng bộ Git"));
+        connect(tabs, &QTabWidget::currentChanged, this, [this, syncIndex](int index) {
+            if (index == syncIndex && !busy_)
+                synchronize("SyncStatus");
+        });
+        connect(syncRefresh_, &QPushButton::clicked, this, [this] { synchronize("SyncStatus"); });
+        connect(pending_, &QListWidget::itemChanged, this, [this] {
+            syncPreview_ = {};
+            syncControls();
+        });
+        connect(syncCommit_, &QPushButton::clicked, this, [this] {
+            auto ids = selectedRecords();
+            if (!ids.isEmpty())
+                synchronize("PreviewPublication", {{"operation", "commit"}, {"recordIds", ids}});
+        });
+        connect(syncPush_, &QPushButton::clicked, this, [this] {
+            synchronize("PreviewPublication", {{"operation", "push"}});
+        });
+        connect(syncApply_, &QPushButton::clicked, this, [this] {
+            const auto operation = syncPreview_.value("operation").toString();
+            const auto question = operation == "push"
+                ? copy_("Push the exact reviewed planning snapshot to the Git remote?", "Push đúng snapshot kế hoạch đã duyệt lên Git remote?")
+                : copy_("Commit only the reviewed planning records?", "Commit các hồ sơ kế hoạch đã duyệt?");
+            if (QMessageBox::question(this, copy_("Confirm Git operation", "Xác nhận thao tác Git"), question,
+                                      QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes) {
+                QJsonObject request{{"operation", operation}, {"fingerprint", syncPreview_.value("fingerprint")}, {"confirmOwner", true}};
+                if (operation == "commit")
+                    request.insert("recordIds", syncPreview_.value("recordIds"));
+                synchronize("Publish", request);
+            }
+        });
         root->addWidget(tabs, 1);
         tabs_ = tabs;
 
@@ -362,7 +415,68 @@ private:
         }
     }
 
+    QJsonArray selectedRecords() const {
+        QJsonArray selections;
+        for (int index = 0; index < pending_->count(); ++index) {
+            const auto *item = pending_->item(index);
+            if (item->checkState() == Qt::Checked)
+                selections.append(item->text());
+        }
+        return selections;
+    }
+
+    void syncControls() {
+        syncRefresh_->setEnabled(!busy_);
+        pending_->setEnabled(!busy_);
+        syncCommit_->setEnabled(!busy_ && syncCanCommit_ && !selectedRecords().isEmpty());
+        syncPush_->setEnabled(!busy_ && syncCanPush_);
+        syncApply_->setEnabled(!busy_ && !syncPreview_.value("fingerprint").toString().isEmpty());
+    }
+
+    void synchronize(const QString &action, const QJsonObject &request = {}) {
+        busy_ = true;
+        syncPreview_ = {};
+        controls();
+        syncState_->setText(copy_("Reading Git synchronization state…", "Đang đọc trạng thái đồng bộ Git…"));
+        invoke(this, source_, copy_, Workflow::planning, action, request, {},
+               [this, action](const QJsonObject &response, const QString &error) {
+            busy_ = false;
+            const auto result = response.value("result").toObject();
+            const auto observed = response.value("status") == "PASS";
+            if (action == "SyncStatus" || action == "Publish") {
+                const QSignalBlocker blocker(pending_);
+                pending_->clear();
+                syncCanCommit_ = observed && result.value("canCommit").toBool();
+                syncCanPush_ = observed && result.value("canPush").toBool();
+                for (const auto &id : result.value("pendingRecordIds").toArray()) {
+                    auto *item = new QListWidgetItem(id.toString(), pending_);
+                    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                    item->setCheckState(Qt::Checked);
+                }
+            }
+            if (action == "PreviewPublication" && observed)
+                syncPreview_ = result;
+            const auto state = result.value("state").toString();
+            const QHash<QString, QString> states{
+                {"local", copy_("Local", "Cục bộ")}, {"modified", copy_("Modified", "Đã sửa")},
+                {"committed", copy_("Committed", "Đã commit")}, {"published", copy_("Published", "Đã công bố")},
+                {"conflicting", copy_("Conflicting", "Xung đột")}
+            };
+            syncState_->setText(!observed || state.isEmpty() ? responseMessage(response, error)
+                : states.value(state, state) + "  ·  " + result.value("reason").toString());
+            syncDetails_->setPlainText(result.isEmpty() ? syncState_->text() : pretty(result));
+            if (action == "Publish" && observed) {
+                basis_.clear();
+                catalogBasis_.clear();
+                status_->setText(copy_("Git state changed. Reopen the record before saving more edits.",
+                                       "Trạng thái Git đã đổi. Mở lại hồ sơ trước khi lưu sửa đổi."));
+            }
+            controls();
+        });
+    }
+
     void controls() {
+        syncControls();
         tabs_->setEnabled(!busy_);
         catalog_->setEnabled(!busy_);
         open_->setEnabled(!busy_ && catalog_->count() > 0);
@@ -437,6 +551,16 @@ private:
     QPushButton *add_ = nullptr;
     QPushButton *reload_ = nullptr;
     QPushButton *save_ = nullptr;
+    QLabel *syncState_ = nullptr;
+    QListWidget *pending_ = nullptr;
+    QPlainTextEdit *syncDetails_ = nullptr;
+    QPushButton *syncRefresh_ = nullptr;
+    QPushButton *syncCommit_ = nullptr;
+    QPushButton *syncPush_ = nullptr;
+    QPushButton *syncApply_ = nullptr;
+    QJsonObject syncPreview_;
+    bool syncCanCommit_ = false;
+    bool syncCanPush_ = false;
 };
 
 class VerificationDialog final : public QDialog {
@@ -464,6 +588,10 @@ public:
         addPicker(form, copy_("Checkout", "Kho mã"), repository_, "verificationBrowseRepository", true);
         form->addRow(copy_("Exact commit", "Commit đã ghim"), revision_);
         addPicker(form, copy_("Reviewed Rust compiler", "Trình biên dịch Rust đã đối chiếu"), engine_, "verificationBrowseEngine", false);
+        productProfile_ = new QLineEdit(preferences_.value("verificationProductProfile").toString());
+        productProfile_->setObjectName("verificationProductProfile");
+        productProfile_->setPlaceholderText(copy_("Optional reviewed product JSON", "Hồ sơ JSON sản phẩm đã duyệt, tùy chọn"));
+        addPicker(form, copy_("Product profile", "Hồ sơ sản phẩm"), productProfile_, "verificationBrowseProfile", false);
         capabilities_ = new QComboBox;
         capabilities_->setObjectName("verificationCapability");
         form->addRow(benchmark ? copy_("Workload", "Khối lượng đo") : copy_("Check", "Kiểm tra"), capabilities_);
@@ -485,8 +613,13 @@ public:
 
         auto *tabs = new QTabWidget;
         tabs_ = tabs;
+        auto *results = new QWidget;
+        auto *resultsLayout = new QVBoxLayout(results);
+        samples_ = new QVBoxLayout;
+        resultsLayout->addLayout(samples_);
         output_ = textArea(true, "verificationOutput");
-        tabs->addTab(output_, copy_("Commands and results", "Lệnh và kết quả"));
+        resultsLayout->addWidget(output_, 1);
+        tabs->addTab(results, copy_("Commands and results", "Lệnh và kết quả"));
         auto *history = new QWidget;
         auto *historyLayout = new QVBoxLayout(history);
         auto *historyActions = new QHBoxLayout;
@@ -530,7 +663,7 @@ public:
         connect(historyWrite_, &QPushButton::clicked, this, [this] { historyAction("Export"); });
         connect(historyRun_, &QComboBox::currentIndexChanged, this, [this] { controls(); });
         connect(capabilities_, &QComboBox::currentIndexChanged, this, [this] { invalidate(); });
-        for (auto *field : {repository_, revision_, engine_})
+        for (auto *field : {repository_, revision_, engine_, productProfile_})
             connect(field, &QLineEdit::textChanged, this, [this] {
                 const QSignalBlocker block(capabilities_);
                 capabilities_->clear();
@@ -586,14 +719,14 @@ private:
     void submit(const QString &action, const QJsonObject &request, Reply reply) {
         // The selected tool target is data, never the origin of the verification script.
         invoke(this, source_, copy_, Workflow::verification, action, request, engine_->text().trimmed(),
-               std::move(reply), target());
+               std::move(reply), target(), productProfile_->text().trimmed());
     }
 
     void controls() {
         const bool idle = !busy_ && !running_;
-        for (auto *field : {repository_, revision_, engine_})
+        for (auto *field : {repository_, revision_, engine_, productProfile_})
             field->setEnabled(idle);
-        for (const auto &name : {"verificationBrowseRepository", "verificationBrowseEngine"})
+        for (const auto &name : {"verificationBrowseRepository", "verificationBrowseEngine", "verificationBrowseProfile"})
             findChild<QPushButton *>(name)->setEnabled(idle);
         discover_->setEnabled(idle);
         capabilities_->setEnabled(idle && capabilities_->count() > 0);
@@ -608,7 +741,44 @@ private:
                                  && compareBase_->currentData().toString() != historyRun_->currentData().toString());
     }
 
+    void showMeasurement(const QJsonObject &measurement) {
+        while (auto *item = samples_->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        QList<QPair<QString, double>> bars;
+        const auto samples = measurement.value("samplesMs").toArray();
+        for (qsizetype index = 0; index < qMin<qsizetype>(samples.size(), 8); ++index) {
+            const auto label = copy_("Sample %1", "Mẫu %1").arg(index + 1);
+            bars.append({label, samples.at(index).toDouble()});
+        }
+        if (bars.isEmpty()) {
+            const Fields statistics{{"medianMs", copy_("Median", "Trung vị")},
+                                    {"p95Ms", copy_("95th percentile", "Phân vị 95")},
+                                    {"maxMs", copy_("Maximum", "Lớn nhất")}};
+            for (const auto &[key, label] : statistics) {
+                const auto value = measurement.value(key);
+                if (value.isDouble())
+                    bars.append({label, value.toDouble()});
+            }
+        }
+        double maximum = 0;
+        for (const auto &bar : bars)
+            maximum = qMax(maximum, bar.second);
+        if (maximum <= 0)
+            return;
+        for (const auto &[label, value] : bars) {
+            auto *bar = new QProgressBar;
+            bar->setRange(0, 1000);
+            bar->setValue(qRound(1000 * value / maximum));
+            bar->setFormat(copy_("%1 · %2 ms", "%1 · %2 ms").arg(label).arg(value, 0, 'f', 3));
+            bar->setAccessibleName(bar->format());
+            samples_->addWidget(bar);
+        }
+    }
+
     void invalidate() {
+        showMeasurement({});
         fingerprint_.clear();
         summary_->hide();
         status_->setText(copy_("Discover or preview the selected software operation.",
@@ -631,7 +801,9 @@ private:
                 const auto capability = item.toObject();
                 const auto id = capability.value("id").toString();
                 const auto title = capability.value("label").toString(id);
-                if (id == (benchmark_ ? "rust-benchmark" : "rust-test") && capability.value("availability") == "AVAILABLE")
+                const auto kind = capability.value("kind").toString();
+                const bool supportedKind = benchmark_ ? kind == "software-benchmark" : kind == "test" || kind == "analysis";
+                if (supportedKind && capability.value("availability") == "AVAILABLE" && capability.value("integration") != "fixture")
                     capabilities_->addItem(title, id);
                 choices.append(title + "  ·  " + capability.value("availability").toVariant().toString());
                 const auto reason = capability.value("reason").toString();
@@ -668,6 +840,7 @@ private:
             return;
         }
         preferences_.setValue("verificationRustc", engine_->text().trimmed());
+        preferences_.setValue("verificationProductProfile", productProfile_->text().trimmed());
         preferences_.sync();
         runId_ = QUuid::createUuid().toString(QUuid::Id128);
         running_ = true;
@@ -675,6 +848,7 @@ private:
         controls();
         status_->setText(copy_("Running…", "Đang chạy…"));
         tabs_->setCurrentIndex(0);
+        showMeasurement({});
         monitor_.start();
         submit("Run", {{"checkId", capabilities_->currentData().toString()}, {"fingerprint", fingerprint_},
                        {"authorized", true}, {"runId", runId_}},
@@ -686,6 +860,7 @@ private:
             status_->setText(responseMessage(response, error));
             const auto result = response.value("result").toObject();
             const auto benchmark = result.value("benchmark").toObject();
+            showMeasurement(benchmark);
             const auto counts = result.value("counts").toObject();
             QStringList measures;
             if (counts.value("total").isDouble()) {
@@ -760,7 +935,10 @@ private:
                 for (const auto &item : result.value("runs").toArray()) {
                     const auto run = item.toObject();
                     const auto id = run.value("runId").toString();
-                    if (id.isEmpty() || run.value("checkId") != (benchmark_ ? "rust-benchmark" : "rust-test"))
+                    const auto kind = run.value("kind").toString();
+                    const bool measurement = kind == "software-benchmark" || run.value("checkId") == "rust-benchmark"
+                        || run.value("benchmark").isObject();
+                    if (id.isEmpty() || measurement != benchmark_)
                         continue;
                     const auto title = run.value("status").toString() + "  ·  " + id;
                     historyRun_->addItem(title, id);
@@ -803,6 +981,7 @@ private:
     QLineEdit *repository_ = nullptr;
     QLineEdit *revision_ = nullptr;
     QLineEdit *engine_ = nullptr;
+    QLineEdit *productProfile_ = nullptr;
     QComboBox *capabilities_ = nullptr;
     QComboBox *historyRun_ = nullptr;
     QComboBox *compareBase_ = nullptr;
@@ -811,6 +990,7 @@ private:
     QPlainTextEdit *historyOutput_ = nullptr;
     QTabWidget *tabs_ = nullptr;
     QLabel *summary_ = nullptr;
+    QVBoxLayout *samples_ = nullptr;
     QPushButton *discover_ = nullptr;
     QPushButton *preview_ = nullptr;
     QPushButton *run_ = nullptr;

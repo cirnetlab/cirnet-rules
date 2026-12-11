@@ -18,6 +18,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QProcess>
+#include <QPlainTextEdit>
 #include <QTextBrowser>
 #include <QPushButton>
 #include <QScreen>
@@ -26,6 +27,7 @@
 #include <QSplitter>
 #include <QSignalSpy>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -47,6 +49,8 @@ private slots:
     void nativeSession();
     void nativeAppearance();
     void independentWorkflow();
+    void operationalControls();
+    void nativeOperationalProduct();
     void taskOperationPreviews();
 
 private:
@@ -690,6 +694,186 @@ void DashboardTest::independentWorkflow()
     navigation->setCurrentRow(8);
     QTRY_VERIFY_WITH_TIMEOUT(observedProgress(), 46000);
     QVERIFY(snapshot(&reopened, "06-reports-and-evidence.png"));
+}
+
+void DashboardTest::operationalControls()
+{
+    const auto fixtureDir = QDir(connection_.repository);
+    QVERIFY(fixtureDir.mkpath("scripts"));
+    for (const auto &name : {"scripts/development-plan.ps1", "scripts/run-verification.ps1"}) {
+        QFile script(fixtureDir.filePath(name));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+    }
+    QSettings preferences(root_.filePath("operational.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    Dashboard window(connection_, preferences);
+    window.show();
+    auto *nav = window.findChild<QListWidget *>("navigation");
+    const auto openWorkflow = [&window] {
+        for (auto *button : window.findChildren<QPushButton *>("openWorkflow"))
+            if (button->isVisible())
+                return button;
+        return static_cast<QPushButton *>(nullptr);
+    };
+    nav->setCurrentRow(2);
+    QTRY_VERIFY(openWorkflow());
+    openWorkflow()->click();
+    auto *planning = window.findChild<QDialog *>("planningDialog");
+    QVERIFY(planning);
+    auto *tabs = planning->findChild<QTabWidget *>();
+    QVERIFY(tabs);
+    QTRY_VERIFY(tabs->isEnabled());
+    tabs->setCurrentIndex(3);
+    auto *state = planning->findChild<QLabel *>("planningSyncStatus");
+    auto *preview = planning->findChild<QPushButton *>("planningPreviewCommit");
+    auto *apply = planning->findChild<QPushButton *>("planningApplyPublication");
+    QTRY_VERIFY(state->text().contains("Modified"));
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(preview->isEnabled());
+    preview->click();
+    QTRY_VERIFY(apply->isEnabled());
+    auto *records = planning->findChild<QListWidget *>("planningPendingRecords");
+    QCOMPARE(records->count(), 1);
+    records->item(0)->setCheckState(Qt::Unchecked);
+    QVERIFY(!preview->isEnabled());
+    QVERIFY(!apply->isEnabled());
+    planning->reject();
+
+    nav->setCurrentRow(6);
+    QTRY_VERIFY(openWorkflow());
+    openWorkflow()->click();
+    auto *testing = window.findChild<QDialog *>("verificationDialog");
+    QVERIFY(testing);
+    auto *selector = testing->findChild<QComboBox *>("verificationCapability");
+    auto *profile = testing->findChild<QLineEdit *>("verificationProductProfile");
+    auto *previewRun = testing->findChild<QPushButton *>("verificationPreview");
+    auto *run = testing->findChild<QPushButton *>("verificationRun");
+    QTRY_VERIFY(profile->isEnabled());
+    profile->setText(root_.filePath("reviewed-product.json"));
+    testing->findChild<QPushButton *>("verificationDiscover")->click();
+    QTRY_COMPARE(selector->currentData().toString(), "product-checked-test");
+    QVERIFY(previewRun->isEnabled());
+    previewRun->click();
+    QTRY_VERIFY(run->isEnabled());
+    profile->setText(root_.filePath("another-product.json"));
+    QVERIFY(!run->isEnabled());
+    QVERIFY(!previewRun->isEnabled());
+    testing->reject();
+}
+
+void DashboardTest::nativeOperationalProduct()
+{
+    const auto setup = qEnvironmentVariable("CIRNET_OPERATIONAL_DEMO");
+    if (setup.isEmpty())
+        QSKIP("No reviewed product profiles selected.");
+    QVERIFY(QGuiApplication::platformName() == "windows");
+    QFile input(setup);
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    const auto config = QJsonDocument::fromJson(input.readAll()).object();
+    const auto folder = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    const DashboardConnection actual{
+        qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY"), qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
+        {}, false, false, false, QDir(folder).filePath("dashboard-product-runs")
+    };
+    QSettings preferences(QDir(folder).filePath("operational-review.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    preferences.setValue("vietnamese", true);
+    preferences.setValue("light", false);
+    preferences.remove("verificationProductProfile");
+    Dashboard window(actual, preferences);
+    window.setAttribute(Qt::WA_ShowWithoutActivating);
+    window.resize(1200, 850);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto chooseYes = [] {
+        QTimer::singleShot(0, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                if (auto *yes = box->button(QMessageBox::Yes))
+                    yes->click();
+        });
+    };
+    auto *nav = window.findChild<QListWidget *>("navigation");
+    nav->setCurrentRow(2);
+    auto *sourceState = window.findChild<QLabel *>("availability");
+    QTRY_VERIFY_WITH_TIMEOUT(sourceState->text().startsWith(QString::fromUtf8("Đã quan sát")), 45000);
+    for (auto *control : window.findChildren<QPushButton *>("openWorkflow"))
+        if (control->isVisible()) {
+            control->click();
+            break;
+        }
+    auto *plan = window.findChild<QDialog *>("planningDialog");
+    QVERIFY(plan);
+    auto *sync = plan->findChild<QTabWidget *>();
+    QTRY_VERIFY_WITH_TIMEOUT(sync->isEnabled(), 35000);
+    sync->setCurrentIndex(3);
+    auto *syncState = plan->findChild<QLabel *>("planningSyncStatus");
+    QTRY_VERIFY_WITH_TIMEOUT(syncState->text().startsWith(QString::fromUtf8("Cục bộ")), 35000);
+    QVERIFY(!plan->findChild<QPushButton *>("planningPreviewCommit")->isEnabled());
+    QVERIFY(plan->grab().save(QDir(folder).filePath("01-planning-sync-dark-vi.png")));
+    plan->reject();
+    QTRY_VERIFY(!window.findChild<QDialog *>("planningDialog"));
+
+    const auto nativeSamples = config.value("productRuns").toArray();
+    QVERIFY(!nativeSamples.isEmpty());
+    for (const auto &entry : nativeSamples) {
+        const auto runSpec = entry.toObject();
+        const bool benchmark = runSpec.value("benchmark").toBool();
+        auto *navigation = window.findChild<QListWidget *>("navigation");
+        navigation->setCurrentRow(benchmark ? 7 : 6);
+        auto *availability = window.findChild<QLabel *>("availability");
+        QTRY_VERIFY_WITH_TIMEOUT(availability->text().startsWith(QString::fromUtf8("Đã quan sát")), 46000);
+        for (auto *button : window.findChildren<QPushButton *>("openWorkflow"))
+            if (button->isVisible()) {
+                button->click();
+                break;
+            }
+        auto *dialog = window.findChild<QDialog *>("verificationDialog");
+        QVERIFY(dialog);
+        auto *profile = dialog->findChild<QLineEdit *>("verificationProductProfile");
+        QTRY_VERIFY_WITH_TIMEOUT(profile->isEnabled(), 30000);
+        profile->setText(runSpec.value("profile").toString());
+        dialog->findChild<QLineEdit *>("verificationRepository")->setText(runSpec.value("repository").toString());
+        dialog->findChild<QLineEdit *>("verificationRevision")->setText(runSpec.value("revision").toString());
+        auto *discover = dialog->findChild<QPushButton *>("verificationDiscover");
+        discover->click();
+        auto *check = dialog->findChild<QComboBox *>("verificationCapability");
+        const auto checkId = runSpec.value("checkId").toString();
+        QTRY_VERIFY_WITH_TIMEOUT(discover->isEnabled(), 47000);
+        QVERIFY2(check->findData(checkId) >= 0,
+                 qPrintable(dialog->findChild<QPlainTextEdit *>("verificationOutput")->toPlainText()));
+        check->setCurrentIndex(check->findData(checkId));
+        auto *run = dialog->findChild<QPushButton *>("verificationRun");
+        QVERIFY(!run->isEnabled());
+        dialog->findChild<QPushButton *>("verificationPreview")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 45000);
+        const auto existingRun = runSpec.value("existingRunId").toString();
+        auto *status = dialog->findChild<QLabel *>("verificationStatus");
+        if (existingRun.isEmpty()) {
+            chooseYes();
+            run->click();
+            QTRY_VERIFY_WITH_TIMEOUT(discover->isEnabled(), 360000);
+            QVERIFY2(status->text().startsWith("PASS"), qPrintable(status->text()));
+        } else {
+            // Inspect an already measured run without repeating the workload.
+            dialog->findChild<QTabWidget *>()->setCurrentIndex(1);
+            auto *history = dialog->findChild<QComboBox *>("verificationHistoryRun");
+            dialog->findChild<QPushButton *>("verificationHistory")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(history->findData(existingRun) >= 0, 45000);
+            history->setCurrentIndex(history->findData(existingRun));
+            dialog->findChild<QPushButton *>("verificationInspect")->click();
+            auto *report = dialog->findChild<QPlainTextEdit *>("verificationHistoryOutput");
+            QTRY_VERIFY_WITH_TIMEOUT(report->toPlainText().contains(existingRun), 45000);
+            QVERIFY2(status->text().startsWith("PASS"), qPrintable(status->text()));
+            if (benchmark)
+                QVERIFY(report->toPlainText().contains("\"medianMs\""));
+        }
+        const auto screenshot = runSpec.value("image").toString();
+        if (!screenshot.isEmpty())
+            QVERIFY(dialog->grab().save(QDir(folder).filePath(screenshot)));
+        dialog->reject();
+        QTRY_VERIFY(!window.findChild<QDialog *>("verificationDialog"));
+    }
 }
 
 QTEST_MAIN(DashboardTest)

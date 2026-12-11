@@ -15,6 +15,27 @@ int main(int argc, char **argv)
         const int index = arguments.indexOf(key);
         return index < 0 ? QString{} : arguments.value(index + 1);
     };
+
+    const auto action = get("-Action");
+    if (!action.isEmpty()) {
+        QJsonObject result;
+        if (action == "List")
+            result = {{"basis", QString(64, 'a')}, {"records", QJsonArray{}}};
+        if (action == "SyncStatus")
+            result = {{"state", "modified"}, {"canCommit", true}, {"canPush", false},
+                      {"pendingRecordIds", QJsonArray{"plan-01"}}};
+        if (action == "PreviewPublication")
+            result = {{"fingerprint", QString(64, 'b')}, {"operation", "commit"}, {"recordIds", QJsonArray{"plan-01"}}};
+        if (action == "Discover" && get("-ProductProfile").endsWith("reviewed-product.json"))
+            result = {{"capabilities", QJsonArray{QJsonObject{{"id", "product-checked-test"}, {"kind", "test"},
+                       {"availability", "AVAILABLE"}, {"label", "Product test"}}}}};
+        if (action == "Preview")
+            result = {{"fingerprint", QString(64, 'd')}};
+        const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"status", "PASS"}, {"result", result}})
+            .toJson(QJsonDocument::Compact);
+        std::fwrite(json.constData(), 1, json.size(), stdout);
+        return 0;
+    }
     const auto query = get("-Query");
     if (query == "Slow") {
         QThread::msleep(5000);

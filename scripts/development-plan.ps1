@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidateSet('List', 'Read', 'Save', 'Context', 'RecordProgress')] [string]$Action,
+    [Parameter(Mandatory)] [ValidateSet('List', 'Read', 'Save', 'Context', 'RecordProgress', 'SyncStatus', 'PreviewPublication', 'Publish', 'Export')] [string]$Action,
     [Parameter(Mandatory)] [string]$Repository,
     [string]$RequestFile,
     [switch]$ConfirmOwner,
@@ -13,20 +13,24 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'continuity/Repository.psm1')
 Import-Module (Join-Path $PSScriptRoot 'management/DevelopmentPlan.psm1')
 
-$actionName = @('List', 'Read', 'Save', 'Context', 'RecordProgress') -eq $Action
+$actionName = @('List', 'Read', 'Save', 'Context', 'RecordProgress', 'SyncStatus', 'PreviewPublication', 'Publish', 'Export') -eq $Action
 $reply = [ordered]@{ schemaVersion = 1; action = [string]$actionName; repository = $null; status = 'PASS'; result = $null }
 try {
     $request = $null
-    if ($Action -ine 'List') {
-        if ($RequestFile) {
-            $source = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RequestFile))
-        }
-        elseif ([Console]::IsInputRedirected) { $source = [Console]::OpenStandardInput() }
-        else { Stop-PlanOperation 'Supply request JSON on standard input or with -RequestFile.' }
-        try { $request = ConvertFrom-PlanJson (Read-PlanText $source 256KB) }
-        finally { $source.Dispose() }
+    $source = $null
+    $optional = $Action -in @('List', 'SyncStatus')
+    if ($RequestFile) {
+        $source = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RequestFile))
     }
-    elseif ($RequestFile) { Stop-PlanOperation 'List does not take a request payload.' }
+    elseif ([Console]::IsInputRedirected) { $source = [Console]::OpenStandardInput() }
+    if ($null -ne $source) {
+        try { $inputText = Read-PlanText $source 256KB }
+        finally { $source.Dispose() }
+        if ($inputText.Trim()) { $request = ConvertFrom-PlanJson $inputText }
+    }
+    if ($null -eq $request -and -not $optional) {
+        Stop-PlanOperation 'Supply request JSON on standard input or with -RequestFile.'
+    }
 
     try { $target = Get-ContinuityRepository $Repository }
     catch { Stop-PlanOperation 'Select an accessible, absolute Git worktree root.' 'BLOCKED' }

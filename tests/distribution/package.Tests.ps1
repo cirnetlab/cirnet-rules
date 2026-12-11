@@ -164,9 +164,9 @@ Read [Checklist][check].
     }
 
     $workflowSources = @('scripts/development-plan.ps1', 'scripts/management/DevelopmentPlan.psm1',
-        'scripts/run-verification.ps1', 'scripts/quality/Independent.psm1')
+        'scripts/run-verification.ps1', 'scripts/quality/Independent.psm1', 'scripts/quality/Product.psm1')
     $operationalPaths = @(Get-CirnetOperationalSourcePaths -TrackedPaths @(
-        'scripts/quality/Independent.psm1', 'scripts/quality/Adapters.psm1', 'scripts/unreviewed.ps1'
+        'scripts/quality/Independent.psm1', 'scripts/quality/Adapters.psm1', 'scripts/quality/Product.psm1', 'scripts/unreviewed.ps1'
     ))
     foreach ($path in $workflowSources) {
         Assert-BundleTest (@($operationalPaths | Where-Object { $_ -ceq $path }).Count -eq 1) "Operational composition must select '$path' once."

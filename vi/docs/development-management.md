@@ -43,6 +43,34 @@ và không có origin. Tùy chọn khởi chạy Dashboard `--isolated-authoring
 phạm vi tương ứng. Giữ hồ sơ Context đã nhập ở trạng thái chuẩn bị và theo dõi
 [các cổng quản trị](#pilot-phase-7-và-các-cổng-quản-trị).
 
+### Phát hành hồ sơ kế hoạch qua Git
+
+Dùng `-Action SyncStatus` trên checkout đã duyệt trước khi phát hành. Trạng
+thái phát hành phản ánh ref `origin/cirnet-planning` quan sát gần nhất tại
+máy cục bộ. Khi có xung đột, review các hồ sơ đang cạnh tranh và đối chiếu
+với trạng thái hiện hành trước khi thử lại. Vẫn có thể sử dụng dữ liệu kế
+hoạch cục bộ trước khi phát hành.
+
+1. Gọi `PreviewPublication` với `{"operation":"commit","recordIds":["plan-1"]}`
+   để review phạm vi hồ sơ. Bỏ `recordIds` để xem trước toàn bộ hồ sơ đang
+   chờ. Sau khi chủ dự án cho phép lựa chọn đó, gọi `Publish` với cùng yêu
+   cầu, `fingerprint` từ bước xem trước và `"confirmOwner":true`.
+2. Gọi lại `PreviewPublication` với `{"operation":"push"}`. Sau khi chủ dự án
+   cho phép đẩy riêng, gọi `Publish` với cùng thao tác, `fingerprint` mới và
+   `"confirmOwner":true`.
+3. Người đọc GitHub được cấp quyền xác định `refs/heads/cirnet-planning` và
+   đọc `management/development-plans.json` tại commit chính xác đã review.
+   Khi revision đó có sẵn cục bộ, truyền `publishedRevision` cho `List`,
+   `Read`, `Context` hoặc `Export`. Người đọc từ xa chỉ mở được liên kết bằng
+   chứng nếu họ có quyền truy cập artifact được tham chiếu.
+
+Nhánh này phát hành hồ sơ kế hoạch và lịch sử của chúng. Nhánh nguồn hiện
+hành và index giữ nguyên. Làm mới trạng thái Git cục bộ đọc lại tracking ref
+cục bộ. Khi chủ dự án cho phép cập nhật riêng, tải đúng ref đó bằng lệnh sau
+rồi mở lại bản xem trước.
+
+    git fetch origin refs/heads/cirnet-planning:refs/remotes/origin/cirnet-planning
+
 ## Kiểm thử và benchmark độc lập
 
 Mở **Kiểm thử** hoặc **Benchmark**, chọn worktree cục bộ và commit chính xác,
@@ -79,21 +107,84 @@ chất lượng hiện có](#quản-lý-chất-lượng-hợp-nhất) để xem 
 hơn, phân tích ảnh hưởng, tái sử dụng bằng chứng và dùng fixture tích hợp.
 [Benchmark Agent](behavioral-evaluation.md) là tùy chọn với quyền riêng.
 
+### Hồ sơ kiểm chứng sản phẩm
+
+Trong **Kiểm thử** hoặc **Benchmark**, đặt **Hồ sơ sản phẩm** thành tệp
+JSON đã review cho worktree và revision chính xác đã chọn. CLI dùng cùng hồ
+sơ và engine.
+
+```powershell
+./scripts/run-verification.ps1 -Action Discover -Repository $checkout -Revision $commit -ProductProfile $profile
+```
+
+Đặt `$profile` thành đường dẫn tuyệt đối trên máy cục bộ. Hồ sơ gắn checkout
+và revision sản phẩm, bộ chọn workload đã review, tệp thực thi, hướng dẫn
+chủ quản và vị trí phụ thuộc. Review lệnh và điều kiện tiên quyết trong
+Preview. Sau khi được phép, truyền fingerprint trả về vào yêu cầu Run hiện
+có. Xem trước lại khi hồ sơ hoặc source thay đổi. Giữ kết quả thô và chỉ so
+sánh các lượt chạy có workload và môi trường đo tương thích.
+
+Ví dụ, tạo hồ sơ cục bộ cho phép kiểm ranh giới của Interface từ checkout đã
+review, commit đầy đủ và đường dẫn Node đã cài.
+
+    @{
+        schemaVersion = 1
+        repository = $checkout
+        revision = $commit
+        checks = @(@{
+            id = 'npm:check:boundaries'
+            adapter = 'npm-node'
+            selector = 'check:boundaries'
+            executable = $node
+            ownerGuide = 'docs/en/contributing/verification.md'
+        })
+    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $profile -Encoding utf8
+
+Các bộ chọn sản phẩm hỗ trợ kiểm thử Cargo, Clippy, script Node trực tiếp,
+Vitest, Playwright, ESLint và benchmark bảng linh kiện Interface. Dùng
+dependencyRoot cho thư mục phụ thuộc sẵn có khi phép kiểm yêu cầu. Chọn cache
+trình duyệt cục bộ đã review qua browserRoot cho Playwright. Bước dò hiển thị
+điều kiện còn thiếu. CMake/CTest và RTL dùng engine kiểm chứng hiện có của
+chủ quản.
+
 ## Context đã chuẩn bị và các giao diện kỹ thuật được duy trì
 
-[Kho Context đã chuẩn bị](../../management/context/project-state.md) là bản chiếu cục bộ của mốc Context đã commit. Kho phục vụ review và tra cứu chỉ đọc. Các client Chat và Agent tiếp tục dùng nguồn Context đã cấu hình. DEC-001, DEC-003 và DEC-008 vẫn có hiệu lực cho đến khi chủ dự án thay đổi rõ ràng. [Nguồn thẩm quyền](https://github.com/cirnetlab/cirnet-context/blob/bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf/AGENTS.md)
+[Kho Context đã chuẩn bị](../../management/context/project-state.md) là bản
+chiếu chỉ đọc để review. Các client tiếp tục dùng Context gốc và [quy định
+quản trị](https://github.com/cirnetlab/cirnet-context/blob/bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf/AGENTS.md)
+hiện hành. DEC-001, DEC-003 và DEC-008 vẫn có hiệu lực tại đó cho đến khi
+chủ dự án cho phép thay thế.
 
-| Ranh giới | Chủ quản và lưu trữ |
+### Manifest chuyển đổi và chủ quản hồ sơ đề xuất
+
+[Manifest tệp](../../management/context/migration-manifest.json) ghim commit
+Context `bbe97ecb7cd8ffd0bc24dd3128b3b34bebb862bf` và cây
+`24f6fc9a9c86f28ba9dba8aac82026272069bf0c`. Đối chiếu cục bộ với baseline
+Testing `d1923f3bb8dfb8bb064db469038f4f4355bdc53a` đã kiểm tra đủ 73 tệp
+nguồn. Bản nhập gồm 24 tệp vận hành và 22 tệp lịch sử. Gói Git phục hồi giữ
+27 tệp chỉ có trong snapshot, gồm kiến trúc, Rules, Skills và Project
+Instructions gốc. Các byte của bản nhập khớp nguồn ngoài 103 thay đổi liên
+kết liệt kê trong manifest. [Giấy phép Context](../../management/context/LICENSE)
+
+| Hồ sơ | Ánh xạ được giữ và chủ quản sau khi được phép chuyển giao |
 | --- | --- |
-| Lập kế hoạch và đặc tả | [State](../../management/context/project-state.md), [Roadmap](../../management/context/roadmap.md) và hồ sơ nhiệm vụ đã duyệt chứa kế hoạch, phạm vi, phụ thuộc và tiêu chí nghiệm thu. Các đặc tả kỹ thuật giữ chủ quản hiện hành. |
-| Nhiệm vụ, quyết định và vấn đề | `management/context/tasks/`, `decisions/` và `known-issues/` chứa hồ sơ có thể chỉnh sửa khi chính thức áp dụng. ID giữ nguyên. Nhiệm vụ đã kết thúc và hồ sơ đã giải quyết hoặc bị thay thế nằm trong kho lịch sử đã niêm phong. |
-| Thực thi và tiến độ Agent | [Task Continuity](task-continuity.md) quản lý checkpoint, tiếp tục và bàn giao. Tiến độ, phê duyệt phạm vi, nghiệm thu và phát hành là các sự kiện riêng. |
-| Kiểm chứng, bằng chứng và adapter | Các engine kiểm chứng, benchmark, kiểm soát tiến trình, đóng gói và cài đặt giữ điểm vào và trách nhiệm quản lý bằng chứng. Quy trình độc lập dùng các điểm vào cục bộ được hỗ trợ. |
-| Lịch sử | Có thể đọc [Changelog](../../management/context/archive/changelog.md), chỉ mục theo ngày, liên kết bằng chứng gốc và hồ sơ đã lưu. [Manifest nhập liệu](../../management/context/migration-manifest.json) gắn mỗi tệp với nguồn và ghi nhận gói Git phục hồi đã đối chiếu từng byte. [Giấy phép Context](../../management/context/LICENSE) |
+| Lộ trình, mốc, kế hoạch, tiến độ và lịch sử phiên bản hiện hành | `management/development-plans.json` của Testing là sổ kế hoạch hiện hành duy nhất. Tại baseline đã review, tệp chưa tồn tại và `List` trả về số hồ sơ và mục tiến độ bằng 0. [Lộ trình nhập](../../management/context/roadmap.md) và [State](../../management/context/project-state.md) giữ ưu tiên, yêu cầu, phụ thuộc và điểm chặn cũ. |
+| Nhiệm vụ cũ còn mở | Giữ ID `NV-003` và `NV-004` ở trạng thái `IN_REVIEW`, `NV-005` ở trạng thái `APPROVED`. Testing giữ các hồ sơ này trong [tasks](../../management/context/tasks/README.md). Kế hoạch kế nhiệm đã duyệt có thể tham chiếu đường dẫn cũ và tiếp quản kế hoạch, tiến độ sau đó. Giữ phê duyệt, trạng thái, bằng chứng gốc và chỉ một nguồn có thẩm quyền với các cập nhật tiếp theo. |
+| Quyết định và vấn đề | Testing giữ `DEC-001` đến `DEC-011` và các vấn đề mở `ISSUE-001`, `ISSUE-004`, `ISSUE-005` trong [chỉ mục quyết định](../../management/context/decisions.md) và [chỉ mục vấn đề](../../management/context/known-issues.md). Hồ sơ quản trị được áp dụng phải ghi nhận mọi thay thế được phép và giữ lịch sử quyết định trước đó. |
+| Hồ sơ lịch sử | `NV-001`, `NV-002`, `NV-006`, `NV-007`, `NV-008`, `NV-009`, `NV-010`, `NV-011`, hai vấn đề đã giải quyết `ISSUE-002` và `ISSUE-003`, cùng [lịch sử theo ngày](../../management/context/archive/changelog.md) nằm trong kho đã niêm phong. Giữ ID, trạng thái, tham chiếu phê duyệt, liên kết bằng chứng và gói Git đã kiểm tra. |
+| Thực thi, Rules và bằng chứng | [Task Continuity](task-continuity.md) trong từng worktree chủ quản giữ checkpoint, Task Key và liên kết kho mã. Rules, Skills kỹ thuật và [nguồn kiến trúc](../policies/architecture.md) giữ chủ quản hiện hành. Engine kiểm chứng và chủ dự án sản phẩm giữ bằng chứng của mình. Giữ revision chính xác và công bố giới hạn truy cập bằng chứng cục bộ. |
 
-Markdown trong Git là nguồn chuẩn của kế hoạch và dữ liệu nhiệm vụ. Lõi Rust đọc dữ liệu cục bộ và cung cấp cùng kết quả truy vấn dưới dạng dễ đọc và JSON.
+Đối chiếu tại các revision đã review cho thấy nội dung khớp và sổ kế hoạch
+không có xung đột. Bản nhập giữ các hạng mục lộ trình sản phẩm đang hoãn,
+phạm vi chưa giải quyết và hồ sơ còn chờ review. Trình đọc lịch sử tra cứu
+được ID chính xác, kể cả hồ sơ đã lưu. Chủ dự án cần review ID nguồn, yêu
+cầu, phụ thuộc, nghiệm thu còn chờ và bằng chứng trước khi trao thẩm quyền
+cho ánh xạ kế nhiệm.
 
 ## Đọc và kiểm tra bằng Python
+
+Lõi Rust cũng đọc hồ sơ Markdown đã chuẩn bị và trả kết quả truy vấn dưới
+dạng văn bản và JSON.
 
 Chạy từ checkout CIRNET Testing với Python 3.10 trở lên và thư viện chuẩn.
 
@@ -301,14 +392,46 @@ Kho GitHub hiện tại là [CIRNET Testing](https://github.com/cirnetlab/cirnet
 cục bộ đã xác minh. Việc tìm checkpoint và artifact chấp nhận cả hai origin
 và dùng namespace gốc. Hồ sơ lịch sử giữ ID kho và tham chiếu đã ghi.
 
-Rà soát trình tự migration có thể hoàn nguyên trước khi đổi định danh. Giữ
-Context làm nguồn thẩm quyền trong lúc chuẩn bị và diễn tập. DEC-001, DEC-003
-và DEC-008 giữ hiệu lực đến khi chủ dự án quyết định rõ. Kiểm tra đích cục bộ
-và định danh kho GitHub trước khi phê duyệt. Kiểm chứng seal của checkpoint,
-Task Key, liên kết kho mã và đường dẫn artifact trước khi di chuyển kho lưu
-trữ hoặc worktree. Duyệt riêng việc kích hoạt quản trị, phát hành, đổi tên,
-di chuyển và ngừng dùng Context. Diễn tập trong môi trường cô lập và duy
-trì một kho hồ sơ chuẩn có quyền ghi khi chuyển giao được phê duyệt.
+### Chuyển giao Context có thể hoàn nguyên
+
+Kiểm chứng cục bộ về mức độ sẵn sàng đã đạt. Chuyển giao chính thức ở trạng
+thái **BLOCKED** chờ chủ dự án cho phép. Tra cứu từ phiên Chat mới có quyền
+ở trạng thái **NOT_RUN**. Dùng lại diễn tập phục hồi Phase 7 và bằng chứng
+tương thích đổi tên. Alias kho mã giữ namespace checkpoint và artifact
+hiện có. Worktree vẫn phải khớp liên kết của checkpoint.
+
+1. **Đối chiếu revision chốt.** Sau khi chủ dự án cho phép, tạm dừng ghi vào
+   Context gốc, ghi nhận chính xác commit/cây và chờ các lượt ghi đang xử lý.
+   Kiểm tra sai khác so với manifest và sổ kế hoạch hiện hành. Review ánh xạ
+   và giữ nguyên ID, trạng thái phê duyệt. Sao lưu ref, cấu hình client, dấu
+   niêm phong và liên kết checkpoint, tham chiếu artifact. Kiểm tra mã băm
+   và phục hồi bản sao trong môi trường cô lập.
+2. **Review quản trị và phát hành.** Xin phê duyệt quyết định thay thế, nguồn
+   ghi duy nhất và phạm vi phát hành chính xác. Tạm dừng ghi hồ sơ thông
+   thường khi phát hành commit đã review và sổ kế hoạch được duyệt riêng.
+   Kiểm tra định danh kho, revision và byte hồ sơ.
+3. **Cập nhật consumer đã duyệt.** Trỏ Dashboard, CLI và Chat liên quan tới
+   checkout Testing đã review hoặc các revision đã phát hành. Áp dụng
+   [Project Instructions đề xuất](../../agent-chat.md) trên từng client
+   được phép và giữ tham chiếu lịch sử đã ghim. Giữ vị trí artifact,
+   checkpoint và liên kết gốc. Nếu cần đổi tên hoặc di chuyển, kiểm tra
+   đích và xin phép riêng.
+4. **Kiểm chứng phiên mới và kích hoạt.** Với mỗi tài khoản dự kiến, kiểm tra
+   revision được cấp quyền, lộ trình, kế hoạch, tiến độ và changelog đã phát
+   hành. Tra cứu một ID cũ còn mở và một mục changelog lịch sử theo ngày. Xác nhận việc ghi cần chủ dự án
+   cho phép rõ ràng. Báo dữ liệu chưa phát hành và chờ kích hoạt trong khi
+   hồ sơ bắt buộc chưa truy cập được. Sau khi chủ dự án nghiệm thu kiểm chứng
+   và cho phép kích hoạt, mở Testing làm nguồn ghi duy nhất và ghi nhận
+   revision kích hoạt. Review độc lập lần cập nhật được phép đầu tiên.
+5. **Chuyển Context gốc sang chỉ đọc.** Sau khi chủ dự án nghiệm thu và cho
+   phép ngừng sử dụng riêng, giữ kho gốc đã chốt, URL lịch sử chính xác, gói
+   Git và bằng chứng phục hồi.
+
+Trước khi kích hoạt, hoàn nguyên bằng cách khôi phục cấu hình consumer cũ
+và mở ghi ở nguồn gốc sau khi xác nhận bản ứng viên chưa nhận lượt ghi nào.
+Sau khi kích hoạt, tạm dừng cả hai nguồn ghi. Giữ các revision Testing và
+sự kiện đã duyệt, đối chiếu dưới sự review của chủ dự án, rồi chỉ mở lại
+nguồn đã được phép. Kiểm tra lại truy cập của consumer và phục hồi checkpoint.
 
 ## Lộ trình
 
@@ -323,4 +446,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: 2b192aa47ac712129e0a8a4d9007808b7a93aec882f14f6f521cec90b7fd20e7 -->
+<!-- source-sha256: f52951f5bd0a6c6e6694a1e7492a847baa3ec0ca38ae9eaa500edbd00b46888e -->

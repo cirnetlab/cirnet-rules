@@ -159,3 +159,5 @@ finally {
         $resolved.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unsafe isolated test cleanup path.' }
     Remove-Item -Recurse -Force -LiteralPath $resolved.FullName
 }
+
+exit 0
