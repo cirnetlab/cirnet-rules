@@ -19,6 +19,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFrame>
+#include <QDir>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QIcon>
 #include <QIconEngine>
@@ -460,10 +462,27 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     status_ = plainLabel("availability");
     status_->setWordWrap(true);
     main->addWidget(status_);
-    notice_ = plainLabel("notice");
-    notice_->setWordWrap(true);
-    notice_->hide();
-    main->addWidget(notice_);
+    toast_ = new QFrame(workspace);
+    toast_->setObjectName("workspaceToast");
+    auto *toastLayout = new QGridLayout(toast_);
+    toastLayout->setContentsMargins(15, 9, 9, 12);
+    toastLayout->setHorizontalSpacing(8);
+    toastLayout->setVerticalSpacing(3);
+    toastTitle_ = plainLabel("workspaceToastTitle");
+    toastMessage_ = plainLabel("workspaceToastMessage");
+    toastMessage_->setWordWrap(true);
+    toastClose_ = new QPushButton(QStringLiteral("×"));
+    toastClose_->setObjectName("workspaceToastClose");
+    toastClose_->setFlat(true);
+    toastLayout->addWidget(toastTitle_, 0, 0);
+    toastLayout->addWidget(toastClose_, 0, 1, Qt::AlignRight);
+    toastLayout->addWidget(toastMessage_, 1, 0, 1, 2);
+    toastLayout->setColumnStretch(0, 1);
+    toast_->hide();
+    connect(toastClose_, &QPushButton::clicked, this, [this] {
+        noticeTimer_.stop();
+        toast_->hide();
+    });
 
     surface_ = new QStackedWidget;
     surface_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
@@ -485,10 +504,8 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
         adaptLayout();
     });
     connect(refresh_, &QPushButton::clicked, this, [this] {
-        if (requestState_ == RequestState::loading)
-            stopRefresh();
-        else
-            refresh();
+        if (refreshingVisibleQuery()) stopRefresh();
+        else refresh();
     });
     connect(new QShortcut(QKeySequence("Ctrl+B"), this), &QShortcut::activated, collapse_, &QPushButton::click);
     connect(new QShortcut(QKeySequence::Refresh, this), &QShortcut::activated, this, [this] {
@@ -513,7 +530,9 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
         }
         search_->open();
     });
-    connect(settings_, &DashboardSettings::applyRequested, this, &Dashboard::applySettings);
+    settings_->connectionChangeAllowed = [this] { return !hasActiveVerification(); };
+    connect(settings_, &DashboardSettings::applyRequested, this, &Dashboard::applyConnection);
+    connect(settings_, &DashboardSettings::preferencesChanged, this, &Dashboard::applyPreferences);
     const auto paintAppearance = [this](const DashboardAppearance &value) {
         appearance_ = value;
         light_ = value.isLight();
@@ -523,7 +542,10 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     connect(settings_, &DashboardSettings::appearancePreviewRequested, this, paintAppearance);
     connect(settings_, &DashboardSettings::appearanceApplied, this, [this, paintAppearance](const DashboardAppearance &value) {
         value.save(preferences_);
-        paintAppearance(value);
+        preferences_.setValue("light", value.isLight());
+        preferences_.setValue("fontSize", value.interfaceSize);
+        preferences_.sync();
+        if (value != appearance_) paintAppearance(value);
     });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this, paintAppearance] {
@@ -538,20 +560,27 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
             if (auto *page = workspaces_.value(key)) running |= static_cast<VerificationWorkspace *>(page)->isRunning();
         const int interval = running ? 10000 : 30000;
         if (activityTimer_.interval() != interval) activityTimer_.setInterval(interval);
-        if (activity_->isVisible() || running) activity_->refresh();
+        if (running || (refreshTimer_.isActive() && activity_->isVisible())) activity_->refreshIfStale(running ? 9 : 29);
     });
     activityTimer_.start();
     connect(&client_, &CoreClient::completed, this, &Dashboard::receivePage);
     connect(&detailClient_, &CoreClient::completed, this, &Dashboard::receiveDetail);
+    refreshTimer_.setParent(this);
+    refreshTimer_.setObjectName("workspaceBackgroundRefresh");
     refreshTimer_.setInterval(60000);
     connect(&refreshTimer_, &QTimer::timeout, this, [this] {
-        if (isVisible() && isActiveWindow() && !isMinimized())
-            refresh();
+        if (isVisible() && !isMinimized()) {
+            refresh(false);
+            startBackgroundRefresh();
+        }
     });
-    if (automatic)
-        refreshTimer_.start();
+    if (automatic) refreshTimer_.start();
+    backgroundTimer_.setSingleShot(true);
+    backgroundTimer_.setInterval(150);
+    connect(&backgroundTimer_, &QTimer::timeout, this, &Dashboard::nextBackgroundRead);
     noticeTimer_.setSingleShot(true);
-    connect(&noticeTimer_, &QTimer::timeout, notice_, &QWidget::hide);
+    connect(&noticeTimer_, &QTimer::timeout, toast_, &QWidget::hide);
+    QTimer::singleShot(500, this, &Dashboard::startBackgroundRefresh);
     applyAppearance();
     if (!connection_.fixture) {
         workspaceFor("Repositories");
@@ -717,14 +746,8 @@ void Dashboard::showPage(int index)
         }
     }
     previousPage_ = pageKey();
-    client_.cancel();
     detailClient_.cancel();
-    requests_.clear();
-    activeQuery_.clear();
-    failure_.clear();
-    homeObservations_.clear();
-    homeSupportingUnavailable_ = false;
-    requestState_ = RequestState::idle;
+    checkpointDetailPending_ = false;
     inspectorHidden_ = false;
     inspector_->show();
     selectedId_ = pageSelections_.value(previousPage_);
@@ -737,9 +760,8 @@ void Dashboard::showPage(int index)
         stateFilter_->clear();
         stateFilter_->addItem({}, pageStates_.value(previousPage_, preferences_.value(prefix + "/state").toString()));
     }
-    notice_->hide();
     renderPage();
-    refresh();
+    refresh(false);
 }
 
 void Dashboard::navigate(const QString &query)
@@ -784,15 +806,21 @@ void Dashboard::openSearchResult(const QString &route, const QString &id)
     }
 }
 
-void Dashboard::queueNotification(const QString &message, const QString &route, const QString &detail)
+bool Dashboard::queueNotification(const QString &message, const QString &route, const QString &detail)
 {
-    if (message.isEmpty() || (!notifications_.isEmpty() && notifications_.constFirst().message == message &&
-                              notifications_.constFirst().route == route && notifications_.constFirst().detail == detail))
-        return;
+    if (message.isEmpty()) return false;
+    if (!detail.isEmpty() && route == "Evidence") {
+        for (const auto &notice : std::as_const(notifications_))
+            if (notice.route == route && notice.detail == detail) return false;
+    } else if (!notifications_.isEmpty() && notifications_.constFirst().message == message
+               && notifications_.constFirst().route == route && notifications_.constFirst().detail == detail) {
+        return false;
+    }
     notifications_.prepend({message, route, detail, QDateTime::currentDateTime().toString("HH:mm")});
     if (notifications_.size() > 40) notifications_.removeLast();
     unreadNotifications_ = qMin(40, unreadNotifications_ + 1);
     notificationButton_->setText(QString::number(unreadNotifications_) + "  •");
+    return true;
 }
 
 void Dashboard::observeRuns(const QJsonObject &observation)
@@ -807,8 +835,10 @@ void Dashboard::observeRuns(const QJsonObject &observation)
         } else if (activeRuns_.contains(id)) {
             const auto workload = activeRuns_.take(id);
             const auto status = run.value("status").toString();
-            queueNotification(workload + "  ·  " + (state == "Interrupted"
-                ? label("Interrupted", "Gián đoạn") : status), "Evidence", id);
+            const auto kind = status == "PASS" ? NoticeKind::Success : status == "FAIL" ? NoticeKind::Error
+                : status == "BLOCKED" || state == "Interrupted" ? NoticeKind::Warning : NoticeKind::Information;
+            showNotice(workload + "  ·  " + (state == "Interrupted"
+                ? label("Interrupted", "Gián đoạn") : status), kind, "Evidence", id);
         }
     }
 }
@@ -877,22 +907,74 @@ void Dashboard::showColumnMenu(QTableView *table, const QString &preference, con
     menu.exec(at);
 }
 
-void Dashboard::applySettings(const DashboardConnection &connection, bool light, bool vietnamese,
-                              int fontSize, bool automatic)
+bool Dashboard::hasActiveVerification() const
 {
-    const bool sourceChanged = connection.repository != connection_.repository
-        || connection.revision != connection_.revision || connection.engine != connection_.engine
-        || connection.shell != connection_.shell || connection.fixture != connection_.fixture
-        || connection.profile != connection_.profile;
-    connection_ = connection;
-    if (sourceChanged) {
-        responses_.clear();
-        selectedCheckpoint_.clear();
+    for (const auto &key : {QStringLiteral("Quality"), QStringLiteral("Benchmark")})
+        if (auto *page = workspaces_.value(key); page && static_cast<VerificationWorkspace *>(page)->isRunning()) return true;
+    return false;
+}
+
+void Dashboard::applyConnection(const DashboardConnection &connection)
+{
+    client_.cancel();
+    detailClient_.cancel();
+    activeQuery_.clear();
+    requests_.clear();
+    responses_.clear();
+    observations_.clear();
+    queryErrors_.clear();
+    selectedCheckpoint_.clear();
+    activeRuns_.clear();
+    checkpointDetailPending_ = false;
+    ++workspaceGeneration_;
+    backgroundTimer_.stop();
+    backgroundReads_.clear();
+    backgroundReadPending_ = false;
+    discoveryKey_.clear();
+    for (auto *page : std::as_const(workspaces_)) {
+        surface_->removeWidget(page);
+        delete page;
     }
-    Q_UNUSED(light);
-    Q_UNUSED(fontSize);
-    vietnamese_ = vietnamese;
+    workspaces_.clear();
+    snapshotPages_.clear();
+    repositories_ = nullptr;
+    tools_ = nullptr;
+    activity_ = reports_ = nullptr;
+    cards_ = nullptr;
+    connection_ = connection;
+    target_ = {connection.repository, connection.revision, {}};
     updateSearchContext();
+    if (!connection_.fixture) {
+        preferences_.setValue("repository", connection_.repository);
+        preferences_.setValue("revision", connection_.revision);
+        preferences_.setValue("engine", connection_.engine);
+        preferences_.setValue("pwsh", connection_.shell);
+        preferences_.setValue("profile", connection_.profile);
+        preferences_.sync();
+        workspaceFor("Repositories");
+    }
+    navigate("Overview");
+    renderPage();
+    refresh(false);
+    startBackgroundRefresh();
+    showNotice(label("Trusted connection saved.", "Đã lưu kết nối tin cậy."), NoticeKind::Success);
+}
+
+void Dashboard::applyPreferences(bool vietnamese, bool automatic)
+{
+    const bool languageChanged = vietnamese_ != vietnamese;
+    vietnamese_ = vietnamese;
+    preferences_.setValue("vietnamese", vietnamese_);
+    preferences_.setValue("autoRefresh", automatic);
+    preferences_.sync();
+    if (automatic && !refreshTimer_.isActive()) {
+        refreshTimer_.start();
+        startBackgroundRefresh();
+    } else if (!automatic) {
+        refreshTimer_.stop();
+        backgroundReads_.clear();
+    }
+    if (!languageChanged) return;
     if (cards_) cards_->retranslate(vietnamese_);
     if (repositories_) repositories_->retranslate(vietnamese_);
     if (tools_) tools_->retranslate(vietnamese_);
@@ -908,120 +990,207 @@ void Dashboard::applySettings(const DashboardConnection &connection, bool light,
     }
     if (auto *progress = qobject_cast<QScrollArea *>(workspaces_.value("Progress")))
         retranslateProgressView(progress->widget(), vietnamese_);
-    if (!connection_.fixture) {
-        preferences_.setValue("repository", connection_.repository);
-        preferences_.setValue("revision", connection_.revision);
-        preferences_.setValue("engine", connection_.engine);
-        preferences_.setValue("pwsh", connection_.shell);
-        preferences_.setValue("profile", connection_.profile);
-    }
-    preferences_.setValue("light", light_);
-    preferences_.setValue("vietnamese", vietnamese_);
-    preferences_.setValue("fontSize", fontSize_);
-    preferences_.setValue("autoRefresh", automatic);
-    preferences_.sync();
-    if (automatic)
-        refreshTimer_.start();
-    else
-        refreshTimer_.stop();
+    for (const auto &key : {QStringLiteral("Quality"), QStringLiteral("Benchmark")})
+        if (auto *page = workspaces_.value(key)) static_cast<VerificationWorkspace *>(page)->retranslate(vietnamese_);
+    if (auto *planning = workspaces_.value("Roadmap")) retranslatePlanningWorkspace(planning, vietnamese_);
     settings_->retranslate(vietnamese_);
-    applyAppearance();
     adaptLayout();
-    if (sourceChanged && hasConnection()) {
-        selectRepository({connection_.repository, connection_.revision, {}});
-        navigate("Overview");
-    }
-    updateChrome();
-    showNotice(label("Preferences saved", "Đã lưu tùy chọn"));
+    renderPage();
 }
 
-void Dashboard::refresh()
+QString Dashboard::visibleQuery() const
 {
     const auto key = pageKey();
-    const bool workingOverview = showsIndependentRuns("Overview");
-    const bool independentEvidence = showsIndependentRuns("Evidence");
-    if (key == "Overview" && workingOverview) activity_->refresh();
-    if (key == "Evidence" && independentEvidence) {
-        reports_->refresh();
-        return;
-    }
-    if (key == "Settings" || key == "Progress" || key == "Repositories" || key == "Tools" ||
-        key == "Roadmap" || key == "Quality" || key == "Benchmark" ||
-        requestState_ == RequestState::loading || !hasConnection())
-        return;
+    if (showsIndependentRuns("Overview")) return "WorkingPlans";
+    if (showsIndependentRuns("Evidence") || key == "Settings" || key == "Progress" || key == "Repositories"
+        || key == "Tools" || (key == "Roadmap" && !connection_.fixture) || key == "Quality" || key == "Benchmark") return {};
+    return key;
+}
 
-    failure_.clear();
-    if (key == "Continuity" && checkpointDetailPending_) return;
-    requests_ = {workingOverview ? QStringLiteral("WorkingPlans") : key};
-    if (key == "Overview" && !workingOverview && !connection_.fixture) {
-        homeObservations_.clear();
-        homeSupportingUnavailable_ = false;
-        requests_ << "Roadmap" << "Evidence" << "Continuity";
+bool Dashboard::refreshingVisibleQuery() const
+{
+    const auto query = visibleQuery();
+    if (query.isEmpty()) return false;
+    if (activeQuery_ == query || requests_.contains(query)) return true;
+    if (query == "Overview")
+        for (const auto *support : {"Roadmap", "Evidence", "Continuity"})
+            if (activeQuery_ == support || requests_.contains(support)) return true;
+    return false;
+}
+
+void Dashboard::enqueueQuery(const QString &query, bool force, bool priority)
+{
+    if (query.isEmpty() || !hasConnection() || activeQuery_ == query || (query == "Continuity" && checkpointDetailPending_)) return;
+    if (!force && QDateTime::currentMSecsSinceEpoch() - observations_.value(query) < 60000) return;
+    if (requests_.contains(query)) {
+        if (priority) requests_.move(requests_.indexOf(query), 0);
+    } else if (priority) {
+        requests_.prepend(query);
+    } else {
+        requests_.append(query);
     }
-    requestState_ = RequestState::loading;
-    if (pageKey() == "Overview")
-        renderPage();
-    else
-        updateChrome();
-    requestNext();
+}
+
+void Dashboard::refresh(bool force)
+{
+    const auto key = pageKey();
+    if (showsIndependentRuns("Overview")) {
+        if (force) activity_->refresh();
+        else activity_->refreshIfStale();
+    }
+    if (showsIndependentRuns("Evidence")) {
+        if (force) reports_->refresh();
+        else reports_->refreshIfStale();
+    }
+    const auto query = visibleQuery();
+    enqueueQuery(query, force, true);
+    if (query == "Overview" && !connection_.fixture)
+        for (const auto *support : {"Roadmap", "Evidence", "Continuity"}) enqueueQuery(support, force);
+    if (!activeQuery_.isEmpty()) updateChrome();
+    else requestNext();
 }
 
 void Dashboard::stopRefresh()
 {
-    client_.cancel();
-    requests_.clear();
-    activeQuery_.clear();
-    failure_ = label("Refresh cancelled", "Đã hủy làm mới");
-    const auto query = showsIndependentRuns("Overview") ? QStringLiteral("WorkingPlans") : pageKey();
-    requestState_ = responses_.contains(query) ? RequestState::stale : RequestState::unavailable;
+    const auto query = visibleQuery();
+    if (!refreshingVisibleQuery()) return;
+    QStringList queries{query};
+    if (query == "Overview") queries << "Roadmap" << "Evidence" << "Continuity";
+    for (const auto &entry : queries) requests_.removeAll(entry);
+    if (queries.contains(activeQuery_)) {
+        client_.cancel();
+        activeQuery_.clear();
+    }
+    queryErrors_.insert(query, label("Refresh cancelled", "Đã hủy làm mới"));
+    requestNext();
     updateChrome();
 }
 
 void Dashboard::requestNext()
 {
+    if (!activeQuery_.isEmpty()) return;
     if (requests_.isEmpty()) {
-        activeQuery_.clear();
-        if (requestState_ == RequestState::loading)
-            requestState_ = RequestState::idle;
         updateChrome();
         return;
     }
     activeQuery_ = requests_.takeFirst();
-    client_.request(connection_, activeQuery_, activeQuery_ == "Continuity" && pageKey() == "Continuity"
-        ? selectedCheckpoint_ : QString{});
+    activeCheckpoint_ = activeQuery_ == "Continuity" ? selectedCheckpoint_ : QString{};
+    updateChrome();
+    client_.request(connection_, activeQuery_, activeCheckpoint_);
 }
 
 void Dashboard::receivePage(const QJsonObject &response, const QString &error)
 {
     const auto query = std::exchange(activeQuery_, QString{});
-    if (query.isEmpty())
+    if (query.isEmpty()) return;
+    const auto checkpoint = std::exchange(activeCheckpoint_, QString{});
+    if (query == "Continuity" && (checkpointDetailPending_ || checkpoint != selectedCheckpoint_)) {
+        requestNext();
         return;
-    if (error.isEmpty()) {
-        responses_.insert(query, response);
-        if ((query == "Overview" || query == "WorkingPlans") && activity_) {
-            QJsonObject plans;
-            for (const auto &item : response.value("sections").toArray()) {
-                if (item.toObject().value("id") == "Working plans") {
-                    plans = item.toObject();
-                    break;
-                }
-            }
-            activity_->setPlanObservation(plans);
-            search_->observePlans(plans);
-        }
-        if (pageKey() == "Overview" && query != "Overview" && query != "WorkingPlans")
-            homeObservations_.insert(query);
-    } else if (query == pageKey() || query == "WorkingPlans") {
-        if ((query == "Overview" || query == "WorkingPlans") && activity_) activity_->setPlanObservation({});
-        queueNotification(error, query);
-        requests_.clear();
-        failure_ = error;
-        requestState_ = responses_.contains(query) ? RequestState::stale : RequestState::unavailable;
-    } else {
-        homeSupportingUnavailable_ = true;
     }
-    renderPage();
+    const auto previous = responses_.value(query);
+    const bool support = visibleQuery() == "Overview" && !connection_.fixture
+        && (query == "Roadmap" || query == "Evidence" || query == "Continuity");
+    const auto beforeFailure = queryErrors_.value(query);
+    observations_.insert(query, QDateTime::currentMSecsSinceEpoch());
+    if (error.isEmpty()) {
+        queryErrors_.remove(query);
+        responses_.insert(query, response);
+    } else {
+        queryErrors_.insert(query, error);
+        if (query == visibleQuery() && error != beforeFailure) showNotice(error, NoticeKind::Warning);
+    }
+    const bool changed = error.isEmpty() && (previous.isEmpty() || previous.value("sections") != response.value("sections"));
+    if (query == "WorkingPlans" && activity_ && (changed || !error.isEmpty())) {
+        QJsonObject plans;
+        if (error.isEmpty())
+            for (const auto &item : response.value("sections").toArray())
+                if (item.toObject().value("id") == "Working plans") { plans = item.toObject(); break; }
+        activity_->setPlanObservation(plans);
+        search_->observePlans(plans);
+    }
+    if ((query == visibleQuery() && changed && query != "WorkingPlans") || (support && (changed || beforeFailure != error)))
+        renderPage();
     requestNext();
+}
+
+void Dashboard::startBackgroundRefresh()
+{
+    if (!isVisible() || isMinimized() || !hasConnection() || connection_.fixture ||
+        backgroundReadPending_ || !backgroundReads_.isEmpty()) return;
+    backgroundReads_ = {"History", "Quality", "Benchmark", "Reports", "Progress", "Planning", "Continuity"};
+    backgroundTimer_.start();
+}
+
+void Dashboard::nextBackgroundRead()
+{
+    if (!isVisible() || isMinimized()) {
+        backgroundReads_.clear();
+        return;
+    }
+    if (backgroundReads_.isEmpty() || backgroundReadPending_) return;
+    // Reads share a single background lane, separate from explicit verification operations.
+    const auto next = backgroundReads_.takeFirst();
+    if (next == "History") {
+        auto *testing = static_cast<VerificationWorkspace *>(workspaceFor("Quality"));
+        auto *benchmark = static_cast<VerificationWorkspace *>(workspaceFor("Benchmark"));
+        auto selectedScope = connection_;
+        selectedScope.repository = target_.path;
+        selectedScope.revision = target_.revision;
+        backgroundReadPending_ = true;
+        const auto generation = workspaceGeneration_;
+        const auto repository = QDir::cleanPath(QDir::fromNativeSeparators(selectedScope.repository));
+        const auto testHistory = testing->historyGeneration();
+        const auto benchmarkHistory = benchmark->historyGeneration();
+        requestVerification(this, connection_, selectedScope, vietnamese_, "History", {},
+            [this, testing, benchmark, repository, generation, testHistory, benchmarkHistory](const auto &reply, const auto &) {
+                if (generation != workspaceGeneration_) return;
+                backgroundReadPending_ = false;
+                if (reply.value("status") == "PASS") {
+                    const auto runs = reply.value("result").toObject().value("runs").toArray();
+                    testing->applyCachedHistory(repository, testHistory, runs);
+                    benchmark->applyCachedHistory(repository, benchmarkHistory, runs);
+                }
+                backgroundTimer_.start();
+            });
+        return;
+    }
+    if (next == "Quality" || next == "Benchmark") {
+        auto *workspace = static_cast<VerificationWorkspace *>(workspaceFor(next));
+        const auto key = workspace->discoveryKey();
+        if (!key.isEmpty() && key == discoveryKey_ &&
+            QDateTime::currentMSecsSinceEpoch() - discoveryObservedAt_ < 60000) {
+            workspace->applyCachedCapabilities(key, discoveryResponse_, {});
+        } else {
+            backgroundReadPending_ = true;
+            const auto generation = workspaceGeneration_;
+            if (workspace->preloadCapabilities([this, workspace, key, generation](const auto &reply, const auto &error) {
+                    if (generation != workspaceGeneration_) return;
+                    backgroundReadPending_ = false;
+                    // Failed observations stay local to the workspace and do not replace known-good capabilities.
+                    if (error.isEmpty() && reply.value("status") == "PASS") {
+                        discoveryKey_ = key;
+                        discoveryResponse_ = reply;
+                        discoveryObservedAt_ = QDateTime::currentMSecsSinceEpoch();
+                    }
+                    if (!reply.isEmpty() || !error.isEmpty()) workspace->applyCachedCapabilities(key, reply, error);
+                    backgroundTimer_.start();
+                })) return;
+            backgroundReadPending_ = false;
+        }
+    } else if (next == "Reports") {
+        workspaceFor("Evidence");
+        if (!activity_ || !reports_->reuseObservation(*activity_)) reports_->refreshIfStale(60);
+    } else if (next == "Progress") {
+        if (auto *area = qobject_cast<QScrollArea *>(workspaces_.value("Progress"))) refreshProgressView(area->widget());
+        else workspaceFor("Progress");
+    } else if (next == "Planning") {
+        workspaceFor("Roadmap");
+    } else {
+        for (const auto *query : {"Continuity", "Evidence", "Overview"}) enqueueQuery(query);
+        requestNext();
+    }
+    if (!backgroundReads_.isEmpty()) backgroundTimer_.start();
 }
 
 bool Dashboard::showsIndependentRuns(const QString &key) const
@@ -1097,6 +1266,13 @@ QWidget *Dashboard::workspaceFor(const QString &key)
                 navigate(route == "Repositories" ? "Repositories" : "Tools");
                 if (route == "Profile" && tools_) tools_->showProfiles();
             };
+            verification->runFinished = [this](const QString &status, const QString &workload, const QString &id) {
+                activeRuns_.remove(id);
+                const auto kind = status == "PASS" ? NoticeKind::Success : status == "FAIL" ? NoticeKind::Error
+                    : status == "BLOCKED" ? NoticeKind::Warning : NoticeKind::Information;
+                showNotice(workload + "  ·  " + status, kind, "Evidence", id);
+                if (refreshTimer_.isActive()) startBackgroundRefresh();
+            };
             if (target_.path != connection_.repository || !target_.profile.isEmpty())
                 verification->selectRepository(target_.path, target_.revision, target_.profile);
             page = verification;
@@ -1125,13 +1301,8 @@ QWidget *Dashboard::workspaceFor(const QString &key)
         if (key == "Overview" || key == "Evidence") {
             connect(qobject_cast<QTabWidget *>(page), &QTabWidget::currentChanged, this, [this, key] {
                 if (pageKey() != key) return;
-                client_.cancel();
-                activeQuery_.clear();
-                requests_.clear();
-                failure_.clear();
-                requestState_ = RequestState::idle;
                 renderPage();
-                refresh();
+                refresh(false);
             });
         }
         if (key == "Repositories" || key == "Tools")
@@ -1143,6 +1314,7 @@ QWidget *Dashboard::workspaceFor(const QString &key)
 
 void Dashboard::selectRepository(const WorkspaceRepository &repository)
 {
+    const auto previous = target_;
     target_ = repository.path.isEmpty()
         ? WorkspaceRepository{connection_.repository, connection_.revision, {}}
         : repository;
@@ -1157,6 +1329,11 @@ void Dashboard::selectRepository(const WorkspaceRepository &repository)
     for (const auto &key : {QStringLiteral("Quality"), QStringLiteral("Benchmark")})
         if (auto *page = workspaces_.value(key))
             static_cast<VerificationWorkspace *>(page)->selectRepository(target_.path, target_.revision, target_.profile);
+    if (isVisible() && !connection_.fixture && (previous.path != target_.path || previous.revision != target_.revision
+                                                || previous.profile != target_.profile)) {
+        startBackgroundRefresh();
+        if (!backgroundReads_.contains("History")) backgroundReads_.prepend("History");
+    }
     updateChrome();
 }
 
@@ -1167,7 +1344,7 @@ void Dashboard::closeEvent(QCloseEvent *event)
         if (workspace && workspace->isRunning()) {
             event->ignore();
             showNotice(label("Finish or cancel the active verification before closing.",
-                             "Hãy hoàn tất hoặc hủy lượt kiểm chứng đang chạy trước khi đóng."));
+                             "Hãy hoàn tất hoặc hủy lượt kiểm chứng đang chạy trước khi đóng."), NoticeKind::Warning);
             return;
         }
     }
@@ -1204,8 +1381,9 @@ void Dashboard::renderPage()
     if (hasConnection()) {
         QHash<QString,QJsonObject> current{{key, responses_.value(key)}};
         if (key == "Overview") {
-            for (const auto &query : std::as_const(homeObservations_))
-                current.insert(query, responses_.value(query));
+            for (const auto *query : {"Roadmap", "Evidence", "Continuity"})
+                if (!queryErrors_.contains(query) && responses_.contains(query))
+                    current.insert(query, responses_.value(query));
         }
         content = makeDashboardPage(key, current, vietnamese_,
             [this](const QString &target) { navigate(target); },
@@ -1388,8 +1566,8 @@ void Dashboard::selectRecord(int row)
             detail_->setPlainText(label("No records match the current filters.", "Không có hồ sơ khớp bộ lọc."));
         else if (!recordsUnavailable_.isEmpty())
             detail_->setPlainText(recordsUnavailable_);
-        else if (requestState_ == RequestState::unavailable)
-            detail_->setPlainText(failure_);
+        else if (!queryErrors_.value(pageKey()).isEmpty() && !responses_.contains(pageKey()))
+            detail_->setPlainText(queryErrors_.value(pageKey()));
         else if (responses_.contains(pageKey()))
             detail_->setPlainText(label("No records are available for this source.", "Nguồn này chưa có hồ sơ khả dụng."));
         else
@@ -1483,8 +1661,7 @@ void Dashboard::requestDetail(const QString &query, const QString &record, bool 
     }
     const auto message = label("Loading source details…", "Đang tải chi tiết nguồn…");
     if (modal) {
-        notice_->setText(message);
-        notice_->show();
+        showNotice(message, NoticeKind::Information, {}, {}, false);
     } else {
         detail_->setPlainText(message);
     }
@@ -1496,33 +1673,29 @@ void Dashboard::receiveDetail(const QJsonObject &response, const QString &error)
     if (std::exchange(checkpointDetailPending_, false)) {
         if (pageKey() != "Continuity") return;
         if (!error.isEmpty()) {
-            showNotice(error);
+            showNotice(error, NoticeKind::Error);
             return;
         }
         const auto sections = response.value("sections").toArray();
         const auto section = sections.isEmpty() ? QJsonObject{} : sections.first().toObject();
         if (section.value("status") != "PASS") {
             showNotice(section.value("reason").toString(label("Checkpoint verification unavailable.",
-                                                              "Không thể kiểm chứng checkpoint.")));
+                                                              "Không thể kiểm chứng checkpoint.")), NoticeKind::Warning);
             return;
         }
-        client_.cancel();
-        activeQuery_.clear();
-        requests_.clear();
-        requestState_ = RequestState::idle;
         selectedCheckpoint_ = response.value("record").toString();
         responses_.insert("Continuity", response);
-        notice_->hide();
+        observations_.insert("Continuity", QDateTime::currentMSecsSinceEpoch());
+        queryErrors_.remove("Continuity");
         renderPage();
         return;
     }
     if (!error.isEmpty()) {
         if (!detailModal_)
             detail_->setPlainText(error);
-        showNotice(error);
+        showNotice(error, NoticeKind::Error);
         return;
     }
-    notice_->hide();
     auto *browser = static_cast<DocumentBrowser *>(detail_);
     QDialog *dialog = nullptr;
     if (detailModal_) {
@@ -1659,7 +1832,9 @@ void Dashboard::updateChrome()
     status_->setVisible(showCore && key != "Progress" && (!independent || showWorking));
     inspectorToggle_->setText(inspectorHidden_ ? label("Show details", "Hiện chi tiết") : label("Hide details", "Ẩn chi tiết"));
     taskOperations_->setText(label("Verification and evidence", "Kiểm chứng và bằng chứng"));
-    refresh_->setText(requestState_ == RequestState::loading ? label("Cancel refresh", "Hủy làm mới") : label("Refresh", "Làm mới"));
+    const auto query = visibleQuery();
+    const bool loading = refreshingVisibleQuery();
+    refresh_->setText(loading ? label("Cancel refresh", "Hủy làm mới") : label("Refresh", "Làm mới"));
     refresh_->setToolTip(label("Refresh the current view (F5)", "Làm mới màn hình hiện tại (F5)"));
 
     const auto reply = responses_.value(showWorking ? QStringLiteral("WorkingPlans") : key);
@@ -1689,15 +1864,14 @@ void Dashboard::updateChrome()
     const auto date = QDateTime::fromString(reply.value("observedUtc").toString(), Qt::ISODateWithMs).toLocalTime();
     const auto time = date.isValid() ? date.toString("yyyy-MM-dd HH:mm:ss t") : reply.value("observedUtc").toString();
     QString message;
-    if (requestState_ == RequestState::stale) {
-        message = label("Stale observation", "Quan sát đã cũ") + "  ·  " + time + "  ·  " + failure_;
-    } else if (requestState_ == RequestState::unavailable) {
-        message = failure_;
+    const auto failure = queryErrors_.value(query);
+    if (!failure.isEmpty() && !loading) {
+        message = reply.isEmpty() ? failure : label("Stale observation", "Quan sát đã cũ") + "  ·  " + time + "  ·  " + failure;
     } else if (reply.isEmpty()) {
         message = label("Loading pinned sources…", "Đang tải nguồn đã ghim…");
     } else {
         message = label("Observed ", "Đã quan sát ") + time;
-        if (requestState_ == RequestState::loading) {
+        if (loading || requests_.contains(query)) {
             message += label("  ·  Refreshing evidence", "  ·  Đang làm mới bằng chứng");
         } else if (sections.isEmpty()) {
             message += label("  ·  No records available", "  ·  Chưa có hồ sơ");
@@ -1705,7 +1879,8 @@ void Dashboard::updateChrome()
             bool available = true;
             for (const auto &entry : sections)
                 available &= entry.toObject().value("status") == "PASS";
-            if (!available || (key == "Overview" && homeSupportingUnavailable_))
+            if (!available || (query == "Overview" && (queryErrors_.contains("Roadmap")
+                || queryErrors_.contains("Evidence") || queryErrors_.contains("Continuity"))))
                 message += label("  ·  Some data is unavailable", "  ·  Một số dữ liệu chưa khả dụng");
         }
     }
@@ -1727,16 +1902,45 @@ void Dashboard::adaptLayout()
 void Dashboard::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+    if (toast_ && toast_->isVisible()) positionToast();
     if (recordsSplit_)
         adaptLayout();
 }
 
-void Dashboard::showNotice(const QString &message)
+void Dashboard::showNotice(const QString &message, NoticeKind kind, const QString &route,
+                           const QString &detail, bool record)
 {
-    queueNotification(message, pageKey());
-    notice_->setText(message);
-    notice_->show();
-    noticeTimer_.start(8000);
+    if (message.isEmpty()) return;
+    if (record && !queueNotification(message, route.isEmpty() ? pageKey() : route, detail)) return;
+    const char *state = "information";
+    auto title = label("Information", "Thông tin");
+    switch (kind) {
+    case NoticeKind::Information: break;
+    case NoticeKind::Success: state = "success"; title = label("Success", "Thành công"); break;
+    case NoticeKind::Warning: state = "warning"; title = label("Warning", "Cảnh báo"); break;
+    case NoticeKind::Error: state = "error"; title = label("Error", "Lỗi"); break;
+    }
+    toast_->setProperty("severity", state);
+    toast_->style()->unpolish(toast_);
+    toast_->style()->polish(toast_);
+    toastTitle_->setText(title);
+    toastMessage_->setText(message.simplified().left(220));
+    toastMessage_->setToolTip(message);
+    toastClose_->setAccessibleName(label("Dismiss notification", "Đóng thông báo"));
+    toastClose_->setToolTip(toastClose_->accessibleName());
+    positionToast();
+    toast_->show();
+    toast_->raise();
+    noticeTimer_.start(6000);
+}
+
+void Dashboard::positionToast()
+{
+    auto *parent = toast_->parentWidget();
+    const int width = qBound(240, parent->width() - 36, 360);
+    const int height = toast_->layout()->totalHeightForWidth(width);
+    toast_->resize(width, height > 0 ? height : toast_->sizeHint().height());
+    toast_->move(parent->width() - width - 18, heading_->geometry().bottom() + 14);
 }
 
 void Dashboard::applyAppearance()
@@ -1826,6 +2030,12 @@ void Dashboard::applyAppearance()
         QLabel#heading { font-size: 29px; font-weight: 760; }
         QLabel#source, QLabel#availability, QLabel#meta, QLabel#statLabel, QLabel[muted="true"] { color: @muted@; }
         QLabel#notice { background: @soft@; border: 1px solid @line@; border-radius: 6px; padding: 6px 9px; }
+        QFrame#workspaceToast { background: @panel@; border: 1px solid @line@; border-left: 4px solid @accent@; border-radius: 9px; }
+        QFrame#workspaceToast[severity="success"] { border-left-color: #188673; }
+        QFrame#workspaceToast[severity="warning"] { border-left-color: #bb7a25; }
+        QFrame#workspaceToast[severity="error"] { border-left-color: #d15668; }
+        QLabel#workspaceToastTitle { font-weight: 700; }
+        QPushButton#workspaceToastClose { border: 0; padding: 0 6px; min-height: 22px; font-size: 17px; }
         QLabel#panelTitle { font-size: 17px; font-weight: 710; }
         QLabel#metric { font-size: 29px; font-weight: 760; }
         QFrame#panel { background: @panel@; border: 1px solid @line@; border-radius: 11px; }

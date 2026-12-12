@@ -6,6 +6,7 @@
 #include <QResizeEvent>
 
 #include <QCheckBox>
+#include <QAbstractButton>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -57,10 +58,29 @@ namespace {
 
 struct Copy {
     bool vietnamese;
+    QHash<QString, QString> *translations = nullptr;
     QString operator()(const char *en, const char *vi) const {
-        return QString::fromUtf8(vietnamese ? vi : en);
+        const auto english = QString::fromUtf8(en);
+        const auto localized = QString::fromUtf8(vi);
+        if (translations) translations->insert(english, localized);
+        return vietnamese ? localized : english;
     }
 };
+
+void translateControls(QWidget *root, const QHash<QString, QString> &translations, bool vietnamese)
+{
+    QHash<QString, QString> labels;
+    for (auto item = translations.cbegin(); item != translations.cend(); ++item)
+        labels.insert(vietnamese ? item.key() : item.value(), vietnamese ? item.value() : item.key());
+    const auto translate = [&labels](const QString &value) { return labels.value(value, value); };
+    for (auto *button : root->findChildren<QAbstractButton *>()) button->setText(translate(button->text()));
+    for (auto *label : root->findChildren<QLabel *>()) label->setText(translate(label->text()));
+    for (auto *edit : root->findChildren<QLineEdit *>()) edit->setPlaceholderText(translate(edit->placeholderText()));
+    for (auto *tabs : root->findChildren<QTabWidget *>())
+        for (int i = 0; i < tabs->count(); ++i) tabs->setTabText(i, translate(tabs->tabText(i)));
+    for (auto *widget : root->findChildren<QWidget *>())
+        if (!widget->accessibleName().isEmpty()) widget->setAccessibleName(translate(widget->accessibleName()));
+}
 
 QString pretty(const QJsonObject &data)
 {
@@ -368,6 +388,7 @@ public:
     PlanningWorkspace(const DashboardConnection &source, Copy copy, QWidget *parent)
         : QWidget(parent), source_(source), copy_(copy)
     {
+        copy_.translations = &translations_;
         setObjectName("planningWorkspace");
         auto *root = new QVBoxLayout(this);
         root->addWidget(caption(copy_("Working planning records", "Hồ sơ kế hoạch đang làm việc"), "panelTitle"));
@@ -551,6 +572,12 @@ public:
         scopeEditor_->changed = edited;
         showRecord({});
         call("List", {});
+    }
+
+    void retranslate(bool vietnamese) {
+        if (copy_.vietnamese == vietnamese) return;
+        copy_.vietnamese = vietnamese;
+        translateControls(this, translations_, vietnamese);
     }
 
     void focusRecord(const QString &id) {
@@ -788,6 +815,7 @@ private:
 
     DashboardConnection source_;
     Copy copy_;
+    QHash<QString, QString> translations_;
     QString requestedRecord_;
     QString basis_;
     QString catalogBasis_;
@@ -831,6 +859,7 @@ public:
     VerificationPage(DashboardConnection source, Copy copy, bool benchmark, QSettings &preferences, QWidget *parent)
         : VerificationWorkspace(parent), source_(std::move(source)), copy_(copy), benchmark_(benchmark), preferences_(preferences)
     {
+        copy_.translations = &translations_;
         setObjectName(benchmark ? "benchmarkWorkspace" : "testingWorkspace");
         auto *root = new QVBoxLayout(this);
         auto *configurationPanel = new QFrame;
@@ -1009,11 +1038,13 @@ public:
             connect(field, &QLineEdit::textChanged, this, [this] {
                 const QSignalBlocker block(capabilities_);
                 capabilities_->clear();
+                ++discoveryGeneration_;
                 invalidate();
             });
         monitor_.setInterval(1400);
         connect(&monitor_, &QTimer::timeout, this, [this] { observe(); });
         connect(repository_, &QLineEdit::textChanged, this, [this] {
+            ++historyGeneration_;
             replaceHistory({});
         });
         invalidate();
@@ -1021,10 +1052,57 @@ public:
 
     bool isRunning() const override { return running_; }
 
+    void retranslate(bool vietnamese) override {
+        if (copy_.vietnamese == vietnamese) return;
+        copy_.vietnamese = vietnamese;
+        translateControls(this, translations_, vietnamese);
+    }
+
+    QString discoveryKey() const override {
+        const auto repo = target();
+        if (repo.repository.isEmpty() || repo.revision.isEmpty()) return {};
+        return QStringList{QDir::fromNativeSeparators(repo.repository), repo.revision,
+            engine_->text().trimmed(), productProfile_->text().trimmed()}.join(QChar(0));
+    }
+
+    bool preloadCapabilities(WorkspaceReply reply) override {
+        if (busy_ || running_ || backgroundDiscovering_ || discoveryKey().isEmpty()) return false;
+        backgroundDiscovering_ = true;
+        const auto generation = discoveryGeneration_;
+        submit("Discover", {}, [this, generation, reply = std::move(reply)](const auto &response, const auto &error) {
+            backgroundDiscovering_ = false;
+            if (generation != discoveryGeneration_) reply({}, {});
+            else reply(response, error);
+        });
+        return true;
+    }
+
+    void applyCachedCapabilities(const QString &key, const QJsonObject &response, const QString &error) override {
+        if (busy_ || running_ || !fingerprint_.isEmpty() || key != discoveryKey()) return;
+        if (capabilities_->count() && (!error.isEmpty() || response.value("status") != "PASS")) return;
+        const bool showDetails = output_->document()->isEmpty() || output_->toPlainText() == lastCapabilityOutput_;
+        showCapabilities(response, error, showDetails);
+    }
+
+    unsigned historyGeneration() const override { return historyGeneration_; }
+
+    void applyCachedHistory(const QString &repository, unsigned generation, const QJsonArray &runs) override {
+        if (historyBusy_ || historyGeneration_ != generation
+            || QDir::cleanPath(QDir::fromNativeSeparators(target().repository)) != repository) return;
+        replaceHistory(runs);
+    }
+
     void selectRepository(const QString &path, const QString &revision, const QString &profile) override {
-        if (busy_ || historyBusy_ || running_ || path.isEmpty() ||
-            (target().repository == path && target().revision == revision && productProfile_->text() == profile))
+        if (path.isEmpty()) return;
+        if (target().repository == path && target().revision == revision && productProfile_->text() == profile) {
+            deferredRepository_ = {};
             return;
+        }
+        if (busy_ || historyBusy_ || running_) {
+            deferredRepository_ = {path, revision, profile};
+            return;
+        }
+        deferredRepository_ = {};
         repository_->setText(path);
         revision_->setText(revision);
         productProfile_->setText(profile);
@@ -1085,6 +1163,10 @@ private:
     }
 
     void controls() {
+        if (!busy_ && !historyBusy_ && !running_ && !deferredRepository_.path.isEmpty()) {
+            const auto next = std::exchange(deferredRepository_, WorkspaceRepository{});
+            selectRepository(next.path, next.revision, next.profile);
+        }
         const bool idle = !busy_ && !running_;
         const bool editable = idle && !historyBusy_;
         for (auto *field : {repository_, revision_, engine_, productProfile_})
@@ -1394,44 +1476,52 @@ private:
     }
 
     void discover() {
+        ++discoveryGeneration_;
         busy_ = true;
         fingerprint_.clear();
         controls();
         status_->setText(copy_("Discovering capabilities…", "Đang dò khả năng kiểm tra…"));
         submit("Discover", {}, [this](const auto &response, const auto &error) {
             busy_ = false;
-            const QSignalBlocker block(capabilities_);
-            capabilities_->clear();
-            const auto result = response.value("result").toObject();
-            QStringList choices;
-            QString firstBlocker;
-            for (const auto &item : result.value("capabilities").toArray()) {
-                const auto capability = item.toObject();
-                const auto id = capability.value("id").toString();
-                const auto title = capability.value("label").toString(id);
-                const auto kind = capability.value("kind").toString();
-                const bool supportedKind = benchmark_ ? kind == "software-benchmark" : kind == "test" || kind == "analysis";
-                if (supportedKind && capability.value("availability") == "AVAILABLE" && capability.value("integration") != "fixture")
-                    capabilities_->addItem(title, id);
-                if (!supportedKind) continue;
-                choices.append(title + "  ·  " + capability.value("availability").toVariant().toString());
-                const auto reason = capability.value("reason").toString();
-                if (!reason.isEmpty()) {
-                    choices.append(reason);
-                    if (firstBlocker.isEmpty() && capability.value("availability") == "BLOCKED")
-                        firstBlocker = reason;
-                }
+            showCapabilities(response, error, true);
+        });
+    }
+
+    void showCapabilities(const QJsonObject &response, const QString &error, bool showDetails) {
+        const QSignalBlocker block(capabilities_);
+        const auto previouslySelected = capabilities_->currentData();
+        capabilities_->clear();
+        const auto result = response.value("result").toObject();
+        QStringList choices;
+        QString firstBlocker;
+        for (const auto &item : result.value("capabilities").toArray()) {
+            const auto capability = item.toObject();
+            const auto id = capability.value("id").toString();
+            const auto title = capability.value("label").toString(id);
+            const auto kind = capability.value("kind").toString();
+            const bool supportedKind = benchmark_ ? kind == "software-benchmark" : kind == "test" || kind == "analysis";
+            if (supportedKind && capability.value("availability") == "AVAILABLE" && capability.value("integration") != "fixture")
+                capabilities_->addItem(title, id);
+            if (!supportedKind) continue;
+            choices.append(title + "  ·  " + capability.value("availability").toVariant().toString());
+            const auto reason = capability.value("reason").toString();
+            if (!reason.isEmpty()) {
+                choices.append(reason);
+                if (firstBlocker.isEmpty() && capability.value("availability") == "BLOCKED")
+                    firstBlocker = reason;
             }
-            if (capabilities_->count()) capabilities_->setCurrentIndex(0);
+        }
+        if (capabilities_->count()) capabilities_->setCurrentIndex(qMax(0, capabilities_->findData(previouslySelected)));
+        if (showDetails) {
             status_->setText(error.isEmpty() && response.value("status") == "PASS"
                 ? copy_("%1 runnable workloads found", "Tìm thấy %1 tác vụ có thể chạy").arg(capabilities_->count())
                 : responseMessage(response, error));
-            if (!capabilities_->count() && !firstBlocker.isEmpty())
-                status_->setText(firstBlocker);
-            output_->setPlainText(choices.join('\n'));
+            if (!capabilities_->count() && !firstBlocker.isEmpty()) status_->setText(firstBlocker);
+            lastCapabilityOutput_ = choices.join('\n');
+            if (output_->toPlainText() != lastCapabilityOutput_) output_->setPlainText(lastCapabilityOutput_);
             showRecovery(capabilities_->count() ? QString{} : recoveryRoute());
-            controls();
-        });
+        }
+        controls();
     }
 
     void preview() {
@@ -1500,6 +1590,7 @@ private:
             summary_->setText(measures.join(QChar(10)));
             summary_->setVisible(!measures.isEmpty());
             output_->setPlainText(result.isEmpty() ? status_->text() : pretty(result));
+            if (runFinished) runFinished(response.value("status").toString("FAIL"), capabilities_->currentText(), runId_);
             controls();
         });
     }
@@ -1580,11 +1671,13 @@ private:
     }
 
     void replaceHistory(const QJsonArray &entries) {
+        if (historyPayload_ == entries) return;
+        historyPayload_ = entries;
         history_.clear();
         for (const auto &item : entries) {
             const auto run = item.toObject();
             const bool measurement = run.value("kind") == "software-benchmark" || run.value("checkId") == "rust-benchmark"
-                || run.value("benchmark").isObject();
+                || !run.value("benchmark").toObject().isEmpty();
             if (!run.value("runId").toString().isEmpty() && measurement == benchmark_)
                 history_.append(run);
         }
@@ -1601,6 +1694,7 @@ private:
     }
 
     void historyAction(const QString &action, QJsonObject request = {}) {
+        if (action == "History") ++historyGeneration_;
         historyBusy_ = true;
         historyStatus_->show();
         historyStatus_->setText(copy_("Reading run history…", "Đang đọc lịch sử lượt chạy…"));
@@ -1651,6 +1745,7 @@ private:
 
     DashboardConnection source_;
     Copy copy_;
+    QHash<QString, QString> translations_;
     bool benchmark_;
     QSettings &preferences_;
     QTimer monitor_;
@@ -1659,6 +1754,12 @@ private:
     QString runId_;
     QString selectedHistoryRun_;
     QList<QJsonObject> history_;
+    QJsonArray historyPayload_;
+    QString lastCapabilityOutput_;
+    WorkspaceRepository deferredRepository_;
+    bool backgroundDiscovering_ = false;
+    unsigned discoveryGeneration_ = 0;
+    unsigned historyGeneration_ = 0;
     bool busy_ = false;
     bool historyBusy_ = false;
     bool running_ = false;
@@ -1731,16 +1832,30 @@ void focusPlanningRecord(QWidget *workspace, const QString &id)
         planning->focusRecord(id);
 }
 
+void retranslatePlanningWorkspace(QWidget *workspace, bool vietnamese)
+{
+    for (auto *child : workspace->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly))
+        if (auto *planning = dynamic_cast<PlanningWorkspace *>(child)) planning->retranslate(vietnamese);
+    if (auto *archive = workspace->findChild<QPushButton *>("legacyTaskRecords"))
+        archive->setText(Copy{vietnamese}("Browse historical task records", "Xem hồ sơ nhiệm vụ lịch sử"));
+}
+
 class ProgressView final : public QWidget {
 public:
     using QWidget::QWidget;
     std::function<void(bool)> retranslate;
+    std::function<void()> refresh;
 };
 
 void retranslateProgressView(QWidget *view, bool vietnamese)
 {
     if (auto *progress = dynamic_cast<ProgressView *>(view))
         progress->retranslate(vietnamese);
+}
+
+void refreshProgressView(QWidget *view)
+{
+    if (auto *progress = dynamic_cast<ProgressView *>(view)) progress->refresh();
 }
 
 QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese, QWidget *parent)
@@ -1981,7 +2096,8 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
         updates->setAccessibleName((*copy)("Dated development updates", "Cập nhật phát triển theo ngày"));
         render();
     };
-    QObject::connect(refresh, &QPushButton::clicked, view, read);
+    view->refresh = [refresh, read] { if (refresh->isEnabled()) read(); };
+    QObject::connect(refresh, &QPushButton::clicked, view, view->refresh);
     QTimer::singleShot(0, view, read);
     return view;
 }

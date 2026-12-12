@@ -19,6 +19,13 @@ int main(int argc, char **argv)
     };
 
     const auto action = get("-Action");
+    const auto fixtureRoot = QDir(get("-Repository"));
+    const bool trace = QFileInfo::exists(fixtureRoot.filePath("trace-background"));
+    if (trace) {
+        QFile log(fixtureRoot.filePath("background-requests.log"));
+        if (log.open(QIODevice::Append))
+            log.write((action.isEmpty() ? "query:" + get("-Query") : "action:" + action).toUtf8() + '\n');
+    }
     if (!action.isEmpty()) {
         const auto root = QDir(get("-Repository"));
         if ((action == "SyncStatus" || action == "Run") && QFileInfo::exists(root.filePath("slow-workflow")))
@@ -34,6 +41,10 @@ int main(int argc, char **argv)
         if (action == "Discover" && get("-ProductProfile").endsWith("reviewed-product.json"))
             result = {{"capabilities", QJsonArray{QJsonObject{{"id", "product-checked-test"}, {"kind", "test"},
                        {"availability", "AVAILABLE"}, {"label", "Product test"}}}}};
+        if (action == "Discover" && trace)
+            result = {{"capabilities", QJsonArray{
+                QJsonObject{{"id", "background-test"}, {"kind", "test"}, {"availability", "AVAILABLE"}},
+                QJsonObject{{"id", "background-benchmark"}, {"kind", "software-benchmark"}, {"availability", "AVAILABLE"}}}}};
         if (action == "Preview")
             result = {{"fingerprint", QString(64, 'd')}};
         if (action == "Run")
@@ -106,7 +117,12 @@ int main(int argc, char **argv)
                           {"observedAt", "2026-12-08T04:01:00Z"}};
             }
         }
-        const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"status", "PASS"}, {"result", result}})
+        QString verdict = "PASS";
+        if (action == "Run") {
+            QFile outcome(root.filePath("fixture-run-outcome"));
+            if (outcome.open(QIODevice::ReadOnly)) verdict = QString::fromUtf8(outcome.readAll());
+        }
+        const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"status", verdict}, {"result", result}})
             .toJson(QJsonDocument::Compact);
         std::fwrite(json.constData(), 1, json.size(), stdout);
         return 0;

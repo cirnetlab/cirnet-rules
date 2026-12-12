@@ -71,7 +71,8 @@ void AppearanceTest::previewApplyAndReset()
     connect(&settings, &DashboardSettings::appearancePreviewRequested, &settings,
         [&preview](const DashboardAppearance &appearance) { preview = appearance; });
     connect(&settings, &DashboardSettings::appearanceApplied, &settings,
-        [&preferences](const DashboardAppearance &appearance) {
+        [&preferences, &preview](const DashboardAppearance &appearance) {
+            preview = appearance;
             appearance.save(preferences);
             preferences.sync();
         });
@@ -81,7 +82,6 @@ void AppearanceTest::previewApplyAndReset()
     QVERIFY(button("settingsLight"));
     QVERIFY(button("settingsSystem"));
     QVERIFY(button("settingsApply"));
-    QVERIFY(button("settingsCancelAppearance"));
     QVERIFY(button("settingsResetAppearance"));
     QVERIFY(button("settingsDark")->isChecked());
     button("settingsLight")->click();
@@ -89,10 +89,8 @@ void AppearanceTest::previewApplyAndReset()
     QVERIFY(preview.isLight());
     button("settingsSystem")->click();
     QCOMPARE(preview.mode, Mode::System);
-    QCOMPARE(DashboardAppearance::load(preferences).mode, Mode::Dark);
-    button("settingsCancelAppearance")->click();
-    QCOMPARE(preview.mode, Mode::Dark);
-    QVERIFY(button("settingsDark")->isChecked());
+    QCOMPARE(DashboardAppearance::load(preferences).mode, Mode::System);
+    QVERIFY(button("settingsSystem")->isChecked());
 
     auto *advanced = settings.findChild<QToolButton *>("settingsAdvanced");
     auto *options = settings.findChild<QWidget *>("settingsAdvancedOptions");
@@ -128,6 +126,8 @@ void AppearanceTest::previewApplyAndReset()
         QVERIFY(hex);
         hex->setText(color.name());
         QTRY_COMPARE(control->text(), color.name().toUpper());
+        if (qstrcmp(field, "settingsAccentColor") == 0)
+            QVERIFY(!DashboardAppearance::load(preferences).accent.isValid());
         const auto captures = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
         if (!captures.isEmpty() && accept && qstrcmp(field, "settingsAccentColor") == 0)
             QVERIFY(picker->grab().save(QDir(captures).filePath("settings-color-popover.png")));
@@ -146,14 +146,11 @@ void AppearanceTest::previewApplyAndReset()
     QCOMPARE(preview.accent, QColor("#659ee0"));
     QCOMPARE(preview.background, QColor("#121926"));
     QCOMPARE(preview.foreground, QColor("#e8f1fb"));
-    button("settingsApply")->click();
     QSettings reopened(preferences.fileName(), QSettings::IniFormat);
     QVERIFY(DashboardAppearance::load(reopened) == preview);
 
     button("settingsResetAppearance")->click();
     QVERIFY(preview == DashboardAppearance{});
-    QCOMPARE(DashboardAppearance::load(reopened).interfaceSize, 14);
-    button("settingsApply")->click();
     reopened.sync();
     QVERIFY(DashboardAppearance::load(reopened) == DashboardAppearance{});
     QCOMPARE(reopened.value("repository").toString(), QString("retained binding"));

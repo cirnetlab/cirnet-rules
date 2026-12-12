@@ -50,18 +50,19 @@ public:
     ~DashboardSettings() override;
     void retranslate(bool vietnamese);
     void setAppearance(const DashboardAppearance &appearance);
+    std::function<bool()> connectionChangeAllowed;
 
 signals:
     void appearancePreviewRequested(const DashboardAppearance &appearance);
     void appearanceApplied(const DashboardAppearance &appearance);
-    void applyRequested(const DashboardConnection &connection, bool light, bool vietnamese,
-                        int fontSize, bool autoRefresh);
+    void preferencesChanged(bool vietnamese, bool autoRefresh);
+    void applyRequested(const DashboardConnection &connection);
 
 private:
     enum class Message {
         None, NoSuggestions, SuggestionsUsed, InvalidRepository, InvalidRevision,
         InvalidEngine, InvalidShell, InvalidProfile, GitMissing, ResolvingHead, HeadUnavailable,
-        HeadTimedOut, HeadResolved
+        HeadTimedOut, HeadResolved, ActiveVerification
     };
 
     template<class T>
@@ -73,7 +74,10 @@ private:
     void runGit(bool verifyRoot);
     void stopGit();
     void apply();
+    DashboardConnection connectionDraft() const;
+    bool connectionChanged(const DashboardConnection &next) const;
     void previewAppearance();
+    void saveAppearance();
     void updateAppearanceControls();
     void pickAppearanceColor(QColor DashboardAppearance::*channel, const QColor &fallback);
     void updateColorButton(QPushButton *button, const QColor &requested, const QColor &effective);
@@ -100,7 +104,6 @@ private:
     QPushButton *accentColor_ = nullptr;
     QPushButton *backgroundColor_ = nullptr;
     QPushButton *foregroundColor_ = nullptr;
-    QPushButton *cancelAppearance_ = nullptr;
     QLabel *contrastNotice_ = nullptr;
     QLabel *storagePath_ = nullptr;
     bool updatingAppearance_ = false;

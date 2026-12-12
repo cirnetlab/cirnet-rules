@@ -24,6 +24,8 @@ public:
     void setRepositoryChoices(const QStringList &paths);
     void retranslate(bool vietnamese);
     void refresh();
+    void refreshIfStale(int seconds = 30);
+    bool reuseObservation(const DashboardActivity &other);
     void setPlanObservation(const QJsonObject &observation);
     void focusRun(const QString &runId, const QString &repository = {});
     void focusWorkload(const QString &kind, const QVariantMap &sourceFilters);
@@ -54,6 +56,9 @@ private:
     bool vietnamese_, monitor_, busy_ = false, queued_ = false;
     int offset_ = 0, nextOffset_ = -1;
     unsigned observationGeneration_ = 0;
+    qint64 observedAt_ = 0;
+    unsigned requestedGeneration_ = 0;
+    bool readingActivity_ = false;
     bool stale_ = false, drawing_ = false, inspectFocusedRun_ = false;
     QString exactRun_, displayedRun_;
     QJsonArray runs_;

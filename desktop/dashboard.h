@@ -51,7 +51,7 @@ private:
         QJsonObject data;
     };
 
-    enum class RequestState { idle, loading, stale, unavailable };
+    enum class NoticeKind { Information, Success, Warning, Error };
     QString label(const char *english, const char *vietnamese) const;
     QString pageKey() const;
     bool usesRecords() const;
@@ -64,7 +64,7 @@ private:
     void openSearchResult(const QString &route, const QString &id);
     void updateSearchContext();
     void openNotifications();
-    void queueNotification(const QString &message, const QString &route, const QString &detail = {});
+    bool queueNotification(const QString &message, const QString &route, const QString &detail = {});
     void observeRuns(const QJsonObject &observation);
     void installColumnMenu(QTableView *table, const QString &preference);
     void showColumnMenu(QTableView *table, const QString &preference, const QPoint &at);
@@ -72,9 +72,15 @@ private:
     void adaptLayout();
     void applyAppearance();
     bool showsIndependentRuns(const QString &key) const;
-    void applySettings(const DashboardConnection &connection, bool light, bool vietnamese,
-                       int fontSize, bool automatic);
-    void refresh();
+    void applyConnection(const DashboardConnection &connection);
+    void applyPreferences(bool vietnamese, bool automatic);
+    bool hasActiveVerification() const;
+    QString visibleQuery() const;
+    bool refreshingVisibleQuery() const;
+    void enqueueQuery(const QString &query, bool force = false, bool priority = false);
+    void refresh(bool force = true);
+    void startBackgroundRefresh();
+    void nextBackgroundRead();
     void requestNext();
     void stopRefresh();
     void receivePage(const QJsonObject &response, const QString &error);
@@ -87,7 +93,9 @@ private:
     void previewTaskOperation(const QString &query);
     void requestDetail(const QString &query, const QString &record, bool modal = false);
     void receiveDetail(const QJsonObject &response, const QString &error);
-    void showNotice(const QString &message);
+    void showNotice(const QString &message, NoticeKind kind = NoticeKind::Information,
+                    const QString &route = {}, const QString &detail = {}, bool record = true);
+    void positionToast();
 
     DashboardConnection connection_;
     QSettings &preferences_;
@@ -97,12 +105,17 @@ private:
     QTimer noticeTimer_;
     QHash<QString,QJsonObject> responses_;
     QStringList requests_;
-    QSet<QString> homeObservations_;
-    bool homeSupportingUnavailable_ = false;
-    QString activeQuery_;
-    QString failure_;
+    QHash<QString, qint64> observations_;
+    QHash<QString, QString> queryErrors_;
+    QString activeQuery_, activeCheckpoint_;
+    QTimer backgroundTimer_;
+    QStringList backgroundReads_;
+    QString discoveryKey_;
+    QJsonObject discoveryResponse_;
+    bool backgroundReadPending_ = false;
+    unsigned workspaceGeneration_ = 0;
+    qint64 discoveryObservedAt_ = 0;
     QString recordsUnavailable_;
-    RequestState requestState_ = RequestState::idle;
     QVector<Record> records_;
     QVector<int> visibleRecords_;
     QString selectedId_;
@@ -141,7 +154,9 @@ private:
     QLabel *heading_;
     QLabel *source_;
     QLabel *status_;
-    QLabel *notice_;
+    QFrame *toast_ = nullptr;
+    QLabel *toastTitle_ = nullptr, *toastMessage_ = nullptr;
+    QPushButton *toastClose_ = nullptr;
     QPushButton *collapse_;
     QPushButton *refresh_;
     QStackedWidget *surface_ = nullptr;

@@ -601,6 +601,7 @@ void DashboardActivity::filtersChanged()
     offset_ = 0;
     nextOffset_ = -1;
     ++observationGeneration_;
+    observedAt_ = 0;
     stale_ = true;
     table_->selectionModel()->clear();
     updateActions();
@@ -748,11 +749,40 @@ void DashboardActivity::updateActions()
     compare_->setEnabled(actionable && completed && baseline_->count());
 }
 
+bool DashboardActivity::reuseObservation(const DashboardActivity &other)
+{
+    if (busy_ || other.busy_ || other.stale_ || other.observedAt_ == 0 || observedAt_ >= other.observedAt_
+        || QDateTime::currentMSecsSinceEpoch() - other.observedAt_ >= 30000
+        || offset_ != other.offset_ || !exactRun_.isEmpty() || !other.exactRun_.isEmpty()
+        || target_.repository != other.target_.repository || target_.revision != other.target_.revision
+        || currentFilters() != other.currentFilters()) return false;
+    const bool changed = stale_ || runs_ != other.runs_;
+    runs_ = other.runs_;
+    aggregate_ = other.aggregate_;
+    nextOffset_ = other.nextOffset_;
+    observedAt_ = other.observedAt_;
+    stale_ = false;
+    state_->setText(other.state_->text());
+    if (changed) drawRuns(runs_);
+    else updateActions();
+    return true;
+}
+
+void DashboardActivity::refreshIfStale(int seconds)
+{
+    if (!busy_ && QDateTime::currentMSecsSinceEpoch() - observedAt_ >= seconds * 1000) refresh();
+}
+
 void DashboardActivity::refresh()
 {
     debounce_->stop();
-    if (busy_) { queued_ = true; return; }
+    if (busy_) {
+        if (!readingActivity_ || requestedGeneration_ != observationGeneration_) queued_ = true;
+        return;
+    }
     if (target_.repository.isEmpty()) return;
+    readingActivity_ = true;
+    requestedGeneration_ = observationGeneration_;
     busy_ = true;
     updateActions();
     state_->setText(text("Reading local run evidence…", "Đang đọc bằng chứng lượt chạy…"));
@@ -776,10 +806,14 @@ void DashboardActivity::refresh()
     const auto generation = observationGeneration_;
     requestVerification(this, source_, target_, vietnamese_, "Activity", request, [this, generation](const auto &response, const auto &error) {
         busy_ = false;
+        readingActivity_ = false;
         bool inspect = false;
         if (generation == observationGeneration_) {
+            observedAt_ = QDateTime::currentMSecsSinceEpoch();
             const auto result = response.value("result").toObject();
             if (response.value("status") == "PASS") {
+                const auto previousRuns = runs_;
+                const auto previousAggregate = aggregate_;
                 runs_ = result.value("runs").toArray();
                 aggregate_ = result.value("summary").toObject();
                 nextOffset_ = result.value("nextOffset").toInt(-1);
@@ -791,8 +825,9 @@ void DashboardActivity::refresh()
                     runs_ = matches;
                     nextOffset_ = -1;
                 }
+                const bool update = stale_ || previousRuns != runs_ || previousAggregate != aggregate_;
                 stale_ = false;
-                drawRuns(runs_);
+                if (update) drawRuns(runs_);
                 state_->setText(runs_.isEmpty() ?
                     (exactRun_.isEmpty() ? text("No matching local runs.", "Chưa có lượt chạy cục bộ phù hợp.")
                          : text("Run ID %1 was not found in this observation.", "Không tìm thấy ID %1 trong lần quan sát này.")

@@ -55,6 +55,7 @@ private slots:
     void failedSectionClearsCounts();
     void homeDoesNotReuseFailedEvidence();
     void workspaceSettingsAndResize();
+    void backgroundPreloadAndRefresh();
     void nativeSession();
     void nativeAppearance();
     void independentWorkflow();
@@ -299,7 +300,6 @@ void DashboardTest::workspaceSettingsAndResize()
     apply->click();
     QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local CIRNET Testing"));
     QVERIFY(!preferences.contains("repository"));
-    repo->clear();
     for (const auto &name : {"workspaceRevision", "workspaceEngine", "workspacePowerShell", "workspaceProfile"})
         window.findChild<QLineEdit *>(name)->clear();
     window.findChild<QPushButton *>("settingsDark")->click();
@@ -307,11 +307,17 @@ void DashboardTest::workspaceSettingsAndResize()
     auto *size = window.findChild<QComboBox *>("settingsTextSize");
     size->setCurrentIndex(size->findData(11));
     window.findChild<QCheckBox *>("settingsAutoRefresh")->setChecked(false);
-    apply->click();
+    QVERIFY(!preferences.contains("repository"));
+    QCOMPARE(repo->text(), "https://invalid.example/");
+    QVERIFY(apply->isEnabled());
     QCOMPARE(preferences.value("light").toBool(), false);
     QCOMPARE(preferences.value("vietnamese").toBool(), true);
     QCOMPARE(preferences.value("fontSize").toInt(), 11);
     QCOMPARE(preferences.value("autoRefresh").toBool(), false);
+    const QSettings reopened(preferences.fileName(), QSettings::IniFormat);
+    QCOMPARE(reopened.value("vietnamese").toBool(), true);
+    QCOMPARE(reopened.value("fontSize").toInt(), 11);
+    QVERIFY(!reopened.contains("repository"));
     QCOMPARE(window.findChild<QLabel *>("heading")->text(), QString::fromUtf8("Cài đặt"));
 
     window.resize(770, 550);
@@ -322,6 +328,73 @@ void DashboardTest::workspaceSettingsAndResize()
     QVERIFY(scroller->widget()->minimumWidth() <= scroller->viewport()->width());
     navigation->setCurrentRow(0);
     QVERIFY(window.findChild<QPushButton *>("configureWorkspace")->isVisible());
+}
+
+void DashboardTest::backgroundPreloadAndRefresh()
+{
+    const QDir checkout(connection_.repository);
+    QVERIFY(checkout.mkpath("scripts"));
+    for (const auto *name : {"scripts/development-plan.ps1", "scripts/run-verification.ps1", "trace-background"}) {
+        QFile marker(checkout.filePath(name));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+    }
+    const auto trace = checkout.filePath("background-requests.log");
+    QFile::remove(trace);
+    QFile::remove(checkout.filePath("finish-live-test"));
+    const auto cleanup = qScopeGuard([&] {
+        QFile::remove(checkout.filePath("trace-background"));
+        QFile::remove(checkout.filePath("finish-live-test"));
+    });
+    const auto requests = [&trace] {
+        QFile log(trace);
+        return log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray{};
+    };
+    QSettings preferences(root_.filePath("background.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", true);
+    Dashboard window(connection_, preferences);
+    window.resize(1180, 770);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *nav = window.findChild<QListWidget *>("navigation");
+    QVERIFY(nav);
+    auto *home = window.findChild<QTabWidget *>("dashboardTabs");
+    QVERIFY(home);
+    nav->setCurrentRow(11);
+    QTRY_VERIFY_WITH_TIMEOUT(requests().contains("query:Continuity"), 12000);
+    QVERIFY(window.findChild<QWidget *>("reportLibrary"));
+    auto *testing = window.findChild<QWidget *>("testingWorkspace");
+    auto *benchmark = window.findChild<QWidget *>("benchmarkWorkspace");
+    auto *reports = window.findChild<QWidget *>("reportLibrary");
+    QVERIFY(testing && benchmark && reports);
+    const auto *testChoice = testing->findChild<QComboBox *>("verificationCapability");
+    const auto *benchmarkChoice = benchmark->findChild<QComboBox *>("verificationCapability");
+    auto *testHistory = testing->findChild<QComboBox *>("verificationHistoryRun");
+    auto *benchmarkHistory = benchmark->findChild<QComboBox *>("verificationHistoryRun");
+    QTRY_COMPARE(testChoice->currentData().toString(), "background-test");
+    QTRY_COMPARE(benchmarkChoice->currentData().toString(), "background-benchmark");
+    QVERIFY(!testHistory->currentData().toString().isEmpty() && !benchmarkHistory->currentData().toString().isEmpty());
+    QCOMPARE(requests().count("action:History\n"), 1);
+    QCOMPARE(requests().count("action:Discover\n"), 1);
+    nav->setCurrentRow(6);
+    testing->findChild<QTabWidget *>()->setCurrentIndex(1);
+    const auto savedId = testHistory->currentData().toString();
+    nav->setCurrentRow(7);
+    nav->setCurrentRow(8);
+    QVERIFY(!reports->findChild<QLabel *>("activityState")->text().isEmpty());
+    nav->setCurrentRow(6);
+    QCOMPARE(testHistory->currentData().toString(), savedId);
+    QCOMPARE(requests().count("action:History\n"), 1);
+
+    QFile finished(checkout.filePath("finish-live-test"));
+    QVERIFY(finished.open(QIODevice::WriteOnly));
+    finished.close();
+    auto *timer = window.findChild<QTimer *>("workspaceBackgroundRefresh");
+    QVERIFY(timer && timer->isActive());
+    QVERIFY(QMetaObject::invokeMethod(timer, "timeout"));
+    QTRY_VERIFY_WITH_TIMEOUT(testHistory->currentText().startsWith("PASS"), 10000);
+    QCOMPARE(testHistory->currentData().toString(), savedId);
+    QCOMPARE(requests().count("action:History\n"), 2);
+    QCOMPARE(requests().count("action:Discover\n"), 1);
 }
 
 void DashboardTest::nativeSession()
@@ -567,7 +640,6 @@ void DashboardTest::nativeAppearance()
     navigation->setCurrentRow(11);
     window.findChild<QPushButton *>("settingsDark")->click();
     window.findChild<QComboBox *>("settingsLanguage")->setCurrentIndex(1);
-    window.findChild<QPushButton *>("settingsApply")->click();
     QTRY_COMPARE(heading->text(), QString::fromUtf8("Cài đặt"));
     QVERIFY(capture("09-settings-dark-vi.png"));
     for (const auto &name : {"workspaceUseSuggestions", "workspaceResolveHead", "settingsApply"}) {
@@ -887,7 +959,7 @@ void DashboardTest::operationalControls()
     QTRY_VERIFY(candidate->findData(measured) >= 0);
     candidate->setCurrentIndex(candidate->findData(measured));
     auto *trend = benchmarkHistory->findChild<QPushButton *>("verificationBenchmarkTrend");
-    QVERIFY(trend->isEnabled());
+    QTRY_VERIFY(trend->isEnabled());
     trend->click();
     auto *trendDialog = window.findChild<QDialog *>("benchmarkHistoryTrend");
     QVERIFY(trendDialog);
@@ -927,7 +999,10 @@ void DashboardTest::responsiveWhileBackendBusy()
         QFile marker(checkout.filePath(name));
         QVERIFY(marker.open(QIODevice::WriteOnly));
     }
-    auto cleanup = qScopeGuard([&] { QFile::remove(checkout.filePath("slow-workflow")); });
+    const auto cleanup = qScopeGuard([&] {
+        QFile::remove(checkout.filePath("slow-workflow"));
+        QFile::remove(checkout.filePath("fixture-run-outcome"));
+    });
     QSettings preferences(root_.filePath("responsive.ini"), QSettings::IniFormat);
     preferences.setValue("autoRefresh", false);
     Dashboard window(connection_, preferences);
@@ -962,6 +1037,11 @@ void DashboardTest::responsiveWhileBackendBusy()
     });
     run->click();
     QVERIFY(!profile->isEnabled());
+    QVERIFY(!window.close());
+    auto *warning = window.findChild<QFrame *>("workspaceToast");
+    QVERIFY(warning && warning->isVisible());
+    QCOMPARE(warning->property("severity").toString(), "warning");
+    window.findChild<QPushButton *>("workspaceToastClose")->click();
     testing->findChild<QTabWidget *>()->setCurrentIndex(1);
     auto *history = testing->findChild<QLineEdit *>("verificationHistorySearch");
     QVERIFY(history->isEnabled());
@@ -982,6 +1062,12 @@ void DashboardTest::responsiveWhileBackendBusy()
     auto *typeSize = window.findChild<QComboBox *>("settingsCodeSize");
     QVERIFY(typeSize && typeSize->isVisible());
     typeSize->setCurrentIndex(typeSize->findData(13));
+    QCOMPARE(preferences.value("appearance/codeSize").toInt(), 13);
+    auto *repo = window.findChild<QLineEdit *>("workspaceRepository");
+    repo->setText("https://invalid.example/");
+    window.findChild<QPushButton *>("settingsApply")->click();
+    QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("active run"));
+    QVERIFY(!preferences.contains("repository"));
     QVERIFY(!profile->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(profile->isEnabled(), 6000);
     nav->setCurrentRow(6);
@@ -991,6 +1077,39 @@ void DashboardTest::responsiveWhileBackendBusy()
     QCOMPARE(report->topLevelItemCount(), 3);
     QCOMPARE(report->topLevelItem(0)->text(1), "Fixture diagnostic");
     QCOMPARE(report->topLevelItem(1)->child(0)->text(1), "1 case passed");
+    auto *toast = window.findChild<QFrame *>("workspaceToast");
+    QVERIFY(toast && toast->isVisible());
+    QCOMPARE(toast->property("severity").toString(), "success");
+    auto *notificationHistory = window.findChild<QPushButton *>("workspaceNotifications");
+    QVERIFY(notificationHistory->text().startsWith("2"));
+    const auto contentRect = testing->geometry();
+    const auto evidence = qEnvironmentVariable("CIRNET_DASHBOARD_UX_OUTPUT");
+    if (!evidence.isEmpty())
+        QVERIFY(window.grab().save(QDir(evidence).filePath("toast-success.png")));
+    window.findChild<QPushButton *>("workspaceToastClose")->click();
+    QVERIFY(!toast->isVisible());
+    QCoreApplication::processEvents();
+    QCOMPARE(testing->geometry(), contentRect);
+    QVERIFY(notificationHistory->text().startsWith("2"));
+
+    QVERIFY(QFile::remove(checkout.filePath("slow-workflow")));
+    for (const auto &[status, severity] : {std::pair{"CANCELLED", "information"}, std::pair{"FAIL", "error"}}) {
+        QFile outcome(checkout.filePath("fixture-run-outcome"));
+        QVERIFY(outcome.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        outcome.write(status);
+        outcome.close();
+        preview->click();
+        QTRY_VERIFY(run->isEnabled());
+        QTimer::singleShot(0, &window, [] {
+            if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                dialog->button(QMessageBox::Yes)->click();
+        });
+        run->click();
+        QTRY_VERIFY_WITH_TIMEOUT(toast->isVisible() && toast->property("severity").toString() == severity, 4000);
+        QCOMPARE(toast->property("severity").toString(), severity);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!toast->isVisible(), 7200);
+    QVERIFY(notificationHistory->text().startsWith("4"));
 }
 
 void DashboardTest::shellAndMonitoring()

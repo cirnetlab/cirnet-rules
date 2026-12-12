@@ -566,7 +566,7 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     appearance->addWidget(contrastNotice_);
     connect(themes_, &QButtonGroup::idClicked, this, [this](int id) {
         draft_.mode = static_cast<Mode>(id);
-        previewAppearance();
+        saveAppearance();
     });
     connect(accentPreset_, &QComboBox::activated, this, [this](int index) {
         const auto selection = accentPreset_->itemData(index).toString();
@@ -574,7 +574,7 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
             pickAppearanceColor(&DashboardAppearance::accent, draft_.effectiveAccent());
         else {
             draft_.accent = QColor(selection);
-            previewAppearance();
+            saveAppearance();
         }
     });
     connect(accentColor_, &QPushButton::clicked, this, [this] {
@@ -595,12 +595,12 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
             draft_.detailSize = detailSize_->currentData().toInt();
             draft_.codeSize = codeSize_->currentData().toInt();
             draft_.density = static_cast<Density>(density_->currentData().toInt());
-            previewAppearance();
+            saveAppearance();
         });
     }
     connect(reset, &QPushButton::clicked, this, [this] {
         draft_ = DashboardAppearance{};
-        previewAppearance();
+        saveAppearance();
     });
 
 
@@ -706,7 +706,7 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     autoRefresh_->setChecked(autoRefresh);
     caption(autoRefresh_, "Enabled", "Bật");
     row(preferences, autoRefresh_, autoRefresh_, "Auto-&refresh", "Tự làm &mới",
-        "Keep the active view up to date.", "Giữ màn hình đang mở được cập nhật.");
+        "Refresh workspace data in the background.", "Làm mới dữ liệu không gian làm việc trong nền.");
 
     page->addStretch(1);
 
@@ -718,15 +718,8 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     status_ = label("workspaceStatus");
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     actions->addWidget(status_, 1);
-    cancelAppearance_ = button("settingsCancelAppearance");
-    caption(cancelAppearance_, "Cancel appearance", "Hủy đổi giao diện");
-    actions->addWidget(cancelAppearance_, 0, Qt::AlignRight | Qt::AlignVCenter);
-    connect(cancelAppearance_, &QPushButton::clicked, this, [this] {
-        draft_ = appearance_;
-        previewAppearance();
-    });
     apply_ = button("settingsApply", "primary");
-    caption(apply_, "Apply settings", "Áp dụng cài đặt");
+    caption(apply_, "Apply trusted connection", "Áp dụng kết nối tin cậy");
     actions->addWidget(apply_, 0, Qt::AlignRight | Qt::AlignVCenter);
     layout->addWidget(footer);
 
@@ -738,6 +731,11 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     connect(useSuggestions_, &QPushButton::clicked, this, &DashboardSettings::useSuggestions);
     connect(resolveHead_, &QPushButton::clicked, this, &DashboardSettings::resolveHead);
     connect(apply_, &QPushButton::clicked, this, &DashboardSettings::apply);
+    const auto savePreferences = [this] {
+        emit preferencesChanged(language_->currentIndex() == 1, autoRefresh_->isChecked());
+    };
+    connect(language_, &QComboBox::currentIndexChanged, this, savePreferences);
+    connect(autoRefresh_, &QCheckBox::toggled, this, savePreferences);
     connect(repository_, &QLineEdit::textChanged, this, [this] {
         stopGit();
         if (!inferredRevision_.isEmpty() && revision_->text() == inferredRevision_)
@@ -794,6 +792,10 @@ void DashboardSettings::showMessage(Message message)
     message_ = message;
     QString description;
     switch (message) {
+    case Message::ActiveVerification:
+        description = text("Finish or cancel the active run before changing the trusted connection.",
+                           "Hoàn tất hoặc hủy lượt chạy trước khi đổi kết nối tin cậy.");
+        break;
     case Message::None:
         break;
     case Message::NoSuggestions:
@@ -839,14 +841,15 @@ void DashboardSettings::showMessage(Message message)
                            "Đã hết thời gian đọc HEAD cục bộ. Hãy thử lại hoặc nhập mã SHA của commit chính xác.");
         break;
     case Message::HeadResolved:
-        description = text("Local HEAD resolved. Apply settings to use the displayed commit.",
-                           "Đã tìm thấy HEAD cục bộ. Áp dụng cài đặt để dùng commit đang hiển thị.");
+        description = text("Local HEAD resolved. Apply the trusted connection to use this commit.",
+                           "Đã tìm thấy HEAD cục bộ. Áp dụng kết nối tin cậy để dùng commit này.");
         break;
     }
     status_->setText(description);
     const bool missingPath = repository_->text().trimmed().isEmpty() || engine_->text().trimmed().isEmpty()
                           || shell_->text().trimmed().isEmpty();
     useSuggestions_->setEnabled(missingPath && !git_);
+    apply_->setEnabled(connectionChanged(connectionDraft()) && !git_);
 }
 
 void DashboardSettings::useSuggestions()
@@ -974,6 +977,14 @@ void DashboardSettings::previewAppearance()
     emit appearancePreviewRequested(draft_);
 }
 
+void DashboardSettings::saveAppearance()
+{
+    updateAppearanceControls();
+    if (appearance_ == draft_) return;
+    appearance_ = draft_;
+    emit appearanceApplied(appearance_);
+}
+
 void DashboardSettings::updateColorButton(QPushButton *control, const QColor &requested, const QColor &effective)
 {
     const auto current = requested.isValid() ? requested : effective;
@@ -1011,7 +1022,6 @@ void DashboardSettings::updateAppearanceControls()
                                   "Màu đã chọn có độ tương phản thấp. Bản xem trước dùng màu thay thế dễ đọc."));
     contrastNotice_->setVisible((draft_.foreground.isValid() && draft_.foreground != draft_.effectiveForeground())
         || (draft_.accent.isValid() && draft_.accent != draft_.effectiveAccent()));
-    cancelAppearance_->setEnabled(draft_ != appearance_);
     storagePath_->setText(appliedConnection_.verificationStorage.isEmpty()
         ? text("Verification evidence uses the engine's default local storage.",
                "Bằng chứng kiểm chứng dùng nơi lưu cục bộ mặc định của bộ thực thi.")
@@ -1106,10 +1116,16 @@ void DashboardSettings::pickAppearanceColor(QColor DashboardAppearance::*channel
     });
     connect(actions, &QDialogButtonBox::accepted, picker, &QDialog::accept);
     connect(actions, &QDialogButtonBox::rejected, picker, &QDialog::reject);
-    connect(picker, &QDialog::finished, this, [this, channel, before, hex, preview](int result) {
+    connect(picker, &QDialog::finished, this, [this, channel, before, hex, preview, apply](int result) {
         preview->stop();
-        draft_.*channel = result == QDialog::Accepted ? QColor(hex->text()) : before;
-        previewAppearance();
+        if (result == QDialog::Accepted && apply->isEnabled()) {
+            draft_.*channel = QColor(hex->text());
+            if (appearance_ == draft_) previewAppearance();
+            else saveAppearance();
+        } else {
+            draft_.*channel = before;
+            previewAppearance();
+        }
     });
     // Keep the picker near its swatch without clipping it at the monitor edge.
     auto *anchor = channel == &DashboardAppearance::background ? backgroundColor_
@@ -1125,19 +1141,33 @@ void DashboardSettings::pickAppearanceColor(QColor DashboardAppearance::*channel
 }
 
 
+DashboardConnection DashboardSettings::connectionDraft() const
+{
+    return {repository_->text().trimmed(), revision_->text().trimmed(),
+            engine_->text().trimmed(), shell_->text().trimmed(),
+            profile_->text().trimmed(), fixture_->isChecked(), appliedConnection_.installed,
+            appliedConnection_.isolatedAuthoring, appliedConnection_.verificationStorage};
+}
+
+bool DashboardSettings::connectionChanged(const DashboardConnection &next) const
+{
+    return next.repository != appliedConnection_.repository || next.revision != appliedConnection_.revision
+        || next.engine != appliedConnection_.engine || next.shell != appliedConnection_.shell
+        || next.profile != appliedConnection_.profile || next.fixture != appliedConnection_.fixture;
+}
+
 void DashboardSettings::apply()
 {
-    DashboardConnection next{repository_->text().trimmed(), revision_->text().trimmed(),
-                             engine_->text().trimmed(), shell_->text().trimmed(),
-                             profile_->text().trimmed(), fixture_->isChecked(), appliedConnection_.installed, appliedConnection_.isolatedAuthoring, appliedConnection_.verificationStorage};
-    const bool changed = next.repository != appliedConnection_.repository || next.revision != appliedConnection_.revision
-                      || next.engine != appliedConnection_.engine || next.shell != appliedConnection_.shell
-                      || next.profile != appliedConnection_.profile || next.fixture != appliedConnection_.fixture;
+    auto next = connectionDraft();
+    if (!connectionChanged(next)) return;
     const bool workspaceChosen = !next.repository.isEmpty() || !next.revision.isEmpty() || !next.engine.isEmpty()
                               || !next.shell.isEmpty() || !next.profile.isEmpty() || next.fixture;
     const auto repository = canonicalDirectory(next.repository);
-    const bool repositoryAlias = !repository.isEmpty() && QDir::fromNativeSeparators(next.repository) != repository;
-    if ((changed || repositoryAlias) && workspaceChosen) {
+    if (connectionChangeAllowed && !connectionChangeAllowed()) {
+        showMessage(Message::ActiveVerification);
+        return;
+    }
+    if (workspaceChosen) {
         const auto bridge = QDir(repository).filePath("desktop/read-core.ps1");
         if (repository.isEmpty() || !worktreeRoot(repository) || (!next.installed && !localFile(bridge))) {
             showMessage(Message::InvalidRepository);
@@ -1165,10 +1195,7 @@ void DashboardSettings::apply()
         repository_->setText(next.repository);
     }
     appliedConnection_ = next;
-    appearance_ = draft_;
     updateAppearanceControls();
     showMessage(Message::None);
-    emit appearanceApplied(appearance_);
-    emit applyRequested(next, appearance_.isLight(), language_->currentIndex() == 1,
-                        textSize_->currentData().toInt(), autoRefresh_->isChecked());
+    emit applyRequested(next);
 }
