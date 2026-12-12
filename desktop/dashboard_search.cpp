@@ -8,6 +8,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QTextDocument>
+#include <QTextLayout>
 #include <QPainter>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -55,8 +57,28 @@ public:
             painter->setPen(color);
             painter->setFont(style.font);
             const auto contextArea = area.adjusted(0, titleArea.height() + 1, 0, 0);
-            painter->drawText(contextArea, Qt::AlignTop | Qt::AlignLeft,
-                              style.fontMetrics.elidedText(context, Qt::ElideRight, contextArea.width()));
+            const auto line = style.fontMetrics.elidedText(context, Qt::ElideRight, contextArea.width());
+            const auto term = index.data(Qt::UserRole + 2).toString();
+            QTextLayout snippet(line, style.font);
+            QList<QTextLayout::FormatRange> formats;
+            QTextCharFormat normal;
+            normal.setForeground(color);
+            formats.append({0, int(line.size()), normal});
+            if (!term.isEmpty()) {
+                QTextCharFormat emphasis;
+                const auto highlight = style.widget->window()->palette().color(QPalette::Highlight);
+                emphasis.setBackground(highlight);
+                emphasis.setForeground(highlight.lightness() > 140 ? Qt::black : Qt::white);
+                emphasis.setFontWeight(QFont::DemiBold);
+                for (auto at = line.indexOf(term, 0, Qt::CaseInsensitive); at >= 0;
+                     at = line.indexOf(term, at + term.size(), Qt::CaseInsensitive))
+                    formats.append({int(at), int(term.size()), emphasis});
+            }
+            snippet.setFormats(formats);
+            snippet.beginLayout();
+            snippet.createLine();
+            snippet.endLayout();
+            snippet.draw(painter, contextArea.topLeft());
         }
         if (style.state & QStyle::State_HasFocus) {
             painter->setPen(style.palette.color(QPalette::Highlight));
@@ -139,6 +161,7 @@ void DashboardSearch::setContext(const DashboardConnection &source, const Dashbo
     if (changedSource) {
         for (auto *reader : std::as_const(readers_)) reader->cancel();
         catalog_.clear();
+        documents_.clear();
         plans_.clear();
         prepared_.clear();
         pending_.clear();
@@ -235,7 +258,7 @@ void DashboardSearch::search()
     const auto term = query_->text().trimmed();
     if (term.isEmpty() || !isVisible() || source_.repository.isEmpty() || source_.engine.isEmpty() ||
         source_.shell.isEmpty() || source_.revision.isEmpty()) return;
-    const QStringList routes = source_.fixture ? QStringList{"Tasks"} : QStringList{"Tasks", "Rules", "Archive"};
+    const QStringList routes = source_.fixture ? QStringList{"Tasks"} : QStringList{"SearchDocuments", "Tasks", "Rules", "Archive"};
     for (const auto &key : routes) {
         if (pending_.size() >= 2) break;
         if (pending_.contains(key) || prepared_.contains(key)) continue;
@@ -280,6 +303,28 @@ void DashboardSearch::readSource(const QString &query, const QJsonObject &reply,
 {
     if (!pending_.remove(query)) return;
     prepared_.insert(query);
+    if (query == "SearchDocuments") {
+        bool readable = false;
+        for (const auto &item : reply.value("sections").toArray()) {
+            const auto section = item.toObject();
+            if (section.value("id") != "Searchable documents" || section.value("status") != "PASS") continue;
+            const auto data = section.value("data").toObject();
+            readable = !data.value("incomplete").toBool();
+            for (const auto &value : data.value("documents").toArray()) {
+                const auto row = value.toObject();
+                Match match{row.value("route").toString(), row.value("id").toString(), row.value("title").toString(), {}};
+                if (match.id.isEmpty() || !QStringList{"Rules", "Archive", "Tasks"}.contains(match.route)) continue;
+                QTextDocument document;
+                document.setMarkdown(row.value("text").toString(),
+                    QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+                documents_.append({std::move(match), document.toPlainText()});
+            }
+        }
+        if (!readable) unavailable_.insert(query);
+        rebuild();
+        if (isVisible() && !debounce_->isActive()) QTimer::singleShot(0, this, &DashboardSearch::search);
+        return;
+    }
     QList<Match> records;
     bool readable = false;
     if (error.isEmpty()) {
@@ -333,6 +378,30 @@ void DashboardSearch::rebuild()
                             .contains(term, Qt::CaseInsensitive))
             matches_.append(candidate);
     }
+    auto phrase = term;
+    if (phrase.size() > 2 && phrase.startsWith('"') && phrase.endsWith('"'))
+        phrase = phrase.sliced(1, phrase.size() - 2).trimmed();
+    if (!phrase.isEmpty()) {
+        for (const auto &[entry, contents] : std::as_const(documents_)) {
+            const auto start = contents.indexOf(phrase, 0, Qt::CaseInsensitive);
+            if (start < 0) continue;
+            const auto first = qMax<qsizetype>(0, start - 36);
+            const auto length = phrase.size() + (start - first) + 70;
+            auto match = entry;
+            match.highlight = phrase;
+            match.snippet = (first > 0 ? QStringLiteral("…") : QString{})
+                + contents.mid(first, length).simplified()
+                + (first + length < contents.size() ? QStringLiteral("…") : QString{});
+            const auto existing = std::find_if(matches_.begin(), matches_.end(), [&](const Match &candidate) {
+                return candidate.route == match.route && candidate.id == match.id;
+            });
+            if (existing == matches_.end()) matches_.append(std::move(match));
+            else {
+                existing->snippet = match.snippet;
+                existing->highlight = match.highlight;
+            }
+        }
+    }
     std::stable_sort(matches_.begin(), matches_.end(), [&](const auto &a, const auto &b) {
         if (score(a) != score(b)) return score(a) < score(b);
         return QString::compare(a.title, b.title, Qt::CaseInsensitive) < 0;
@@ -351,9 +420,11 @@ void DashboardSearch::rebuild()
         }
         if (context.isEmpty()) context = text("Workspace page", "Trang làm việc");
         auto *item = new QListWidgetItem(entry.title, results_);
-        item->setData(ContextRole, context);
-        item->setData(Qt::AccessibleDescriptionRole, context);
-        item->setToolTip(entry.title + "\n" + context + (entry.extra.isEmpty() ? QString{} : "\n" + entry.extra));
+        item->setData(ContextRole, entry.snippet.isEmpty() ? context : entry.snippet);
+        item->setData(Qt::UserRole + 2, entry.highlight);
+        item->setData(Qt::AccessibleDescriptionRole, context + (entry.snippet.isEmpty() ? QString{} : " · " + entry.snippet));
+        item->setToolTip(entry.title + "\n" + context + (entry.extra.isEmpty() ? QString{} : "\n" + entry.extra)
+            + (entry.snippet.isEmpty() ? QString{} : "\n" + entry.snippet));
         if (entry.route == previousRoute && entry.id == previousId) current = i;
     }
     results_->setVisible(!matches_.isEmpty());
@@ -383,5 +454,5 @@ void DashboardSearch::finish(int row)
     if (!isVisible() || row < 0 || row >= matches_.size()) return;
     const auto match = matches_.at(row);
     dismiss();
-    if (activated) activated(match.route, match.id);
+    if (activated) activated(match.route, match.id, match.highlight);
 }

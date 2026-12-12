@@ -27,7 +27,8 @@ qt_add_resources(cirnet_dashboard "dashboard_glyphs"
         icons/chevron-light.png icons/chevron-dark.png
         icons/chevron-up-light.png icons/chevron-up-dark.png
         icons/chevron-left-light.png icons/chevron-left-dark.png
-        icons/chevron-right-light.png icons/chevron-right-dark.png)
+        icons/chevron-right-light.png icons/chevron-right-dark.png
+        icons/check-light.svg icons/check-dark.svg)
 target_include_directories(cirnet_dashboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cirnet_dashboard PUBLIC Qt6::Widgets)
 if(MSVC)

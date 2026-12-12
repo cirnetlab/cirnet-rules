@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Overview','WorkingPlans','Repositories','Roadmap','Tasks','Task','TaskHandoff','TaskVerification','Agents',
-        'Continuity','Quality','Benchmark','Evidence','Rules','Archive','Document')][string]$Query,
+        'Continuity','Quality','Benchmark','Evidence','Rules','Archive','Document','SearchDocuments')][string]$Query,
     [Parameter(Mandatory)][string]$Repository,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}\z')][string]$Revision,
     [Parameter(Mandatory)][string]$Engine,
@@ -361,10 +361,58 @@ $references = @{
     'continuity'='en/docs/task-continuity.md'
     'management'='en/docs/development-management.md'
     'distribution'='en/docs/distribution.md'
+    'vi-architecture'='vi/policies/architecture.md'
+    'vi-coding'='vi/rules/coding.md'
+    'vi-continuity'='vi/docs/task-continuity.md'
+    'vi-management'='vi/docs/development-management.md'
+    'vi-distribution'='vi/docs/distribution.md'
     'continuity-skill'='en/skills/cirnet-task-continuity/SKILL.md'
     'verification-skill'='en/skills/cirnet-verification/SKILL.md'
     'structure-skill'='en/skills/cirnet-repository-structure/SKILL.md'
     'documentation-skill'='en/skills/cirnet-documentation-sync/SKILL.md'
+}
+
+function Get-ArchiveDocuments($Import) {
+    foreach ($item in $Import.files.Values) {
+        $path = $item['destination']
+        if ($path -cmatch '^(archive/|decisions/|known-issues/|reports/)[a-z0-9_./-]+\.md\z' -and
+            $path -cnotmatch '(?:^|/)\.\.?(?:/|$)') { $item }
+    }
+}
+
+function Read-SearchDocuments {
+    $catalog = @(foreach ($key in @($references.Keys | Sort-Object)) {
+        @{ route='Rules'; id=$key; path=$references[$key]; title=$references[$key] }
+    })
+    $incomplete = $false
+    try {
+        $import = Read-Import
+        foreach ($item in $import.files.Values) {
+            if ($item['destination'] -cmatch '^(?:archive/)?tasks/(nv-[0-9]{3})\.md\z') {
+                $id = $Matches[1].ToUpperInvariant()
+                $catalog += @{ route='Tasks'; id=$id; path="management/context/$($item.destination)"; title=$id; digest=$item.sha256 }
+            }
+        }
+        foreach ($item in @(Get-ArchiveDocuments $import | Sort-Object -Property destination)) {
+            if ($item.destination -cmatch '^archive/tasks/nv-[0-9]{3}\.md\z') { continue }
+            $catalog += @{ route='Archive'; id=$item.destination; path="management/context/$($item.destination)"
+                           title=$item.destination; digest=$item.sha256 }
+        }
+    } catch { $incomplete = $true }
+    $remaining = 1MB
+    $documents = [Collections.Generic.List[object]]::new()
+    foreach ($entry in $catalog) {
+        if ($documents.Count -eq 160) { $incomplete = $true; break }
+        try {
+            $source = Read-Blob $entry.path $entry['digest']
+            $projected = @{ route=$entry.route; id=$entry.id; title=$entry.title; text=$source.text }
+            $size = $encoding.GetByteCount((ConvertTo-Json -InputObject $projected -Depth 4 -Compress))
+            if ($size -gt $remaining) { $incomplete = $true; continue }
+            $remaining -= $size
+            $documents.Add($projected)
+        } catch { $incomplete = $true }
+    }
+    @{ documents=$documents.ToArray(); incomplete=$incomplete }
 }
 
 function Read-Document {
@@ -493,14 +541,13 @@ try {
         }
         'Archive' {
             Get-Section 'Imported records' {
-                foreach ($item in (Read-Import).files.Values) {
-                    if ($item['destination'] -cmatch '^(archive/|decisions/|known-issues/|reports/).+\.md\z') {
-                        @{ path=$item.destination; sha256=$item.sha256 }
-                    }
+                foreach ($item in (Get-ArchiveDocuments (Read-Import))) {
+                    @{ path=$item.destination; sha256=$item.sha256 }
                 }
             }
         }
         'Document' { Get-Section 'Committed document' { Read-Document } }
+        'SearchDocuments' { Get-Section 'Searchable documents' { Read-SearchDocuments } }
     })
     if ($FixtureMode) {
         $generations = @($sections | Where-Object status -CEQ 'PASS' | ForEach-Object {

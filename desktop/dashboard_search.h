@@ -21,7 +21,7 @@ public:
     void observePlans(const QJsonObject &observation);
     void open();
 
-    std::function<void(QString, QString)> activated;
+    std::function<void(QString, QString, QString)> activated;
     std::function<void()> dismissed;
 
 protected:
@@ -29,7 +29,7 @@ protected:
 
 private:
     struct Match {
-        QString route, id, title, extra;
+        QString route, id, title, extra, snippet, highlight;
     };
 
     void fitPanel();
@@ -44,6 +44,7 @@ private:
     QList<QPair<QString, QString>> pageNames_;
     QList<Match> pages_, plans_, runs_, matches_;
     QHash<QString, QList<Match>> catalog_;
+    QList<QPair<Match, QString>> documents_;
     QHash<QString, CoreClient *> readers_;
     QSet<QString> prepared_, pending_, unavailable_;
     int runGeneration_ = 0;

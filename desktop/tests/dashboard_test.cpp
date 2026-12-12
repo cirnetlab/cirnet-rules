@@ -53,6 +53,7 @@ private slots:
     void supersededRequest();
     void navigationAndFiltering();
     void itemFocusRendering();
+    void documentFullTextSearch();
     void failedSectionClearsCounts();
     void homeDoesNotReuseFailedEvidence();
     void workspaceSettingsAndResize();
@@ -201,6 +202,43 @@ void DashboardTest::itemFocusRendering()
     QVERIFY(documents && documents->isVisible());
     QTRY_VERIFY_WITH_TIMEOUT(documents->count() >= 2, 15000);
     check(documents, "list-focus.png");
+}
+
+void DashboardTest::documentFullTextSearch()
+{
+    const auto repository = qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY");
+    if (repository.isEmpty()) QSKIP("No committed document source selected.");
+    const DashboardConnection actual{repository, qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), qEnvironmentVariable("CIRNET_DASHBOARD_SHELL")};
+    QSettings preferences(root_.filePath("document-search.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    Dashboard window(actual, preferences);
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(!QPixmap(":/cirnet/icons/check-light.svg").isNull());
+    QVERIFY(!QPixmap(":/cirnet/icons/check-dark.svg").isNull());
+    auto *search = window.findChild<QPushButton *>("workspaceSearch");
+    auto *query = window.findChild<QLineEdit *>("workspaceSearchInput");
+    auto *results = window.findChild<QListWidget *>("workspaceSearchResults");
+    auto *browser = window.findChild<QTextBrowser *>("detail");
+    const auto evidence = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    const QList<QPair<QString, QString>> checks{
+        {"container metadata can differ", "en/docs/distribution.md"},
+        {QString::fromUtf8("metadata container ZIP có thể khác"), "vi/docs/distribution.md"}};
+    for (const auto &[phrase, path] : checks) {
+        search->click();
+        query->setText(QStringLiteral("\"") + phrase + QStringLiteral("\""));
+        QTRY_VERIFY_WITH_TIMEOUT(!results->findItems(path, Qt::MatchExactly).isEmpty(), 40000);
+        auto *match = results->findItems(path, Qt::MatchExactly).first();
+        QVERIFY(match->data(Qt::UserRole + 1).toString().contains(phrase, Qt::CaseInsensitive));
+        QCOMPARE(match->data(Qt::UserRole + 2).toString(), phrase);
+        if (!evidence.isEmpty() && path.startsWith("vi"))
+            QVERIFY(window.grab().save(QDir(evidence).filePath("search-vietnamese.png")));
+        results->setCurrentItem(match);
+        QTest::keyClick(query, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(browser->textCursor().selectedText().compare(phrase, Qt::CaseInsensitive), 0, 20000);
+    }
 }
 
 void DashboardTest::navigationAndFiltering()

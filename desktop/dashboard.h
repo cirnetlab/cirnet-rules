@@ -61,7 +61,7 @@ private:
     QWidget *workspaceFor(const QString &key);
     void selectRepository(const WorkspaceRepository &repository);
     void navigate(const QString &query);
-    void openSearchResult(const QString &route, const QString &id);
+    void openSearchResult(const QString &route, const QString &id, const QString &highlight = {});
     void updateSearchContext();
     void openNotifications();
     bool queueNotification(const QString &message, const QString &route, const QString &detail = {});
@@ -89,9 +89,9 @@ private:
     void fillRecords();
     void selectRecord(int row);
     const Record *selectedRecord() const;
-    void openRecord();
+    void openRecord(const QString &highlight = {});
     void previewTaskOperation(const QString &query);
-    void requestDetail(const QString &query, const QString &record, bool modal = false);
+    void requestDetail(const QString &query, const QString &record, bool modal = false, const QString &highlight = {});
     void receiveDetail(const QJsonObject &response, const QString &error);
     void showNotice(const QString &message, NoticeKind kind = NoticeKind::Information,
                     const QString &route = {}, const QString &detail = {}, bool record = true);
@@ -137,7 +137,7 @@ private:
     QList<Notification> notifications_;
     QHash<QString, QString> activeRuns_;
     int unreadNotifications_ = 0;
-    QString pendingRecordRoute_, pendingRecordId_, selectedCheckpoint_;
+    QString pendingRecordRoute_, pendingRecordId_, pendingHighlight_, detailHighlight_, selectedCheckpoint_;
     QTimer activityTimer_;
     QHash<QString,QString> pageFilters_, pageSelections_, pageStates_;
     QString previousPage_;

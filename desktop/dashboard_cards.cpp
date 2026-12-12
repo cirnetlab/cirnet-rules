@@ -180,6 +180,7 @@ void DashboardCards::customize(QMenu &menu)
     menu.clear();
     for (const auto &id : std::as_const(order_)) {
         auto *card = menu.addMenu(cardTitle(id));
+        card->setObjectName("dashboardCardOptions");
         auto *visible = card->addAction(text("Show card", "Hiện thẻ"));
         visible->setCheckable(true);
         visible->setChecked(!hidden_.contains(id));

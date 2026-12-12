@@ -27,6 +27,7 @@
 #include <QListWidget>
 #include <QMap>
 #include <QMessageBox>
+#include <QMenu>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -267,13 +268,34 @@ public:
             auto *table = new QTableWidget(0, headers.size());
             table->setObjectName(name);
             table->setAccessibleName(title);
-            table->setHorizontalHeaderLabels(headers);
-            table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
             table->setMinimumHeight(130);
             layout->addWidget(table);
+            table->setHorizontalHeaderLabels(headers);
+            auto *header = table->horizontalHeader();
+            header->setSectionResizeMode(QHeaderView::Interactive);
+            header->setStretchLastSection(false);
+            header->setSectionsClickable(true);
+            header->setMouseTracking(true);
+            for (int column = 0; column < headers.size(); ++column)
+                table->horizontalHeaderItem(column)->setToolTip(headers.at(column));
+            QTimer::singleShot(0, table, [table, header] {
+                table->ensurePolished();
+                header->ensurePolished();
+                for (int column = 0; column < header->count(); ++column) {
+                    const auto width = qMax(header->sectionSizeHint(column), column == 1 ? 300 : 0);
+                    header->resizeSection(column, width + 12);
+                }
+            });
+            header->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(header, &QHeaderView::customContextMenuRequested, table, [&copy, header, table](const QPoint &point) {
+                QMenu menu(table);
+                auto *fit = menu.addAction(copy("Fit columns to contents", "Vừa độ rộng theo nội dung"));
+                if (menu.exec(header->mapToGlobal(point)) == fit) table->resizeColumnsToContents();
+            });
             auto *actions = new QHBoxLayout;
             auto *add = button(actions, copy("Add row", "Thêm dòng"), "");
             auto *remove = button(actions, copy("Remove selected row", "Xóa dòng đã chọn"), "");
+            rowActions_.append({add, remove});
             actions->addStretch();
             layout->addLayout(actions);
             connect(add, &QPushButton::clicked, table, [table] {
@@ -311,6 +333,17 @@ public:
         }
         loadRows(requirements_, record.value("requirements").toArray());
         loadRows(criteria_, record.value("acceptanceCriteria").toArray());
+    }
+
+    void setEditable(bool editing)
+    {
+        scope_->setEnabled(editing);
+        for (auto *line : std::as_const(lines_)) line->setReadOnly(!editing);
+        for (auto *area : std::as_const(areas_)) area->setReadOnly(!editing);
+        for (auto *table : {requirements_, criteria_})
+            table->setEditTriggers(editing ? QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed
+                                          : QAbstractItemView::NoEditTriggers);
+        for (auto *action : std::as_const(rowActions_)) action->setEnabled(editing);
     }
 
     QJsonObject value() const
@@ -381,6 +414,7 @@ private:
     QHash<QString, QPlainTextEdit *> areas_;
     QTableWidget *requirements_;
     QTableWidget *criteria_;
+    QList<QPushButton *> rowActions_;
 };
 
 class PlanningWorkspace final : public QWidget {
@@ -544,11 +578,23 @@ public:
 
         auto *footer = new QHBoxLayout;
         footer->addStretch();
-        save_ = button(footer, copy_("Save plan record", "Lưu hồ sơ kế hoạch"), "planSave", true);
+        edit_ = button(footer, copy_("Edit Plan", "Chỉnh sửa kế hoạch"), "planEdit");
+        review_ = button(footer, copy_("Review latest revision", "Rà soát bản mới nhất"), "planReviewConflict");
+        save_ = button(footer, copy_("Save Changes", "Lưu thay đổi"), "planSave", true);
+        approve_ = button(footer, copy_("Approve Changes", "Duyệt thay đổi"), "planApprove");
         root->addLayout(footer);
         connect(tabs, &QTabWidget::currentChanged, this, [this, syncIndex](int index) {
-            save_->setVisible(index != syncIndex);
+            showEditorActions_ = index != syncIndex;
+            controls();
         });
+        connect(edit_, &QPushButton::clicked, this, [this] {
+            editing_ = true;
+            tabs_->setCurrentIndex(0);
+            controls();
+            title_->setFocus();
+        });
+        connect(review_, &QPushButton::clicked, this, [this] { reviewLatest(); });
+        connect(approve_, &QPushButton::clicked, this, [this] { saveRecord(true); });
         connect(reload_, &QPushButton::clicked, this, [this] { call("List", {}); });
         connect(add_, &QPushButton::clicked, this, [this] {
             if (confirmDiscard()) {
@@ -562,8 +608,13 @@ public:
             if (!selected.isEmpty() && confirmDiscard())
                 call("Read", {{"id", selected}});
         });
-        connect(save_, &QPushButton::clicked, this, [this] { saveRecord(); });
-        const auto edited = [this] { if (!updating_) dirty_ = true; };
+        connect(save_, &QPushButton::clicked, this, [this] { saveRecord(false); });
+        const auto edited = [this] {
+            if (!updating_) {
+                dirty_ = true;
+                controls();
+            }
+        };
         for (auto *field : {id_, title_, parent_, order_})
             connect(field, &QLineEdit::textEdited, this, edited);
         for (auto *field : {kind_, state_})
@@ -634,6 +685,16 @@ private:
     }
 
     void showRecord(QJsonObject record) {
+        loaded_ = record;
+        editing_ = record.value("kind") != "plan" || record.value("status") != "approved";
+        needsReview_ = false;
+        loadFields(std::move(record));
+        originalForm_ = draftRecord();
+        history_->clear();
+        dirty_ = false;
+    }
+
+    void loadFields(QJsonObject record) {
         updating_ = true;
         id_->setText(record.take("id").toString());
         id_->setReadOnly(!id_->text().isEmpty());
@@ -646,12 +707,10 @@ private:
         state_->setCurrentIndex(qMax(0, state_->findData(record.take("status").toString())));
         description_->setPlainText(record.take("description").toString());
         scopeEditor_->load(record);
-        history_->clear();
         updating_ = false;
-        dirty_ = false;
     }
 
-    void saveRecord() {
+    QJsonObject draftRecord() const {
         auto record = scopeEditor_->value();
         record.insert("id", id_->text().trimmed());
         record.insert("title", title_->text().trimmed());
@@ -662,19 +721,104 @@ private:
                                                                      : QJsonValue(parent_->text().trimmed()));
         bool integer = false;
         const auto order = order_->text().trimmed().toInt(&integer);
-        if (!order_->text().trimmed().isEmpty() && !integer) {
+        if (integer) record.insert("order", order);
+        else if (!order_->text().trimmed().isEmpty()) record.insert("order", order_->text().trimmed());
+        else record.remove("order");
+        return record;
+    }
+
+    void saveRecord(bool approve) {
+        if (!editing_ || needsReview_ || basis_.isEmpty()
+            || (approve && (dirty_ || loaded_.value("status") != "draft"))) return;
+        auto record = draftRecord();
+        if (record.value("order").isString()) {
             status_->setText(copy_("Order must be an integer.", "Thứ tự phải là số nguyên."));
             return;
         }
-        if (integer)
-            record.insert("order", order);
-        else
-            record.remove("order");
-        if (QMessageBox::question(this, copy_("Confirm owner edit", "Xác nhận sửa với quyền chủ dự án"),
-                copy_("Save this exact change to the selected worktree?", "Lưu đúng thay đổi này vào worktree đã chọn?"),
-                QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Save) {
-            call("Save", {{"basis", basis_}, {"confirmOwner", true}, {"record", record}});
+        const bool plan = record.value("kind") == "plan";
+        if (plan) record.insert("status", approve ? "approved" : "draft");
+        const auto title = approve ? copy_("Approve this revision?", "Duyệt phiên bản này?")
+                                   : copy_("Confirm owner edit", "Xác nhận sửa với quyền chủ dự án");
+        const auto message = plan && !approve
+            ? copy_("Save this revision as a draft in the selected worktree? Approval is a separate action.",
+                    "Lưu phiên bản này dưới dạng bản nháp trong worktree đã chọn? Bạn có thể duyệt sau.")
+            : copy_("Save this exact change to the selected worktree?", "Lưu đúng thay đổi này vào worktree đã chọn?");
+        if (QMessageBox::question(this, title, message, QMessageBox::Save | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Save) return;
+        call("Save", {{"basis", basis_}, {"confirmOwner", true}, {"record", record}});
+    }
+
+    void reviewLatest() {
+        if (!needsReview_ || busy_) return;
+        const auto draft = draftRecord();
+        if (draft.value("order").isString()) {
+            status_->setText(copy_("Order must be an integer.", "Thứ tự phải là số nguyên."));
+            return;
         }
+        busy_ = true;
+        controls();
+        const auto id = loaded_.value("id").toString();
+        const bool creating = id.isEmpty();
+        invoke(this, source_, copy_, Workflow::planning, creating ? "List" : "Read",
+               creating ? QJsonObject{} : QJsonObject{{"id", id}}, {},
+               [this, draft, creating](const auto &reply, const auto &error) {
+            busy_ = false;
+            controls();
+            if (reply.value("status") != "PASS") {
+                status_->setText(responseMessage(reply, error));
+                return;
+            }
+            const auto result = reply.value("result").toObject();
+            if (creating) {
+                for (const auto &item : result.value("records").toArray()) {
+                    if (item.toObject().value("id") != draft.value("id")) continue;
+                    status_->setText(copy_("That ID now exists. Choose another ID and review again. Your draft is still open.",
+                                          "ID này đã tồn tại. Chọn ID khác rồi rà soát lại. Bản nháp vẫn được giữ."));
+                    return;
+                }
+            } else {
+                const auto latest = result.value("record").toObject();
+                if (latest.isEmpty()) return;
+                auto merged = latest;
+                auto keys = draft.keys();
+                keys.append(originalForm_.keys());
+                keys.removeDuplicates();
+                QJsonObject conflictingLatest, conflictingDraft;
+                for (const auto &key : std::as_const(keys)) {
+                    const auto local = draft.value(key);
+                    if (local == originalForm_.value(key)) continue;
+                    const auto current = latest.value(key);
+                    if (current != loaded_.value(key) && current != local) {
+                        conflictingLatest.insert(key, current.isUndefined() ? QJsonValue(QJsonValue::Null) : current);
+                        conflictingDraft.insert(key, local.isUndefined() ? QJsonValue(QJsonValue::Null) : local);
+                    }
+                    if (local.isUndefined()) merged.remove(key);
+                    else merged.insert(key, local);
+                }
+                if (!conflictingLatest.isEmpty()) {
+                    QMessageBox review(QMessageBox::Warning, copy_("Concurrent plan edits", "Kế hoạch đã được chỉnh sửa đồng thời"),
+                        copy_("Both revisions changed the fields shown in Details. Keep your changes in the draft or cancel to retain the original draft.",
+                              "Cả hai phiên bản đã đổi các trường ở phần Chi tiết. Giữ thay đổi của bạn trong bản nháp hoặc hủy để giữ nguyên bản nháp."), {}, this);
+                    review.setTextFormat(Qt::PlainText);
+                    review.setDetailedText(pretty({{"latest", conflictingLatest}, {"draft", conflictingDraft}}));
+                    auto *keep = review.addButton(copy_("Keep my edits", "Giữ phần tôi sửa"), QMessageBox::AcceptRole);
+                    review.addButton(QMessageBox::Cancel);
+                    review.setDefaultButton(QMessageBox::Cancel);
+                    review.exec();
+                    if (review.clickedButton() != keep) return;
+                }
+                loaded_ = latest;
+                loadFields(latest);
+                originalForm_ = draftRecord();
+                loadFields(merged);
+            }
+            basis_ = catalogBasis_ = result.value("basis").toString();
+            needsReview_ = basis_.isEmpty();
+            dirty_ = true;
+            status_->setText(copy_("Draft retained against the latest revision. Review before saving.",
+                                  "Đã giữ bản nháp trên phiên bản mới nhất. Rà soát trước khi lưu."));
+            controls();
+        });
     }
 
     QJsonArray selectedRecords() const {
@@ -739,8 +883,9 @@ private:
             if (action == "Publish" && observed) {
                 basis_.clear();
                 catalogBasis_.clear();
-                status_->setText(copy_("Git state changed. Reopen the record before saving more edits.",
-                                       "Trạng thái Git đã đổi. Mở lại hồ sơ trước khi lưu sửa đổi."));
+                needsReview_ = editing_ && (!loaded_.isEmpty() || dirty_);
+                status_->setText(copy_("Git state changed. Review the latest revision before saving more edits.",
+                                       "Trạng thái Git đã đổi. Rà soát phiên bản mới nhất trước khi lưu sửa đổi."));
             }
             controls();
             openRequestedRecord();
@@ -750,14 +895,26 @@ private:
     void controls() {
         syncControls();
         // Preserve access to history and tab navigation while a request is pending.
-        tabs_->widget(0)->setEnabled(!busy_);
+        const bool plan = kind_->currentData() == "plan";
+        tabs_->widget(0)->setEnabled(!busy_ && editing_);
         tabs_->widget(1)->setEnabled(!busy_);
+        scopeEditor_->setEditable(editing_);
+        state_->setEnabled(!plan);
         catalog_->setEnabled(!busy_);
         roadmapTree_->setEnabled(!busy_);
         open_->setEnabled(!busy_ && catalog_->count() > 0);
         add_->setEnabled(!busy_);
         reload_->setEnabled(!busy_);
-        save_->setEnabled(!busy_ && !basis_.isEmpty());
+        const bool writable = !busy_ && !basis_.isEmpty() && !needsReview_;
+        edit_->setVisible(showEditorActions_ && !editing_);
+        edit_->setEnabled(writable);
+        review_->setVisible(showEditorActions_ && needsReview_);
+        review_->setEnabled(!busy_);
+        save_->setVisible(showEditorActions_ && editing_);
+        save_->setEnabled(writable);
+        approve_->setVisible(showEditorActions_ && plan && editing_);
+        approve_->setEnabled(writable && !dirty_ && loaded_.value("status") == "draft");
+        approve_->setToolTip(copy_("Save the draft before approving its revision.", "Lưu bản nháp trước khi duyệt phiên bản."));
     }
 
     void call(const QString &action, const QJsonObject &request) {
@@ -794,7 +951,8 @@ private:
                 } else {
                     showRecord(result.value("record").toObject());
                     history_->setPlainText(pretty({{"record", result.value("recordMeta")}, {"history", result.value("history")},
-                                                   {"progress", result.value("progress")}, {"affectedEvidence", result.value("affectedEvidence")}}));
+                                                   {"amendment", result.value("amendment")}, {"progress", result.value("progress")},
+                                                   {"affectedEvidence", result.value("affectedEvidence")}}));
                     if (action == "Save") {
                         const auto id = id_->text();
                         if (const auto index = catalog_->findData(id); index >= 0)
@@ -807,6 +965,12 @@ private:
                         status_->setText(copy_("Saved · %1", "Đã lưu · %1").arg(basis_));
                     }
                 }
+            } else if (action == "Save" && response.value("status") == "BLOCKED"
+                       && response.value("reason").toString().contains("basis changed", Qt::CaseInsensitive)) {
+                needsReview_ = true;
+                dirty_ = true;
+                status_->setText(copy_("The plan source changed. Your draft is preserved. Review the latest revision before saving.",
+                                      "Nguồn kế hoạch đã đổi. Bản nháp được giữ lại. Hãy rà soát phiên bản mới nhất trước khi lưu."));
             }
             controls();
             openRequestedRecord();
@@ -819,6 +983,8 @@ private:
     QString requestedRecord_;
     QString basis_;
     QString catalogBasis_;
+    QJsonObject loaded_, originalForm_;
+    bool editing_ = true, needsReview_ = false, showEditorActions_ = true;
     bool busy_ = false;
     bool dirty_ = false;
     bool updating_ = false;
@@ -840,7 +1006,7 @@ private:
     QPushButton *open_ = nullptr;
     QPushButton *add_ = nullptr;
     QPushButton *reload_ = nullptr;
-    QPushButton *save_ = nullptr;
+    QPushButton *save_ = nullptr, *edit_ = nullptr, *review_ = nullptr, *approve_ = nullptr;
     QLabel *syncState_ = nullptr;
     QListWidget *pending_ = nullptr;
     QLabel *syncEmpty_ = nullptr;

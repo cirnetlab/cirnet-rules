@@ -450,7 +450,7 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     bar->addWidget(refresh_);
     main->addLayout(bar);
     search_ = new DashboardSearch(searchButton_, workspace);
-    search_->activated = [this](const auto &route, const auto &id) { openSearchResult(route, id); };
+    search_->activated = [this](const auto &route, const auto &id, const auto &highlight) { openSearchResult(route, id, highlight); };
     search_->dismissed = [this] { searchButton_->setFocus(); };
     connect(searchButton_, &QPushButton::clicked, search_, &DashboardSearch::open);
     connect(notificationButton_, &QPushButton::clicked, this, &Dashboard::openNotifications);
@@ -695,10 +695,10 @@ QWidget *Dashboard::makeRecordWorkspace()
     connect(table_, &QTableView::doubleClicked, this, [this] { openRecord(); });
     auto *openTask = new QShortcut(QKeySequence(Qt::Key_Return), table_);
     openTask->setContext(Qt::WidgetShortcut);
-    connect(openTask, &QShortcut::activated, this, &Dashboard::openRecord);
+    connect(openTask, &QShortcut::activated, this, [this] { openRecord(); });
     connect(documents_, &QListWidget::currentRowChanged, this, &Dashboard::selectRecord);
     connect(documents_, &QListWidget::itemActivated, this, [this] { openRecord(); });
-    connect(related_, &QPushButton::clicked, this, &Dashboard::openRecord);
+    connect(related_, &QPushButton::clicked, this, [this] { openRecord(); });
     connect(taskOperations_, &QPushButton::clicked, this, [this] { previewTaskOperation("TaskVerification"); });
     connect(inspectorToggle_, &QPushButton::clicked, this, [this] {
         inspectorHidden_ = !inspectorHidden_;
@@ -783,11 +783,12 @@ void Dashboard::updateSearchContext()
     search_->setContext(connection_, target);
 }
 
-void Dashboard::openSearchResult(const QString &route, const QString &id)
+void Dashboard::openSearchResult(const QString &route, const QString &id, const QString &highlight)
 {
     if (route == "Tasks" || route == "Rules" || route == "Archive") {
         pendingRecordRoute_ = id.isEmpty() ? QString{} : route;
         pendingRecordId_ = id;
+        pendingHighlight_ = highlight;
         if (pageKey() == route) {
             if (usesRecords()) readRecords();
             return;
@@ -1482,6 +1483,7 @@ void Dashboard::readRecords()
             selectedId_ = expected;
             pendingRecordRoute_.clear();
             pendingRecordId_.clear();
+            const auto highlight = std::exchange(pendingHighlight_, QString{});
             const QSignalBlocker filterSignals(filter_);
             const QSignalBlocker stateSignals(stateFilter_);
             if (!filter_->text().isEmpty() && !(match->id + " " + match->title + " " + match->state).contains(filter_->text().trimmed(), Qt::CaseInsensitive))
@@ -1490,7 +1492,7 @@ void Dashboard::readRecords()
                 stateFilter_->setCurrentIndex(0);
             fillRecords();
             if (const auto *record = selectedRecord(); record && record->id == expected)
-                openRecord();
+                openRecord(highlight);
             return;
         }
     }
@@ -1623,7 +1625,7 @@ void Dashboard::selectRecord(int row)
     taskOperations_->setVisible(!connection_.fixture && data.value("executionSha256").isString());
 }
 
-void Dashboard::openRecord()
+void Dashboard::openRecord(const QString &highlight)
 {
     const auto *record = selectedRecord();
     if (!record)
@@ -1636,7 +1638,7 @@ void Dashboard::openRecord()
     const auto key = pageKey();
     const auto identity = key == "Tasks" && connection_.fixture
         ? record->id + "@" + record->revision : record->id;
-    requestDetail(key == "Tasks" ? QStringLiteral("Task") : QStringLiteral("Document"), identity);
+    requestDetail(key == "Tasks" ? QStringLiteral("Task") : QStringLiteral("Document"), identity, false, highlight);
 }
 
 void Dashboard::previewTaskOperation(const QString &query)
@@ -1649,8 +1651,9 @@ void Dashboard::previewTaskOperation(const QString &query)
         requestDetail(query, record->id + "@" + digest);
 }
 
-void Dashboard::requestDetail(const QString &query, const QString &record, bool modal)
+void Dashboard::requestDetail(const QString &query, const QString &record, bool modal, const QString &highlight)
 {
+    detailHighlight_ = highlight;
     checkpointDetailPending_ = query == "Continuity" && pageKey() == "Continuity";
     detailModal_ = modal && !checkpointDetailPending_;
     if (query == "TaskVerification") {
@@ -1769,6 +1772,7 @@ void Dashboard::receiveDetail(const QJsonObject &response, const QString &error)
     }
     if (!document.isEmpty()) {
         browser->markdown(document);
+        if (!detailHighlight_.isEmpty()) browser->find(detailHighlight_);
         if (!detailModal_) {
             recordHeading_->setVisible(!document.startsWith("# "));
             recordMeta_->setText(documentMeta.join(QChar(10)));
@@ -2063,6 +2067,9 @@ void Dashboard::applyAppearance()
             image: url(:/cirnet/icons/chevron-up-@chevron@.png); width: 12px; height: 8px;
         }
         QMenu::item { padding: 6px 26px 6px 25px; border-radius: 5px; }
+        QMenu#dashboardCardOptions::indicator { width: 16px; height: 16px; left: 5px; }
+        QMenu#dashboardCardOptions::indicator:unchecked { image: none; }
+        QMenu#dashboardCardOptions::indicator:checked { image: url(:/cirnet/icons/check-@chevron@.svg); }
         QMenu::right-arrow { image: url(:/cirnet/icons/chevron-right-@chevron@.png); width: 8px; height: 12px; }
         QMenu::left-arrow { image: url(:/cirnet/icons/chevron-left-@chevron@.png); width: 8px; height: 12px; }
         QComboBox QAbstractItemView { background: @panel@; color: @ink@; selection-background-color: @selection@; }
@@ -2094,6 +2101,8 @@ void Dashboard::applyAppearance()
             background: @selection@; color: @ink@;
         }
         QHeaderView::section { background: @soft@; border: 0; padding: 8px; font-weight: 650; }
+        QHeaderView::section:horizontal { border-right: 1px solid @line@; border-bottom: 1px solid @line@; }
+        QHeaderView::section:horizontal:hover { border-right-color: @focus@; }
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }
         QPlainTextEdit, QTabWidget::pane { background: @panel@; border: 1px solid @line@; border-radius: 7px; }

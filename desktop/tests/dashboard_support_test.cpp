@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHeaderView>
+#include <QScrollArea>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -167,8 +169,11 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
     kind->setCurrentIndex(kind->findData("plan"));
     editor->findChild<QLineEdit *>("planParent")->setText("ac08-milestone");
     order->setText("5");
-    auto *state = editor->findChild<QComboBox *>("planState");
-    state->setCurrentIndex(state->findData("approved"));
+    auto *approve = editor->findChild<QPushButton *>("planApprove");
+    auto *edit = editor->findChild<QPushButton *>("planEdit");
+    auto *conflict = editor->findChild<QPushButton *>("planReviewConflict");
+    QVERIFY(approve && edit && conflict);
+    QVERIFY(!approve->isEnabled());
     const QJsonObject binding{{"scope", "repository"}, {"repository", "cirnet-testing"},
         {"revision", connection.revision}, {"paths", QJsonArray{"desktop"}},
         {"requirements", QJsonArray{QJsonObject{{"id", "r-01"}, {"text", "Expose recorded progress."}}}},
@@ -187,19 +192,79 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
     criteria->setItem(0, 0, new QTableWidgetItem("a-01"));
     criteria->setItem(0, 1, new QTableWidgetItem("Inspect the selected criterion."));
     criteria->setItem(0, 2, new QTableWidgetItem("r-01"));
+    auto *header = criteria->horizontalHeader();
+    QCOMPARE(header->sectionResizeMode(1), QHeaderView::Interactive);
+    QVERIFY(!header->stretchLastSection());
+    QVERIFY(criteria->horizontalHeaderItem(2)->toolTip().contains("Requirement IDs"));
+    tabs->setCurrentIndex(1);
+    auto *scopePane = qobject_cast<QScrollArea *>(tabs->currentWidget());
+    QVERIFY(scopePane);
+    scopePane->ensureWidgetVisible(criteria, 0, 0);
+    QTRY_VERIFY(header->sectionSize(2) >= header->sectionSizeHint(2));
+    const auto originalWidth = header->sectionSize(1);
+    const QPoint divider(header->sectionViewportPosition(1) + originalWidth - 1, header->height() / 2);
+    QTest::mousePress(header->viewport(), Qt::LeftButton, Qt::NoModifier, divider);
+    QTest::mouseMove(header->viewport(), divider + QPoint(36, 0));
+    QTest::mouseRelease(header->viewport(), Qt::LeftButton, Qt::NoModifier, divider + QPoint(36, 0));
+    QVERIFY(header->sectionSize(1) > originalWidth);
+    QVERIFY(screenshot(window, output, "03-planning-columns.png"));
+    tabs->setCurrentIndex(0);
     confirmSave(save);
     QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+    const auto draft = planAction(connection, "Read", {{"id", "ac08-core-plan"}});
+    QCOMPARE(draft.value("record").toObject().value("status").toString(), "draft");
+    QVERIFY(approve->isEnabled());
+    confirmSave(approve);
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+    QVERIFY(edit->isVisible());
 
     QCOMPARE(roadmapTree->topLevelItemCount(), 1);
     QCOMPARE(roadmapTree->topLevelItem(0)->child(0)->child(0)->data(0, Qt::UserRole).toString(), "ac08-core-plan");
     const auto initial = planAction(connection, "Read", {{"id", "ac08-core-plan"}});
     QCOMPARE(initial.value("record").toObject().value("parentId").toString(), "ac08-milestone");
+    QCOMPARE(initial.value("record").toObject().value("status").toString(), "approved");
+    edit->click();
     title->setText("Review recorded supporting evidence");
     order->setText("10");
+    auto concurrent = initial.value("record").toObject();
+    concurrent.insert("description", "Description from the concurrent edit");
+    concurrent.insert("title", "Concurrent title");
+    QVERIFY(!planAction(connection, "Save", {{"record", concurrent}, {"basis", initial.value("basis")},
+                                            {"confirmOwner", true}}).isEmpty());
+    confirmSave(save);
+    QTRY_VERIFY_WITH_TIMEOUT(conflict->isVisible(), 30000);
+    QCOMPARE(title->text(), "Review recorded supporting evidence");
+    QVERIFY(!save->isEnabled());
+
+    bool sawBothVersions = false;
+    QTimer reviewPulse;
+    connect(&reviewPulse, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!dialog || dialog->windowTitle() != "Concurrent plan edits") return;
+        sawBothVersions = dialog->detailedText().contains("Concurrent title")
+            && dialog->detailedText().contains("Review recorded supporting evidence");
+        for (auto *button : dialog->buttons()) {
+            if (button->text() == "Keep my edits") {
+                reviewPulse.stop();
+                button->click();
+                break;
+            }
+        }
+    });
+    reviewPulse.start(50);
+    conflict->click();
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Draft retained"), 30000);
+    QVERIFY(sawBothVersions);
+    QCOMPARE(title->text(), "Review recorded supporting evidence");
+    QCOMPARE(editor->findChild<QPlainTextEdit *>("planDescription")->toPlainText(),
+             "Description from the concurrent edit");
     confirmSave(save);
     QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+    confirmSave(approve);
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
     const auto revised = planAction(connection, "Read", {{"id", "ac08-core-plan"}});
-    QCOMPARE(revised.value("history").toArray().size(), 1);
+    QCOMPARE(revised.value("record").toObject().value("status").toString(), "approved");
+    QCOMPARE(revised.value("history").toArray().size(), 4);
     QCOMPARE(revised.value("record").toObject().value("order").toInt(), 10);
     QCOMPARE(revised.value("record").toObject().value("requirements").toArray().size(), 1);
     QCOMPARE(revised.value("record").toObject().value("acceptanceCriteria").toArray().size(), 1);
@@ -269,7 +334,11 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
     auto *progress = window.findChild<QWidget *>("progressView");
     QVERIFY(progress);
     auto *updates = progress->findChild<QListWidget *>("progressUpdates");
-    QVERIFY(updates);
+    auto *refreshProgress = progress->findChild<QPushButton *>("progressRefresh");
+    QVERIFY(updates && refreshProgress);
+    // The fixture edits the ledger externally after background loading has started.
+    QTRY_VERIFY_WITH_TIMEOUT(refreshProgress->isEnabled(), 35000);
+    refreshProgress->click();
     QTRY_COMPARE_WITH_TIMEOUT(updates->count(), 2, 35000);
     QVERIFY(updates->item(0)->text().contains("ac08-core-plan"));
     QVERIFY(updates->item(1)->text().contains("ac08-other-plan"));
