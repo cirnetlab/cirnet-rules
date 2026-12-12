@@ -173,7 +173,14 @@ foreach ($name in @('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLA
 }
 $process = [Diagnostics.Process]::Start($start)
 try {
-    if ($process.WaitForExit(1200)) {
+    # Wait for the first visible window or an early failure, bounded as before.
+    $startup = [Diagnostics.Stopwatch]::StartNew()
+    while (!$process.HasExited -and $startup.ElapsedMilliseconds -lt 1200) {
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) { break }
+        if ($process.WaitForExit(25)) { break }
+    }
+    if ($process.HasExited) {
         throw "Dashboard exited during startup (code $($process.ExitCode)). Check the Windows runtime or run ./Start-Dashboard.ps1 -Build."
     }
     [pscustomobject]@{ Id = $process.Id; Dashboard = $dashboard; Revision = $revision }

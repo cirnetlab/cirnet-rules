@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Overview','Repositories','Roadmap','Tasks','Task','TaskHandoff','TaskVerification','Agents',
+    [Parameter(Mandatory)][ValidateSet('Overview','WorkingPlans','Repositories','Roadmap','Tasks','Task','TaskHandoff','TaskVerification','Agents',
         'Continuity','Quality','Benchmark','Evidence','Rules','Archive','Document')][string]$Query,
     [Parameter(Mandatory)][string]$Repository,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}\z')][string]$Revision,
@@ -345,6 +345,9 @@ try {
         throw 'This operation is unavailable in the explicitly selected isolated fixture.'
     }
     $sections = @(switch ($Query) {
+        'WorkingPlans' {
+            Get-Section 'Working plans' { Read-WorkingPlans $worktree }
+        }
         'Overview' {
             Get-EngineSection 'Validation' @('validate')
             Get-EngineSection 'Project' @('project')

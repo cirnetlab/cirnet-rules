@@ -28,6 +28,7 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTextDocument>
 #include <QStandardItemModel>
 #include <QTableView>
 #include <QTextCursor>
@@ -254,7 +255,8 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
 {
     setObjectName(monitor ? "monitoringActivity" : "reportLibrary");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(9);
     auto *filters = new QHBoxLayout;
     search_ = new QLineEdit;
     search_->setClearButtonEnabled(true);
@@ -279,6 +281,7 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
     layout->addLayout(facets);
     state_ = new QLabel;
     state_->setObjectName("activityState");
+    state_->setProperty("muted", true);
     state_->setTextFormat(Qt::PlainText);
     state_->setWordWrap(true);
     layout->addWidget(state_);
@@ -317,6 +320,7 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
     table_->verticalHeader()->hide();
     auto *header = table_->horizontalHeader();
     header->setSectionsMovable(true);
+    header->setStretchLastSection(true);
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(header, &QWidget::customContextMenuRequested, this, [this, header](const QPoint &position) {
         showColumnsMenu(header->viewport()->mapToGlobal(position));
@@ -346,6 +350,19 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
         split->addWidget(detail_);
     }
     layout->addWidget(split, 1);
+    auto *empty = new QFrame;
+    empty->setObjectName("panel");
+    auto *emptyLayout = new QVBoxLayout(empty);
+    emptyLayout->setContentsMargins(16, 14, 16, 14);
+    emptyTitle_ = new QLabel;
+    emptyTitle_->setObjectName("panelTitle");
+    emptyTitle_->setWordWrap(true);
+    emptyLayout->addWidget(emptyTitle_);
+    emptyHelp_ = new QLabel;
+    emptyHelp_->setObjectName("meta");
+    emptyHelp_->setWordWrap(true);
+    emptyLayout->addWidget(emptyHelp_);
+    layout->addWidget(empty, 1, Qt::AlignTop);
 
     auto *actions = new QHBoxLayout;
     previous_ = new QPushButton;
@@ -625,11 +642,24 @@ void DashboardActivity::updateActions()
     previous_->setEnabled(!busy_ && offset_ > 0);
     next_->setEnabled(actionable && nextOffset_ >= 0);
     copy_->setEnabled(actionable && !id.isEmpty());
+    const bool hasRuns = model_->rowCount() > 0;
+    table_->parentWidget()->setVisible(hasRuns);
+    emptyTitle_->parentWidget()->setVisible(!hasRuns);
+    const bool filtered = !exactRun_.isEmpty() || !search_->text().trimmed().isEmpty()
+        || !kind_->currentData().toString().isEmpty() || !verdict_->currentData().toString().isEmpty()
+        || period_->currentData().toInt() > 0;
+    emptyTitle_->setText(busy_ ? text("Reading local runs…", "Đang đọc lượt chạy cục bộ…")
+        : filtered ? text("No matches in this view", "Không có kết quả phù hợp")
+                   : text("Local verification results", "Kết quả kiểm chứng cục bộ"));
+    emptyHelp_->setText(text("Complete a check in Testing or a workload in Benchmark to collect local results. Adjust the filters to find existing runs.",
+                            "Hoàn tất một lượt trong Kiểm thử hoặc Đo kiểm để lưu kết quả cục bộ. Điều chỉnh bộ lọc để tìm lượt chạy đã lưu."));
+    emptyHelp_->setVisible(!busy_);
     if (!inspect_) return;
     if (id != displayedRun_) {
         displayedRun_ = id;
         detail_->clear();
     }
+    detail_->setVisible(!detail_->document()->isEmpty());
     inspect_->setEnabled(actionable && !selection.isEmpty());
     export_->setEnabled(actionable && table_->selectionModel()->hasSelection());
     compare_->setEnabled(actionable && completed && baseline_->count());

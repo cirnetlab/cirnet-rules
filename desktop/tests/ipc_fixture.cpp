@@ -107,7 +107,7 @@ int main(int argc, char **argv)
                 {"data", QJsonObject{{"recordCount", 5}, {"taskCount", 2}, {"readyCount", 1}}}});
         }
     }
-    if (query == "Overview" && profile.isEmpty() && QFileInfo::exists(QDir(get("-Repository")).filePath("large-catalog"))) {
+    if (query == "WorkingPlans" && profile.isEmpty() && QFileInfo::exists(QDir(get("-Repository")).filePath("large-catalog"))) {
         entries.append(QJsonObject{{"id", "Working plans"}, {"status", "PASS"},
             {"data", QJsonObject{{"activePlans", 1}, {"blockedPlans", 1}, {"technicallyVerifiedPlans", 0},
                                  {"criteriaPassed", 2}, {"criteriaTotal", 4}, {"ownerAcceptance", QJsonValue{}},

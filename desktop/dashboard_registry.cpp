@@ -402,7 +402,7 @@ struct RepositoryWorkspace::State : QObject {
         const QString base = localDirectory(connection.repository);
         approvedRoot = base.isEmpty() ? QString{} : QFileInfo(base).absolutePath();
         auto *layout = new QVBoxLayout(page);
-        layout->setContentsMargins(18, 16, 18, 16);
+        layout->setContentsMargins(0, 3, 0, 0);
         layout->setSpacing(10);
 
         auto *toolbar = new QHBoxLayout;
@@ -423,6 +423,9 @@ struct RepositoryWorkspace::State : QObject {
         proxy->setFilterKeyColumn(-1);
         proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
         table = catalog(proxy, "repositoryTable");
+        empty = note("repositoryEmpty");
+        empty->setObjectName("meta");
+        layout->addWidget(empty);
 
         auto *inspector = new QWidget;
         auto *review = new QVBoxLayout(inspector);
@@ -440,6 +443,7 @@ struct RepositoryWorkspace::State : QObject {
         update = action(buttons, "repositoryEdit");
         validate = action(buttons, "repositoryValidate");
         remove = action(buttons, "repositoryRemove");
+        buttons->addStretch();
         review->addLayout(buttons);
         info = new QPlainTextEdit;
         info->setObjectName("repositoryDetails");
@@ -460,6 +464,8 @@ struct RepositoryWorkspace::State : QObject {
 
         const QByteArray layoutHeader = settings.value("workspace/repositoryColumns").toByteArray();
         load();
+        if (entries.isEmpty() && !base.isEmpty())
+            path->setText(QDir::toNativeSeparators(base));
         applyLanguage(vietnamese);
         table->setColumnWidth(1, 225);
         table->setColumnWidth(3, 270);
@@ -467,7 +473,10 @@ struct RepositoryWorkspace::State : QObject {
         if (!layoutHeader.isEmpty())
             table->horizontalHeader()->restoreState(layoutHeader);
 
-        connect(search, &QLineEdit::textChanged, proxy, &QSortFilterProxyModel::setFilterFixedString);
+        connect(search, &QLineEdit::textChanged, this, [this](const QString &query) {
+            proxy->setFilterFixedString(query);
+            updateCatalogState();
+        });
         connect(splitter, &QSplitter::splitterMoved, this, [this] {
             settings.setValue("workspace/repositorySplitter", splitter->saveState());
         });
@@ -598,17 +607,27 @@ struct RepositoryWorkspace::State : QObject {
         updating = false;
     }
 
+    void updateCatalogState()
+    {
+        const bool hasMatches = proxy->rowCount() > 0;
+        table->setVisible(hasMatches);
+        empty->setVisible(!hasMatches);
+        empty->setText(entries.isEmpty()
+            ? txt("No repositories registered. Add the current checkout below, browse for another, or scan the discovery root.",
+                  "Chưa đăng ký kho mã. Thêm checkout hiện tại bên dưới, chọn kho khác hoặc quét thư mục tìm kiếm.")
+            : txt("No repositories match this filter.", "Không có kho mã phù hợp với bộ lọc."));
+    }
+
     void showSelection(bool loadEditor = true)
     {
+        updateCatalogState();
         const int row = find(selectedPath);
         const bool found = row >= 0;
         remove->setEnabled(found);
         update->setEnabled(found);
         validate->setEnabled(found);
-        if (!found) {
-            info->setPlainText(txt("Add an existing worktree or scan the approved root.", "Thêm worktree hiện có hoặc quét thư mục được duyệt."));
-            return;
-        }
+        info->setVisible(found);
+        if (!found) return;
         const auto &entry = entries.at(row);
         if (loadEditor) {
             path->setText(QDir::toNativeSeparators(entry.binding.path));
@@ -929,6 +948,7 @@ struct RepositoryWorkspace::State : QObject {
     QLineEdit *profile = nullptr;
     QLabel *hint = nullptr;
     QLabel *status = nullptr;
+    QLabel *empty = nullptr;
     QLabel *pathLabel = nullptr;
     QLabel *revisionLabel = nullptr;
     QLabel *profileLabel = nullptr;

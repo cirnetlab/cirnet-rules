@@ -11,6 +11,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QToolButton>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -228,6 +230,7 @@ public:
         catalog_ = new QComboBox;
         catalog_->setObjectName("planCatalog");
         catalog_->setAccessibleName(copy_("Planning records", "Hồ sơ kế hoạch"));
+        catalog_->setPlaceholderText(copy_("Select a planning record", "Chọn hồ sơ kế hoạch"));
         toolbar->addWidget(catalog_, 1);
         open_ = button(toolbar, copy_("Open", "Mở"), "planOpen");
         add_ = button(toolbar, copy_("New", "Thêm"), "planNew");
@@ -299,10 +302,29 @@ public:
         syncRefresh_ = button(syncActions, copy_("Refresh local Git state", "Làm mới trạng thái Git cục bộ"), "planningSyncRefresh");
         syncCommit_ = button(syncActions, copy_("Preview master commit", "Xem trước commit vào master"), "planningPreviewCommit");
         syncPush_ = button(syncActions, copy_("Preview push to master", "Xem trước push lên master"), "planningPreviewPush");
+        syncActions->addStretch();
         syncLayout->addLayout(syncActions);
+        auto *details = new QToolButton;
+        details->setObjectName("planningGitDetails");
+        details->setCheckable(true);
+        details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        details->setArrowType(Qt::RightArrow);
+        details->setText(copy_("Git details", "Chi tiết Git"));
+        syncLayout->addWidget(details, 0, Qt::AlignLeft);
         syncDetails_ = textArea(true, "planningPublicationPreview");
         syncLayout->addWidget(syncDetails_, 1);
-        syncApply_ = button(syncLayout, copy_("Apply reviewed preview", "Áp dụng bản xem trước đã duyệt"), "planningApplyPublication", true);
+        syncDetails_->hide();
+        connect(details, &QToolButton::toggled, this, [this, details](bool expanded) {
+            details->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+            syncDetails_->setVisible(expanded);
+        });
+        connect(syncCommit_, &QPushButton::clicked, details, [details] { details->setChecked(true); });
+        connect(syncPush_, &QPushButton::clicked, details, [details] { details->setChecked(true); });
+        auto *applyRow = new QHBoxLayout;
+        applyRow->addStretch();
+        syncApply_ = button(applyRow, copy_("Apply reviewed preview", "Áp dụng bản xem trước đã duyệt"), "planningApplyPublication", true);
+        syncLayout->addLayout(applyRow);
+        syncLayout->addStretch(1);
         const int syncIndex = tabs->addTab(sync, copy_("Git synchronization", "Đồng bộ Git"));
         connect(tabs, &QTabWidget::currentChanged, this, [this, syncIndex](int index) {
             if (index == syncIndex && !busy_)
@@ -341,6 +363,9 @@ public:
         footer->addStretch();
         save_ = button(footer, copy_("Save plan record", "Lưu hồ sơ kế hoạch"), "planSave", true);
         root->addLayout(footer);
+        connect(tabs, &QTabWidget::currentChanged, this, [this, syncIndex](int index) {
+            save_->setVisible(index != syncIndex);
+        });
         connect(reload_, &QPushButton::clicked, this, [this] { call("List", {}); });
         connect(add_, &QPushButton::clicked, this, [this] {
             if (confirmDiscard()) {
@@ -537,7 +562,8 @@ private:
                 catalogBasis_ = result.value("basis").toString();
                 if (action != "List" || (!dirty_ && id_->text().isEmpty()))
                     basis_ = catalogBasis_;
-                status_->setText(copy_("Working snapshot · %1", "Snapshot đang làm việc · %1").arg(basis_));
+                status_->setToolTip(basis_);
+                status_->setText(copy_("Working snapshot · %1", "Snapshot đang làm việc · %1").arg(basis_.left(12)));
                 if (action == "List") {
                     const auto selected = catalog_->currentData().toString();
                     catalog_->clear();
@@ -546,8 +572,11 @@ private:
                         const auto id = record.value("id").toString();
                         catalog_->addItem(id + "  ·  " + record.value("title").toString(), id);
                     }
-                    if (const auto index = catalog_->findData(selected); index >= 0)
-                        catalog_->setCurrentIndex(index);
+                    if (catalog_->count())
+                        catalog_->setCurrentIndex(qMax(0, catalog_->findData(selected)));
+                    if (!catalog_->count())
+                        status_->setText(copy_("No planning records. Select New to create one.",
+                                               "Chưa có hồ sơ kế hoạch. Chọn Thêm để tạo hồ sơ."));
                 } else {
                     showRecord(result.value("record").toObject());
                     history_->setPlainText(pretty({{"record", result.value("recordMeta")}, {"history", result.value("history")},
@@ -633,6 +662,7 @@ public:
         addPicker(form, copy_("Product profile", "Hồ sơ sản phẩm"), productProfile_, "verificationBrowseProfile", false);
         capabilities_ = new QComboBox;
         capabilities_->setObjectName("verificationCapability");
+        capabilities_->setPlaceholderText(copy_("Discover available commands first", "Dò các lệnh khả dụng trước"));
         form->addRow(benchmark ? copy_("Workload", "Khối lượng đo") : copy_("Check", "Kiểm tra"), capabilities_);
         configuration->addLayout(form);
 
@@ -641,6 +671,7 @@ public:
         preview_ = button(commands, copy_("Preview", "Xem trước"), "verificationPreview");
         run_ = button(commands, copy_("Run approved command", "Chạy lệnh đã duyệt"), "verificationRun", true);
         cancel_ = button(commands, copy_("Cancel run", "Hủy lượt chạy"), "verificationCancel");
+        commands->addStretch();
         configuration->addLayout(commands);
         status_ = caption({});
         status_->setObjectName("verificationStatus");
@@ -657,6 +688,8 @@ public:
         samples_ = new QVBoxLayout;
         resultsLayout->addLayout(samples_);
         output_ = textArea(true, "verificationOutput");
+        output_->setPlaceholderText(copy_("Discover capabilities, then select a command to preview its exact inputs.",
+                                         "Dò khả năng thực thi, rồi chọn lệnh để xem trước đầu vào."));
         resultsLayout->addWidget(output_, 1);
         tabs->addTab(results, copy_("Commands and results", "Lệnh và kết quả"));
         auto *history = new QWidget;
@@ -859,11 +892,13 @@ private:
                 const bool supportedKind = benchmark_ ? kind == "software-benchmark" : kind == "test" || kind == "analysis";
                 if (supportedKind && capability.value("availability") == "AVAILABLE" && capability.value("integration") != "fixture")
                     capabilities_->addItem(title, id);
+                if (!supportedKind) continue;
                 choices.append(title + "  ·  " + capability.value("availability").toVariant().toString());
                 const auto reason = capability.value("reason").toString();
                 if (!reason.isEmpty())
                     choices.append(reason);
             }
+            if (capabilities_->count()) capabilities_->setCurrentIndex(0);
             status_->setText(error.isEmpty() && response.value("status") == "PASS"
                 ? copy_("%1 runnable workloads found", "Tìm thấy %1 tác vụ có thể chạy").arg(capabilities_->count())
                 : responseMessage(response, error));
@@ -1157,42 +1192,62 @@ void focusPlanningRecord(QWidget *workspace, const QString &id)
         planning->focusRecord(id);
 }
 
+class ProgressView final : public QWidget {
+public:
+    using QWidget::QWidget;
+    std::function<void(bool)> retranslate;
+};
+
+void retranslateProgressView(QWidget *view, bool vietnamese)
+{
+    if (auto *progress = dynamic_cast<ProgressView *>(view))
+        progress->retranslate(vietnamese);
+}
+
 QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese, QWidget *parent)
 {
-    const Copy copy{vietnamese};
-    auto *view = new QWidget(parent);
+    const auto copy = std::make_shared<Copy>(Copy{vietnamese});
+    auto *view = new ProgressView(parent);
     view->setObjectName("progressView");
     auto *root = new QVBoxLayout(view);
     auto *body = new QVBoxLayout(card(root));
     auto *toolbar = new QHBoxLayout;
     auto *search = new QLineEdit;
     search->setObjectName("progressSearch");
-    search->setPlaceholderText(copy("Search development updates", "Tìm cập nhật phát triển"));
+    search->setPlaceholderText((*copy)("Search development updates", "Tìm cập nhật phát triển"));
     search->setAccessibleName(search->placeholderText());
     toolbar->addWidget(search, 1);
-    auto *refresh = button(toolbar, copy("Refresh progress", "Làm mới tiến độ"), "progressRefresh");
+    auto *refresh = button(toolbar, (*copy)("Refresh progress", "Làm mới tiến độ"), "progressRefresh");
     body->addLayout(toolbar);
 
-    auto *filters = new QFormLayout;
-    filters->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    const auto filter = [filters](const QString &label, const char *name) {
+    auto *filters = new QGridLayout;
+    int fieldIndex = 0;
+    const auto filter = [filters, &fieldIndex](const QString &label, const char *name) {
         auto *field = new QComboBox;
         field->setObjectName(name);
         field->setAccessibleName(label);
-        filters->addRow(label, field);
+        field->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        field->setMinimumContentsLength(10);
+        const int column = (fieldIndex % 2) * 2;
+        const int row = fieldIndex++ / 2;
+        auto *labelWidget = caption(label, "meta");
+        labelWidget->setBuddy(field);
+        filters->addWidget(labelWidget, row, column);
+        filters->addWidget(field, row, column + 1);
+        filters->setColumnStretch(column + 1, 1);
         return field;
     };
-    auto *repository = filter(copy("Repository", "Kho mã"), "progressRepository");
-    auto *plan = filter(copy("Plan", "Kế hoạch"), "progressPlan");
-    auto *period = filter(copy("Date", "Ngày"), "progressPeriod");
-    period->addItem(copy("Any date", "Mọi ngày"));
-    period->addItem(copy("Last 7 days", "7 ngày qua"), 7);
-    period->addItem(copy("Last 30 days", "30 ngày qua"), 30);
-    auto *verdict = filter(copy("Status", "Trạng thái"), "progressStatusFilter");
-    verdict->addItem(copy("All statuses", "Mọi trạng thái"));
-    const Fields states{{"in-progress", copy("In progress", "Đang thực hiện")},
-        {"blocked", copy("Blocked", "Bị chặn")}, {"implemented", copy("Implemented", "Đã triển khai")},
-        {"verified", copy("Verified", "Đã kiểm chứng")}};
+    auto *repository = filter((*copy)("Repository", "Kho mã"), "progressRepository");
+    auto *plan = filter((*copy)("Plan", "Kế hoạch"), "progressPlan");
+    auto *period = filter((*copy)("Date", "Ngày"), "progressPeriod");
+    period->addItem((*copy)("Any date", "Mọi ngày"));
+    period->addItem((*copy)("Last 7 days", "7 ngày qua"), 7);
+    period->addItem((*copy)("Last 30 days", "30 ngày qua"), 30);
+    auto *verdict = filter((*copy)("Status", "Trạng thái"), "progressStatusFilter");
+    verdict->addItem((*copy)("All statuses", "Mọi trạng thái"));
+    const Fields states{{"in-progress", (*copy)("In progress", "Đang thực hiện")},
+        {"blocked", (*copy)("Blocked", "Bị chặn")}, {"implemented", (*copy)("Implemented", "Đã triển khai")},
+        {"verified", (*copy)("Verified", "Đã kiểm chứng")}};
     for (const auto &[value, label] : states)
         verdict->addItem(label, value);
     body->addLayout(filters);
@@ -1202,10 +1257,11 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
     body->addWidget(status);
     auto *updates = new QListWidget;
     updates->setObjectName("progressUpdates");
-    updates->setAccessibleName(copy("Dated development updates", "Cập nhật phát triển theo ngày"));
+    updates->setAccessibleName((*copy)("Dated development updates", "Cập nhật phát triển theo ngày"));
     updates->setMinimumHeight(130);
     updates->setMaximumHeight(200);
     body->addWidget(updates);
+    updates->hide();
     auto *detailFrame = card(body);
     auto *detail = new QVBoxLayout(detailFrame);
     root->addStretch();
@@ -1229,11 +1285,11 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
             if (!value.isEmpty())
                 detail->addWidget(caption(label + "  ·  " + value));
         };
-        addValue(copy("Plan revision", "Phiên bản kế hoạch"), QString::number(row.value("revisionNumber").toInt()));
-        addValue(copy("Reported commit", "Commit đã ghi nhận"), entry.value("repositoryRevision").toString());
-        addValue(copy("Checkpoint", "Checkpoint"), entry.value("checkpointKey").toString());
-        for (const auto &[key, label] : Fields{{"changes", copy("Changes", "Thay đổi")},
-               {"decisions", copy("Decisions", "Quyết định")}, {"blockers", copy("Blockers", "Vướng mắc")}}) {
+        addValue((*copy)("Plan revision", "Phiên bản kế hoạch"), QString::number(row.value("revisionNumber").toInt()));
+        addValue((*copy)("Reported commit", "Commit đã ghi nhận"), entry.value("repositoryRevision").toString());
+        addValue((*copy)("Checkpoint", "Checkpoint"), entry.value("checkpointKey").toString());
+        for (const auto &[key, label] : Fields{{"changes", (*copy)("Changes", "Thay đổi")},
+               {"decisions", (*copy)("Decisions", "Quyết định")}, {"blockers", (*copy)("Blockers", "Vướng mắc")}}) {
             QStringList lines;
             for (const auto &line : entry.value(key).toArray())
                 lines << line.toString();
@@ -1242,13 +1298,13 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
         for (const auto &observation : row.value("evidence").toArray()) {
             const auto evidence = observation.toObject();
             const auto applicability = evidence.value("applicable").toBool()
-                ? copy("matches current criterion basis", "khớp cơ sở của tiêu chí hiện tại")
-                : copy("historical observation", "quan sát lịch sử");
+                ? (*copy)("matches current criterion basis", "khớp cơ sở của tiêu chí hiện tại")
+                : (*copy)("historical observation", "quan sát lịch sử");
             detail->addWidget(caption(evidence.value("criterionId").toString() + "  ·  "
                 + evidence.value("result").toString() + "  ·  " + applicability + "  ·  "
-                + copy("reported by contributor", "do người thực hiện ghi nhận")));
+                + (*copy)("reported by contributor", "do người thực hiện ghi nhận")));
             detail->addWidget(caption(evidence.value("observation").toString()));
-            addValue(copy("Declared artifact", "Tệp bằng chứng đã khai báo"), evidence.value("artifact").toString());
+            addValue((*copy)("Declared artifact", "Tệp bằng chứng đã khai báo"), evidence.value("artifact").toString());
             addValue("SHA-256", evidence.value("sha256").toString());
         }
     };
@@ -1302,12 +1358,13 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
                 restore = updates->count() - 1;
         }
         updates->setCurrentRow(updates->count() ? qMax(0, restore) : -1);
+        updates->setVisible(updates->count() > 0);
         showDetails();
         const auto matches = updates->count()
-            ? copy("%1 dated updates", "%1 cập nhật theo ngày").arg(updates->count())
-            : copy("No matching development updates.", "Không có cập nhật phát triển phù hợp.");
+            ? (*copy)("%1 dated updates", "%1 cập nhật theo ngày").arg(updates->count())
+            : (*copy)("No matching development updates.", "Không có cập nhật phát triển phù hợp.");
         status->setText(!observation->loaded ? observation->notice : observation->notice.isEmpty() ? matches
-                        : copy("%1  ·  %2", "%1  ·  %2").arg(matches, observation->notice));
+                        : (*copy)("%1  ·  %2", "%1  ·  %2").arg(matches, observation->notice));
     };
     QObject::connect(search, &QLineEdit::textChanged, view, render);
     for (auto *field : {repository, plan, period, verdict})
@@ -1315,15 +1372,15 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
 
     const auto read = [view, connection, copy, observation, repository, plan, refresh, render] {
         refresh->setEnabled(false);
-        observation->notice = copy("Reading progress…", "Đang đọc tiến độ…");
+        observation->notice = (*copy)("Reading progress…", "Đang đọc tiến độ…");
         render();
-        invoke(view, connection, copy, Workflow::planning, "List", {}, {},
+        invoke(view, connection, *copy, Workflow::planning, "List", {}, {},
                [copy, observation, repository, plan, refresh, render](const auto &response, const auto &error) {
             refresh->setEnabled(true);
             if (response.value("status") != "PASS") {
                 const auto message = responseMessage(response, error);
                 observation->notice = observation->loaded
-                    ? copy("Previous observation · %1", "Quan sát trước · %1").arg(message) : message;
+                    ? (*copy)("Previous observation · %1", "Quan sát trước · %1").arg(message) : message;
                 render();
                 return;
             }
@@ -1337,7 +1394,7 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
                 const auto row = value.toObject();
                 const auto name = row.value("repository").toString();
                 const auto id = row.value("planId").toString();
-                repositories.insert(name, name.isEmpty() ? copy("Organization-wide", "Toàn tổ chức") : name);
+                repositories.insert(name, name.isEmpty() ? (*copy)("Organization-wide", "Toàn tổ chức") : name);
                 plans.insert(id, id);
                 observation->rows.append(row);
             }
@@ -1353,10 +1410,37 @@ QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese
                     field->addItem(item.value(), item.key());
                 field->setCurrentIndex(selected.isValid() ? qMax(0, field->findData(selected)) : 0);
             };
-            loadOptions(repository, copy("All repositories", "Mọi kho mã"), repositories);
-            loadOptions(plan, copy("All plans", "Mọi kế hoạch"), plans);
+            loadOptions(repository, (*copy)("All repositories", "Mọi kho mã"), repositories);
+            loadOptions(plan, (*copy)("All plans", "Mọi kế hoạch"), plans);
             render();
         });
+    };
+    view->retranslate = [copy, search, refresh, repository, plan, period, verdict, updates, render](bool localized) {
+        copy->vietnamese = localized;
+        search->setPlaceholderText((*copy)("Search development updates", "Tìm cập nhật phát triển"));
+        search->setAccessibleName(search->placeholderText());
+        refresh->setText((*copy)("Refresh progress", "Làm mới tiến độ"));
+        const auto relabel = [view = search->parentWidget()](QComboBox *field, const QString &title, const QString &all) {
+            field->setAccessibleName(title);
+            if (field->count()) field->setItemText(0, all);
+            for (auto *label : view->findChildren<QLabel *>()) {
+                if (label->buddy() == field) label->setText(title);
+            }
+        };
+        relabel(repository, (*copy)("Repository", "Kho mã"), (*copy)("All repositories", "Mọi kho mã"));
+        relabel(plan, (*copy)("Plan", "Kế hoạch"), (*copy)("All plans", "Mọi kế hoạch"));
+        relabel(period, (*copy)("Date", "Ngày"), (*copy)("Any date", "Mọi ngày"));
+        relabel(verdict, (*copy)("Status", "Trạng thái"), (*copy)("All statuses", "Mọi trạng thái"));
+        period->setItemText(1, (*copy)("Last 7 days", "7 ngày qua"));
+        period->setItemText(2, (*copy)("Last 30 days", "30 ngày qua"));
+        verdict->setItemText(verdict->findData("in-progress"), (*copy)("In progress", "Đang thực hiện"));
+        verdict->setItemText(verdict->findData("blocked"), (*copy)("Blocked", "Bị chặn"));
+        verdict->setItemText(verdict->findData("implemented"), (*copy)("Implemented", "Đã triển khai"));
+        verdict->setItemText(verdict->findData("verified"), (*copy)("Verified", "Đã kiểm chứng"));
+        if (const int index = repository->findData(QString{}); index > 0)
+            repository->setItemText(index, (*copy)("Organization-wide", "Toàn tổ chức"));
+        updates->setAccessibleName((*copy)("Dated development updates", "Cập nhật phát triển theo ngày"));
+        render();
     };
     QObject::connect(refresh, &QPushButton::clicked, view, read);
     QTimer::singleShot(0, view, read);

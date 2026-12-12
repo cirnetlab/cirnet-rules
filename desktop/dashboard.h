@@ -71,6 +71,7 @@ private:
     void updateChrome();
     void adaptLayout();
     void applyAppearance();
+    bool showsIndependentRuns(const QString &key) const;
     void applySettings(const DashboardConnection &connection, bool light, bool vietnamese,
                        int fontSize, bool automatic);
     void refresh();

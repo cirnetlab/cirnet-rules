@@ -21,6 +21,9 @@ add_library(cirnet_dashboard STATIC
     core_client.cpp dashboard.cpp dashboard_activity.cpp dashboard_pages.cpp dashboard_registry.cpp
     dashboard_settings.cpp dashboard_workflow.cpp dashboard_search.cpp dashboard_cards.cpp)
 target_sources(cirnet_dashboard PRIVATE dashboard_settings.h)
+qt_add_resources(cirnet_dashboard "dashboard_glyphs"
+    PREFIX "/cirnet"
+    FILES icons/chevron-light.png icons/chevron-dark.png)
 target_include_directories(cirnet_dashboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cirnet_dashboard PUBLIC Qt6::Widgets)
 if(MSVC)

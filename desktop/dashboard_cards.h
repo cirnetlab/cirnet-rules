@@ -21,6 +21,7 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     struct Card {
@@ -33,6 +34,7 @@ private:
     QString text(const char *en, const char *vi) const;
     QString cardTitle(const QString &id) const;
     void arrange();
+    void fitHeight();
     void customize();
 
     QSettings &settings_;

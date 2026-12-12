@@ -1048,7 +1048,7 @@ void checkpointSelector(QVBoxLayout *layout, const Copy &copy, const QJsonObject
     }
 }
 
-void continuity(QVBoxLayout *layout, const QJsonObject &response, const Copy &copy, const Details &details)
+void continuity(QVBoxLayout *layout, const QJsonObject &response, const Copy &copy, const Navigate &navigate, const Details &details)
 {
     if (response.value("mode") == "fixture") {
         auto *progress = panel(layout, copy("Isolated fixture progress", "Tiến độ dữ liệu thử cô lập"));
@@ -1079,6 +1079,12 @@ void continuity(QVBoxLayout *layout, const QJsonObject &response, const Copy &co
     auto *discovery = panel(layout, copy("Checkpoint discovery", "Tìm checkpoint"));
     if (data.isEmpty()) {
         unavailable(discovery, copy, source);
+        if (source.value("status") == "BLOCKED" && navigate) {
+            auto *configure = new QPushButton(copy("Open workspace settings", "Mở cài đặt workspace"));
+            configure->setObjectName("checkpointSettings");
+            discovery->addWidget(configure, 0, Qt::AlignLeft);
+            QObject::connect(configure, &QPushButton::clicked, configure, [navigate] { navigate("Settings"); });
+        }
         return;
     }
     const auto verification = data.value("verification").toObject();
@@ -1446,7 +1452,7 @@ QWidget *makeDashboardPage(
     else if (key == "Roadmap")
         roadmap(layout, response, copy, details);
     else if (key == "Continuity")
-        continuity(layout, response, copy, details);
+        continuity(layout, response, copy, navigate, details);
     else if (key == "Quality")
         quality(layout, response, copy, navigate);
     else if (key == "Benchmark")

@@ -19,6 +19,7 @@
 #include <QStyleOptionButton>
 #include <QVBoxLayout>
 #include <QColorDialog>
+#include <QTimer>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -293,13 +294,18 @@ protected:
         const auto caption = rect().adjusted(14, 58, -32, -7);
         painter.setPen(palette().color(QPalette::ButtonText));
         painter.drawText(caption, Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(text(), Qt::ElideRight, caption.width()));
-        painter.setPen(QPen(isChecked() ? palette().color(QPalette::Highlight) : palette().color(QPalette::Mid), 1.5));
-        painter.setBrush(Qt::NoBrush);
         const QPoint indicator(width() - 21, caption.center().y());
-        painter.drawEllipse(indicator, 6, 6);
         if (isChecked()) {
+            painter.setPen(Qt::NoPen);
             painter.setBrush(palette().color(QPalette::Highlight));
-            painter.drawEllipse(indicator, 3, 3);
+            painter.drawEllipse(indicator, 7, 7);
+            painter.setPen(QPen(palette().color(QPalette::HighlightedText), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPolyline(QPolygon{indicator + QPoint(-3, 0), indicator + QPoint(-1, 2),
+                                          indicator + QPoint(3, -2)});
+        } else {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(palette().color(QPalette::Mid), 1.5));
+            painter.drawEllipse(indicator, 6, 6);
         }
     }
 
@@ -1054,15 +1060,23 @@ void DashboardSettings::pickAppearanceColor(QColor DashboardAppearance::*channel
         if (auto *cancel = actions->button(QDialogButtonBox::Cancel))
             cancel->setText(text("Cancel", "Hủy"));
     }
-    connect(picker, &QColorDialog::currentColorChanged, this, [this, channel](const QColor &color) {
+    auto *preview = new QTimer(picker);
+    preview->setSingleShot(true);
+    preview->setInterval(40);
+    connect(picker, &QColorDialog::currentColorChanged, preview, [preview] {
+        if (!preview->isActive()) preview->start();
+    });
+    connect(preview, &QTimer::timeout, this, [this, channel, picker] {
+        draft_.*channel = picker->currentColor();
+        previewAppearance();
+    });
+    connect(picker, &QColorDialog::colorSelected, this, [this, channel, preview](const QColor &color) {
+        preview->stop();
         draft_.*channel = color;
         previewAppearance();
     });
-    connect(picker, &QColorDialog::colorSelected, this, [this, channel](const QColor &color) {
-        draft_.*channel = color;
-        previewAppearance();
-    });
-    connect(picker, &QDialog::rejected, this, [this, channel, before] {
+    connect(picker, &QDialog::rejected, this, [this, channel, before, preview] {
+        preview->stop();
         draft_.*channel = before;
         previewAppearance();
     });

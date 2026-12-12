@@ -37,10 +37,14 @@ DashboardCards::DashboardCards(QWidget *activity, QSettings &settings)
     scroller_ = new QScrollArea;
     scroller_->setObjectName("dashboardCardsScroll");
     scroller_->setWidgetResizable(true);
+    scroller_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
     scroller_->setFrameShape(QFrame::NoFrame);
     scroller_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *surface = new QWidget;
+    surface->setObjectName("dashboardCardsSurface");
     grid_ = new QGridLayout(surface);
+    grid_->setSizeConstraint(QLayout::SetMinimumSize);
+    surface->installEventFilter(this);
     grid_->setContentsMargins(0, 0, 0, 0);
     grid_->setSpacing(8);
     grid_->setAlignment(Qt::AlignTop);
@@ -53,26 +57,25 @@ DashboardCards::DashboardCards(QWidget *activity, QSettings &settings)
         {"benchmark", {"benchmarkTrend"}}
     };
     auto *original = static_cast<QVBoxLayout *>(activity->layout());
-    int position = original->count();
     for (const auto &[id, widgets] : groups) {
         auto *card = new QFrame(this);
         card->setObjectName("panel");
         card->setProperty("cardId", id);
         auto *content = new QVBoxLayout(card);
-        content->setContentsMargins(9, 7, 9, 7);
+        content->setContentsMargins(13, 10, 13, 10);
         content->setSpacing(5);
+        content->setAlignment(Qt::AlignTop);
         auto *title = new QLabel;
         title->setObjectName("panelTitle");
         title->setWordWrap(true);
         content->addWidget(title);
         for (const auto &name : widgets) {
             if (auto *entry = activity->findChild<QWidget *>(name)) {
-                position = qMin(position, original->indexOf(entry));
                 original->removeWidget(entry);
                 content->addWidget(entry);
             }
         }
-        content->addStretch();
+        content->addSpacing(3);
         auto *open = new QPushButton;
         open->setObjectName("dashboardCardOpen-" + id);
         open->setProperty("textAction", true);
@@ -80,7 +83,7 @@ DashboardCards::DashboardCards(QWidget *activity, QSettings &settings)
         connect(open, &QPushButton::clicked, this, [this, id] { if (drilledDown) drilledDown(id); });
         cards_.insert(id, {id, card, title, open});
     }
-    original->insertWidget(qMax(0, position), this);
+    original->insertWidget(0, this);
     const auto saved = settings_.value("workspace/dashboardCardOrder").toStringList();
     for (const auto &id : saved)
         if (cards_.contains(id) && !order_.contains(id)) order_ << id;
@@ -132,14 +135,29 @@ void DashboardCards::arrange()
         }
     }
     scroller_->setVisible(shown > 0);
-    scroller_->setMaximumHeight(columns == 3 ? 232 : 176);
-    scroller_->setMinimumHeight(shown > 0 ? qMin(grid_->sizeHint().height(), scroller_->maximumHeight()) : 0);
+    fitHeight();
+}
+
+void DashboardCards::fitHeight()
+{
+    const int limit = columnsFor(width()) == 3 ? 232 : 192;
+    const int preferred = grid_->hasHeightForWidth() ? grid_->heightForWidth(scroller_->viewport()->width())
+                                                    : grid_->sizeHint().height();
+    scroller_->setFixedHeight(qBound(0, preferred, limit));
+}
+
+bool DashboardCards::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == scroller_->widget() && event->type() == QEvent::LayoutRequest)
+        fitHeight();
+    return QWidget::eventFilter(watched, event);
 }
 
 void DashboardCards::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     if (columnsFor(event->oldSize().width()) != columnsFor(width())) arrange();
+    else if (event->oldSize().width() != width()) fitHeight();
 }
 
 void DashboardCards::customize()

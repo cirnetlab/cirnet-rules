@@ -26,5 +26,6 @@ void requestVerification(QWidget *owner, const DashboardConnection &source, cons
 QWidget *makePlanningWorkspace(const DashboardConnection &connection, bool vietnamese, QWidget *parent);
 void focusPlanningRecord(QWidget *workspace, const QString &id);
 QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese, QWidget *parent = nullptr);
+void retranslateProgressView(QWidget *view, bool vietnamese);
 VerificationWorkspace *makeVerificationWorkspace(const DashboardConnection &connection, bool vietnamese, bool benchmark,
                                                   QSettings &preferences, QWidget *parent);

@@ -32,6 +32,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QtTest>
 
 #include <algorithm>
@@ -460,6 +461,63 @@ void DashboardTest::nativeAppearance()
     QTRY_VERIFY_WITH_TIMEOUT(resolution->text().contains("Local HEAD resolved"), 12000);
     QCOMPARE(window.findChild<QLineEdit *>("workspaceRevision")->text(), actual.revision);
     QVERIFY(capture("08-settings-light.png"));
+    navigation->setCurrentRow(0);
+    auto *runs = window.findChild<QLabel *>("activityState");
+    QTRY_VERIFY_WITH_TIMEOUT(runs && !runs->text().isEmpty() && !runs->text().startsWith("Reading"), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed") && !status->text().contains("Refreshing"), 20000);
+    QVERIFY(window.findChild<QPushButton *>("workspaceRepository")->isVisible());
+    QVERIFY(capture("01-dashboard-light.png"));
+    auto *overview = qobject_cast<QTabWidget *>(window.findChild<QWidget *>("monitoringActivity")->parentWidget()->parentWidget());
+    QVERIFY(overview);
+    overview->setCurrentIndex(1);
+    QVERIFY(refresh->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed") && refresh->text() == "Refresh", 35000);
+    QVERIFY(capture("01b-committed-overview-light.png"));
+
+    navigation->setCurrentRow(1);
+    QVERIFY(window.findChild<QLabel *>("repositoryDiscoveryRoot")->isVisible());
+    QVERIFY(capture("02-repositories-light.png"));
+    navigation->setCurrentRow(2);
+    auto *planning = window.findChild<QWidget *>("planningWorkspace");
+    QVERIFY(planning);
+    auto *planningTabs = planning->findChild<QTabWidget *>();
+    QTRY_VERIFY_WITH_TIMEOUT(planningTabs->isEnabled(), 15000);
+    planningTabs->setCurrentIndex(3);
+    auto *sync = window.findChild<QLabel *>("planningSyncStatus");
+    QTRY_VERIFY_WITH_TIMEOUT(planningTabs->isEnabled() && !sync->text().startsWith("Refresh"), 15000);
+    auto *gitDetails = window.findChild<QToolButton *>("planningGitDetails");
+    auto *gitJson = window.findChild<QPlainTextEdit *>("planningPublicationPreview");
+    QVERIFY(!gitJson->isVisible());
+    gitDetails->click();
+    QVERIFY(gitJson->isVisible());
+    gitDetails->click();
+    QVERIFY(capture("03-planning-light.png"));
+    navigation->setCurrentRow(4);
+    auto *progress = window.findChild<QLabel *>("progressStatus");
+    QTRY_VERIFY_WITH_TIMEOUT(!progress->text().isEmpty() && !progress->text().startsWith("Reading"), 15000);
+    QVERIFY(capture("04-progress-light.png"));
+    navigation->setCurrentRow(5);
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed"), 15000);
+    QVERIFY(capture("05-continuity-light.png"));
+    if (auto *configure = window.findChild<QPushButton *>("checkpointSettings"); configure && configure->isVisible()) {
+        configure->click();
+        QCOMPARE(heading->text(), "Settings");
+    }
+    navigation->setCurrentRow(6);
+    QVERIFY(capture("06-testing-light.png"));
+    navigation->setCurrentRow(7);
+    QVERIFY(capture("07-benchmark-light.png"));
+    navigation->setCurrentRow(8);
+    auto *reports = window.findChild<QWidget *>("reportLibrary");
+    QVERIFY(reports);
+    auto *reportTabs = qobject_cast<QTabWidget *>(reports->parentWidget()->parentWidget());
+    QVERIFY(reportTabs);
+    reportTabs->setCurrentIndex(0);
+    auto *reportState = reports->findChild<QLabel *>("activityState");
+    QTRY_VERIFY_WITH_TIMEOUT(!reportState->text().isEmpty() && !reportState->text().startsWith("Reading"), 15000);
+    QVERIFY(capture("08-reports-light.png"));
+
+    navigation->setCurrentRow(11);
     window.findChild<QPushButton *>("settingsDark")->click();
     window.findChild<QComboBox *>("settingsLanguage")->setCurrentIndex(1);
     window.findChild<QPushButton *>("settingsApply")->click();
@@ -474,6 +532,14 @@ void DashboardTest::nativeAppearance()
     QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QString::fromUtf8("Đã quan sát"))
                               && refresh->text() == QString::fromUtf8("Làm mới"), 65000);
     QVERIFY(capture("10-dashboard-dark-vi.png"));
+    window.resize(860, 650);
+    navigation->setCurrentRow(4);
+    auto *progressRepository = window.findChild<QComboBox *>("progressRepository");
+    QTRY_VERIFY(progressRepository->isVisible());
+    QCOMPARE(progressRepository->accessibleName(), QString::fromUtf8("Kho mã"));
+    const auto *side = window.findChild<QListWidget *>("navigation");
+    QVERIFY(side->width() < window.width() / 2);
+    QVERIFY(capture("11-progress-narrow-dark-vi.png"));
     QCOMPARE(preferences.value("vietnamese").toBool(), true);
     QCOMPARE(preferences.value("light").toBool(), false);
 }
@@ -781,6 +847,7 @@ void DashboardTest::shellAndMonitoring()
         auto *status = activity->findChild<QLabel *>("activitySummary");
         auto *trend = activity->findChild<QLabel *>("benchmarkTrend");
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("1"), 10000);
+        QTRY_VERIFY(activity->findChild<QLabel *>("activityPlans")->text().contains("Active plans"));
         QTRY_VERIFY(trend->text().contains("20.000") && trend->text().contains("15.000"));
         QVERIFY(trend->toolTip().contains(QString(32, 'a')) && trend->toolTip().contains(QString(32, 'b')));
         QVERIFY(!trend->toolTip().contains(QString(32, 'c')));

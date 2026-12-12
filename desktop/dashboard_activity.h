@@ -52,6 +52,8 @@ private:
     QString exactRun_, displayedRun_;
     QJsonArray runs_;
     QLabel *state_, *summary_, *plans_ = nullptr, *benchmarkTrend_ = nullptr;
+    QLabel *emptyTitle_ = nullptr;
+    QLabel *emptyHelp_ = nullptr;
     QLineEdit *search_;
     QComboBox *kind_, *verdict_, *period_, *baseline_ = nullptr;
     QPushButton *refresh_, *previous_, *next_, *inspect_ = nullptr, *export_ = nullptr, *compare_ = nullptr;

@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QResource>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -228,7 +229,7 @@ public:
 void paintNavigationGlyph(QPainter &painter, int index, const QColor &ink)
 {
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(ink, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setPen(QPen(ink, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     const auto line = [&](qreal x, qreal y, qreal endX, qreal endY) {
         painter.drawLine(QPointF(x, y), QPointF(endX, endY));
     };
@@ -312,11 +313,16 @@ public:
 
     QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
     {
-        QPixmap image(size * scale);
+        #if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
+        const QSize logicalSize = size / scale;
+#else
+        const QSize logicalSize = size;
+#endif
+        QPixmap image(logicalSize * scale);
         image.setDevicePixelRatio(scale);
         image.fill(Qt::transparent);
         QPainter painter(&image);
-        paint(&painter, QRect(QPoint{}, size), mode, state);
+        paint(&painter, QRect(QPoint{}, logicalSize), mode, state);
         return image;
     }
 
@@ -339,6 +345,11 @@ QIcon navigationIcon(int index, const QColor &ink)
 Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWidget *parent)
     : QMainWindow(parent), connection_(std::move(connection)), preferences_(preferences)
 {
+    static const bool glyphsRegistered = [] {
+        Q_INIT_RESOURCE(dashboard_glyphs);
+        return true;
+    }();
+    Q_UNUSED(glyphsRegistered);
     vietnamese_ = preferences_.value("vietnamese", false).toBool();
     appearance_ = DashboardAppearance::load(preferences_);
     light_ = appearance_.isLight();
@@ -374,7 +385,7 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     navigation_->setObjectName("navigation");
     navigation_->setItemDelegate(new NavigationGroups(navigation_));
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    navigation_->setIconSize({18, 18});
+    navigation_->setIconSize({20, 20});
     for (size_t index = 0; index < pages.size(); ++index)
         navigation_->addItem(new QListWidgetItem);
     if (!connection_.fixture) navigation_->item(3)->setHidden(true);
@@ -452,6 +463,8 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     connect(new QShortcut(QKeySequence::Refresh, this), &QShortcut::activated, this, [this] {
         if (refresh_->isVisible())
             refresh_->click();
+        else if (pageKey() == "Overview" || pageKey() == "Evidence")
+            refresh();
     });
     connect(new QShortcut(QKeySequence::Find, this), &QShortcut::activated, this, [this] {
         if (filter_->isVisible()) {
@@ -486,12 +499,14 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
         if (appearance_.mode == DashboardAppearance::Mode::System) paintAppearance(appearance_);
     });
 #endif
-    activityTimer_.setInterval(10000);
+    activityTimer_.setInterval(30000);
     connect(&activityTimer_, &QTimer::timeout, this, [this] {
         if (!activity_ || !isVisible() || isMinimized()) return;
         bool running = !activeRuns_.isEmpty();
         for (const auto &key : {QStringLiteral("Quality"), QStringLiteral("Benchmark")})
             if (auto *page = workspaces_.value(key)) running |= static_cast<VerificationWorkspace *>(page)->isRunning();
+        const int interval = running ? 10000 : 30000;
+        if (activityTimer_.interval() != interval) activityTimer_.setInterval(interval);
         if (activity_->isVisible() || running) activity_->refresh();
     });
     activityTimer_.start();
@@ -852,6 +867,16 @@ void Dashboard::applySettings(const DashboardConnection &connection, bool light,
     if (tools_) tools_->retranslate(vietnamese_);
     if (activity_) activity_->retranslate(vietnamese_);
     if (reports_) reports_->retranslate(vietnamese_);
+    if (auto *tabs = qobject_cast<QTabWidget *>(workspaces_.value("Overview"))) {
+        tabs->setTabText(0, label("Activity", "Hoạt động"));
+        tabs->setTabText(1, label("Committed overview", "Tổng quan đã commit"));
+    }
+    if (auto *tabs = qobject_cast<QTabWidget *>(workspaces_.value("Evidence"))) {
+        tabs->setTabText(0, label("Independent runs", "Lượt chạy độc lập"));
+        tabs->setTabText(1, label("Committed evidence", "Bằng chứng đã commit"));
+    }
+    if (auto *progress = qobject_cast<QScrollArea *>(workspaces_.value("Progress")))
+        retranslateProgressView(progress->widget(), vietnamese_);
     if (!connection_.fixture) {
         preferences_.setValue("repository", connection_.repository);
         preferences_.setValue("revision", connection_.revision);
@@ -882,8 +907,13 @@ void Dashboard::applySettings(const DashboardConnection &connection, bool light,
 void Dashboard::refresh()
 {
     const auto key = pageKey();
-    if (key == "Overview" && activity_) activity_->refresh();
-    if (key == "Evidence" && reports_) reports_->refresh();
+    const bool workingOverview = showsIndependentRuns("Overview");
+    const bool independentEvidence = showsIndependentRuns("Evidence");
+    if (key == "Overview" && workingOverview) activity_->refresh();
+    if (key == "Evidence" && independentEvidence) {
+        reports_->refresh();
+        return;
+    }
     if (key == "Settings" || key == "Progress" || key == "Repositories" || key == "Tools" ||
         key == "Roadmap" || key == "Quality" || key == "Benchmark" ||
         requestState_ == RequestState::loading || !hasConnection())
@@ -891,8 +921,8 @@ void Dashboard::refresh()
 
     failure_.clear();
     if (key == "Continuity" && checkpointDetailPending_) return;
-    requests_ = {pageKey()};
-    if (pageKey() == "Overview" && !connection_.fixture) {
+    requests_ = {workingOverview ? QStringLiteral("WorkingPlans") : key};
+    if (key == "Overview" && !workingOverview && !connection_.fixture) {
         homeObservations_.clear();
         homeSupportingUnavailable_ = false;
         requests_ << "Roadmap" << "Evidence" << "Continuity";
@@ -911,7 +941,8 @@ void Dashboard::stopRefresh()
     requests_.clear();
     activeQuery_.clear();
     failure_ = label("Refresh cancelled", "Đã hủy làm mới");
-    requestState_ = responses_.contains(pageKey()) ? RequestState::stale : RequestState::unavailable;
+    const auto query = showsIndependentRuns("Overview") ? QStringLiteral("WorkingPlans") : pageKey();
+    requestState_ = responses_.contains(query) ? RequestState::stale : RequestState::unavailable;
     updateChrome();
 }
 
@@ -936,7 +967,7 @@ void Dashboard::receivePage(const QJsonObject &response, const QString &error)
         return;
     if (error.isEmpty()) {
         responses_.insert(query, response);
-        if (query == "Overview" && activity_) {
+        if ((query == "Overview" || query == "WorkingPlans") && activity_) {
             QJsonObject plans;
             for (const auto &item : response.value("sections").toArray()) {
                 if (item.toObject().value("id") == "Working plans") {
@@ -947,10 +978,10 @@ void Dashboard::receivePage(const QJsonObject &response, const QString &error)
             activity_->setPlanObservation(plans);
             search_->observePlans(plans);
         }
-        if (pageKey() == "Overview" && query != pageKey())
+        if (pageKey() == "Overview" && query != "Overview" && query != "WorkingPlans")
             homeObservations_.insert(query);
-    } else if (query == pageKey()) {
-        if (query == "Overview" && activity_) activity_->setPlanObservation({});
+    } else if (query == pageKey() || query == "WorkingPlans") {
+        if ((query == "Overview" || query == "WorkingPlans") && activity_) activity_->setPlanObservation({});
         queueNotification(error, query);
         requests_.clear();
         failure_ = error;
@@ -960,6 +991,13 @@ void Dashboard::receivePage(const QJsonObject &response, const QString &error)
     }
     renderPage();
     requestNext();
+}
+
+bool Dashboard::showsIndependentRuns(const QString &key) const
+{
+    if (pageKey() != key || connection_.fixture) return false;
+    auto *tabs = qobject_cast<QTabWidget *>(workspaces_.value(key));
+    return tabs && tabs->currentIndex() == 0;
 }
 
 QWidget *Dashboard::workspaceFor(const QString &key)
@@ -981,6 +1019,7 @@ QWidget *Dashboard::workspaceFor(const QString &key)
     } else if (hasConnection() && !connection_.fixture) {
         if (key == "Overview") {
             auto *tabs = new QTabWidget;
+            tabs->setObjectName("dashboardTabs");
             activity_ = new DashboardActivity(connection_, preferences_, vietnamese_, true, tabs);
             cards_ = new DashboardCards(activity_, preferences_);
             cards_->retranslate(vietnamese_);
@@ -1018,6 +1057,7 @@ QWidget *Dashboard::workspaceFor(const QString &key)
             page = verification;
         } else if (key == "Evidence") {
             auto *tabs = new QTabWidget;
+            tabs->setObjectName("reportTabs");
             reports_ = new DashboardActivity(connection_, preferences_, vietnamese_, false, tabs);
             reports_->setRepository(target_.path, target_.revision);
             auto *snapshot = scrollingPage();
@@ -1035,6 +1075,18 @@ QWidget *Dashboard::workspaceFor(const QString &key)
     if (page) {
         workspaces_.insert(key, page);
         surface_->addWidget(page);
+        if (key == "Overview" || key == "Evidence") {
+            connect(qobject_cast<QTabWidget *>(page), &QTabWidget::currentChanged, this, [this, key] {
+                if (pageKey() != key) return;
+                client_.cancel();
+                activeQuery_.clear();
+                requests_.clear();
+                failure_.clear();
+                requestState_ = RequestState::idle;
+                renderPage();
+                refresh();
+            });
+        }
         if (key == "Repositories" || key == "Tools")
             for (auto *table : page->findChildren<QTableView *>())
                 installColumnMenu(table, key == "Repositories" ? "workspace/repositoryColumns" : "workspace/toolColumns");
@@ -1086,10 +1138,8 @@ void Dashboard::renderPage()
         return;
     }
     if (auto *workspace = workspaceFor(key)) {
-        const bool changed = surface_->currentWidget() != workspace;
         surface_->setCurrentWidget(workspace);
-        if (changed && key == "Evidence") reports_->refresh();
-        if (!snapshotPages_.contains(key)) return;
+        if (!snapshotPages_.contains(key) || showsIndependentRuns(key)) return;
     }
     if (usesRecords() && hasConnection()) {
         surface_->setCurrentWidget(recordsPage_);
@@ -1538,7 +1588,9 @@ void Dashboard::updateChrome()
     heading_->setText(label(page.english, page.vietnamese));
     const auto key = pageKey();
     const auto repoName = QFileInfo(target_.path).fileName();
-    repositoryPicker_->setText(repoName.isEmpty() ? label("Choose repository", "Chọn kho mã") : repoName);
+    const auto repositoryText = repoName.isEmpty() ? label("Choose repository", "Chọn kho mã") : repoName;
+    repositoryPicker_->setText(repositoryPicker_->fontMetrics().elidedText(repositoryText, Qt::ElideMiddle,
+        qMax(60, repositoryPicker_->maximumWidth() - 26)));
     repositoryPicker_->setToolTip(target_.path + '\n' + target_.revision);
     repositoryPicker_->setAccessibleName(label("Choose active repository", "Chọn kho mã hiện hành"));
     searchButton_->setText(label("Search", "Tìm kiếm"));
@@ -1553,15 +1605,17 @@ void Dashboard::updateChrome()
     const bool scopedWorkspace = key == "Repositories" || key == "Tools" || key == "Roadmap" ||
                                  key == "Quality" || key == "Benchmark";
     const bool showCore = key != "Settings" && hasConnection() && !scopedWorkspace;
-    refresh_->setVisible((showCore && key != "Progress") || key == "Evidence");
-    source_->setVisible(showCore);
-    status_->setVisible(showCore && key != "Progress");
+    const bool independent = showsIndependentRuns("Overview") || showsIndependentRuns("Evidence");
+    const bool showWorking = showsIndependentRuns("Overview");
+    refresh_->setVisible(showCore && key != "Progress" && !independent);
+    source_->setVisible(showCore && (!independent || showWorking));
+    status_->setVisible(showCore && key != "Progress" && (!independent || showWorking));
     inspectorToggle_->setText(inspectorHidden_ ? label("Show details", "Hiện chi tiết") : label("Hide details", "Ẩn chi tiết"));
     taskOperations_->setText(label("Verification and evidence", "Kiểm chứng và bằng chứng"));
     refresh_->setText(requestState_ == RequestState::loading ? label("Cancel refresh", "Hủy làm mới") : label("Refresh", "Làm mới"));
     refresh_->setToolTip(label("Refresh the current view (F5)", "Làm mới màn hình hiện tại (F5)"));
 
-    const auto reply = responses_.value(key);
+    const auto reply = responses_.value(showWorking ? QStringLiteral("WorkingPlans") : key);
     const auto sections = reply.value("sections").toArray();
     QString revision = connection_.revision;
     if (connection_.fixture) {
@@ -1575,7 +1629,10 @@ void Dashboard::updateChrome()
     }
     const auto source = connection_.fixture ? label("ISOLATED FIXTURE", "FIXTURE CÔ LẬP")
                                             : label("Committed Context · staged read-only", "Context đã commit · chỉ đọc");
-    if (key == "Progress")
+    if (showWorking)
+        source_->setText(label("Working plans and local verification", "Kế hoạch đang làm và kiểm chứng cục bộ")
+                         + "   /   " + revision.left(12));
+    else if (key == "Progress")
         source_->setText(label("Working planning records", "Hồ sơ kế hoạch đang làm việc") + "   /   " + connection_.repository);
     else
         source_->setText(source + "   /   " + (revision.isEmpty() ? QStringLiteral("—") : revision));
@@ -1617,7 +1674,7 @@ void Dashboard::adaptLayout()
     recordCount_->setVisible(width() - rail_->width() >= 650);
     const auto narrow = width() - rail_->width() < 620;
     repositoryPicker_->setMaximumWidth(narrow ? 119 : 205);
-    repositoryPicker_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    repositoryPicker_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     updateChrome();
 }
 
@@ -1675,6 +1732,7 @@ void Dashboard::applyAppearance()
     theme["ink"] = appearance_.effectiveForeground().name();
     theme["accent"] = appearance_.effectiveAccent().name();
     theme["focus"] = theme["accent"];
+    theme["chevron"] = appearance_.effectiveBackground().lightness() >= 120 ? "light" : "dark";
     const auto density = appearance_.density;
     theme["controlPadding"] = density == DashboardAppearance::Density::Compact ? "3px 7px"
         : density == DashboardAppearance::Density::Comfortable ? "9px 12px" : "6px 9px";
@@ -1693,13 +1751,13 @@ void Dashboard::applyAppearance()
 
     QString style = QString::fromLatin1(R"(
         QMainWindow, QWidget#canvas, QScrollArea, QWidget#dashboardViewport, QWidget#dashboardContent,
-        QWidget#dashboardSettings { background: @canvas@; }
+        QWidget#dashboardSettings, QWidget#progressView, QWidget#dashboardCardsSurface { background: @canvas@; }
         QWidget { color: @ink@; }
         QFrame#rail { background: #102643; }
         QLabel#brand { color: #8fe6f8; font-size: 22px; font-weight: 800; padding-left: 7px; }
         QListWidget#navigation { background: #102643; border: 0; outline: 0; }
         QListWidget#navigation::item {
-            color: #e6f0fc; min-height: 35px; padding: 3px 7px; border: 1px solid transparent; border-radius: 7px;
+            color: #e6f0fc; min-height: 33px; padding: 3px 8px; border: 1px solid transparent; border-radius: 7px;
         }
         QListWidget#navigation::item:hover { background: #1e3b61; }
         QListWidget#navigation::item:selected { background: #18599d; color: #ffffff; }
@@ -1707,7 +1765,7 @@ void Dashboard::applyAppearance()
         QPushButton#collapse { background: #1b3859; color: #e6f0fc; border: 1px solid #355579; }
         QPushButton#collapse:hover { background: #245589; }
         QLabel#heading { font-size: 29px; font-weight: 760; }
-        QLabel#source, QLabel#availability, QLabel#meta, QLabel#statLabel { color: @muted@; }
+        QLabel#source, QLabel#availability, QLabel#meta, QLabel#statLabel, QLabel[muted="true"] { color: @muted@; }
         QLabel#notice { background: @soft@; border: 1px solid @line@; border-radius: 6px; padding: 6px 9px; }
         QLabel#panelTitle { font-size: 17px; font-weight: 710; }
         QLabel#metric { font-size: 29px; font-weight: 760; }
@@ -1718,21 +1776,27 @@ void Dashboard::applyAppearance()
         QLabel#badge[severity="critical"] { color: @bad@; }
         QSplitter::handle { background: transparent; }
         QSplitter::handle:hover { background: @line@; border-radius: 4px; }
-        QLineEdit, QComboBox, QPushButton, QToolButton#settingsAdvanced, QMenu {
+        QLineEdit, QComboBox, QPushButton, QToolButton#settingsAdvanced, QToolButton#planningGitDetails, QMenu {
             background: @panel@; border: 1px solid @line@; border-radius: 7px; padding: @controlPadding@;
         }
+        QComboBox { padding-right: 30px; min-height: 18px; }
+        QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right;
+            width: 27px; border: 0; background: transparent; }
+        QComboBox::down-arrow { image: url(:/cirnet/icons/chevron-@chevron@.png); width: 12px; height: 8px; }
         QComboBox QAbstractItemView { background: @panel@; color: @ink@; selection-background-color: @selection@; }
         QFrame#panelDivider { color: @line@; }
         QLineEdit { min-height: 19px; }
         QPushButton { min-height: 17px; }
-        QPushButton:hover, QToolButton#settingsAdvanced:hover, QMenu::item:selected { background: @selection@; }
+        QPushButton:hover, QToolButton#settingsAdvanced:hover, QToolButton#planningGitDetails:hover, QMenu::item:selected { background: @selection@; }
         QPushButton[primary="true"] { background: @primary@; color: #ffffff; border-color: @primary@; font-weight: 650; }
         QPushButton[primary="true"]:hover { background: #286fc2; }
         QPushButton#textAction, QPushButton[textAction="true"] { color: @accent@; background: transparent; border-color: transparent; padding: 3px 5px; }
         QPushButton#textAction:hover, QPushButton[textAction="true"]:hover { background: @selection@; }
         QPushButton:checked { border-color: @focus@; background: @selection@; }
-        QPushButton:disabled, QComboBox:disabled { color: @muted@; background: @soft@; }
-        QLineEdit:focus, QComboBox:focus, QPushButton:focus, QToolButton#settingsAdvanced:focus { border: 1px solid @focus@; }
+        QPushButton:disabled, QPushButton[primary="true"]:disabled, QComboBox:disabled {
+            color: @muted@; background: @soft@; border-color: @line@;
+        }
+        QLineEdit:focus, QComboBox:focus, QPushButton:focus, QToolButton#settingsAdvanced:focus, QToolButton#planningGitDetails:focus { border: 1px solid @focus@; }
         QTableView, QListWidget#documents, QListWidget#planningPendingRecords {
             background: @panel@; border: 1px solid @line@; border-radius: 9px;
             selection-background-color: @selection@; selection-color: @ink@;
@@ -1749,13 +1813,21 @@ void Dashboard::applyAppearance()
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }
         QPlainTextEdit, QTabWidget::pane { background: @panel@; border: 1px solid @line@; border-radius: 7px; }
+        QTabWidget#dashboardTabs::pane, QTabWidget#reportTabs::pane { background: @canvas@; border: 0; }
         QProgressBar { background: @soft@; border: 1px solid @line@; border-radius: 5px;
             text-align: center; min-height: 18px; }
         QProgressBar::chunk { background: @selection@; border-radius: 4px; }
         QPlainTextEdit, QTextBrowser { font-size: @detailSize@; }
         QPlainTextEdit { padding: 6px; selection-background-color: @selection@; selection-color: @ink@; }
-        QTabBar::tab { background: @soft@; border: 1px solid @line@; padding: 6px 12px; }
-        QTabBar::tab:selected { background: @selection@; border-color: @focus@; }
+        QTabBar::tab { color: @muted@; background: transparent; border: 0;
+            border-bottom: 2px solid transparent; padding: 7px 13px; }
+        QTabBar::tab:hover { color: @ink@; background: @soft@; }
+        QTabBar::tab:selected { color: @ink@; border-bottom-color: @accent@; font-weight: 650; }
+        QTabBar::tab:focus { background: @selection@; }
+        QScrollBar:horizontal { height: 10px; background: transparent; margin: 0; }
+        QScrollBar::handle:horizontal { background: @line@; min-width: 30px; border-radius: 5px; }
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
         QScrollBar:vertical { width: 11px; background: transparent; margin: 0; }
         QScrollBar::handle:vertical { background: @line@; min-height: 24px; border-radius: 5px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
