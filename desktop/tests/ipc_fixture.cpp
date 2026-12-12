@@ -75,9 +75,23 @@ int main(int argc, char **argv)
                     (id + ' ' + row.value("checkId").toString()).contains(search, Qt::CaseInsensitive))
                     filtered.append(row);
             }
-            if (action == "Activity")
+            if (action == "Activity") {
+                int active = 0, passed = 0;
+                QJsonArray pair;
+                for (int index = filtered.size() - 1; index >= 0; --index) {
+                    const auto row = filtered.at(index).toObject();
+                    active += row.value("state") == "Running";
+                    passed += row.value("kind") == "test" && row.value("status") == "PASS";
+                    const auto metric = row.value("benchmark").toObject();
+                    if (metric.value("compatibilityKey") == "compatible")
+                        pair.append(QJsonObject{{"runId", row.value("runId")}, {"workload", row.value("checkId")},
+                                                {"medianMs", metric.value("medianMs")}});
+                }
+                if (pair.size() != 2) pair = {};
                 result = {{"runs", filtered}, {"total", filtered.size()}, {"nextOffset", QJsonValue{}},
+                          {"summary", QJsonObject{{"active", active}, {"testsPassed", passed}, {"testsDecided", passed}, {"benchmarkPair", pair}}},
                           {"observedAt", "2026-12-08T04:01:00Z"}};
+            }
         }
         const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"status", "PASS"}, {"result", result}})
             .toJson(QJsonDocument::Compact);

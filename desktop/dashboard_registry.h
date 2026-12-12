@@ -7,6 +7,8 @@
 
 class QSettings;
 
+QString dashboardRegistryExecutable(const QSettings &settings, const QString &toolId);
+
 struct WorkspaceRepository {
     QString path;
     QString revision;
@@ -40,6 +42,7 @@ public:
     ~ToolsWorkspace() override;
 
     void setRepository(const WorkspaceRepository &repository);
+    void showProfiles();
     void retranslate(bool vietnamese);
 
 signals:

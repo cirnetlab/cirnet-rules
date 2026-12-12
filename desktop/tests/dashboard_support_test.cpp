@@ -23,6 +23,8 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QTimer>
+#include <QTableWidget>
+#include <QTreeWidget>
 
 namespace {
 
@@ -137,7 +139,9 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
     auto *kind = editor->findChild<QComboBox *>("planKind");
     auto *title = editor->findChild<QLineEdit *>("planTitle");
     auto *order = editor->findChild<QLineEdit *>("planOrder");
-    auto *scope = editor->findChild<QPlainTextEdit *>("planConstraints");
+    auto *scope = editor->findChild<QComboBox *>("planScope");
+    auto *roadmapTree = editor->findChild<QTreeWidget *>("roadmapTree");
+    QVERIFY(roadmapTree);
     auto *planStatus = editor->findChild<QLabel *>("planStatus");
     auto *tabs = editor->findChild<QTabWidget *>();
     QVERIFY(save && newRecord && catalog && identifier && kind && title && order && scope && planStatus && tabs);
@@ -170,10 +174,24 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
         {"requirements", QJsonArray{QJsonObject{{"id", "r-01"}, {"text", "Expose recorded progress."}}}},
         {"acceptanceCriteria", QJsonArray{QJsonObject{{"id", "a-01"}, {"text", "Inspect the selected criterion."},
                                                        {"requirementIds", QJsonArray{"r-01"}}}}}};
-    scope->setPlainText(QString::fromUtf8(QJsonDocument(binding).toJson()));
+    scope->setCurrentIndex(scope->findData("repository"));
+    editor->findChild<QLineEdit *>("planField-repository")->setText("cirnet-testing");
+    editor->findChild<QLineEdit *>("planField-revision")->setText(connection.revision);
+    editor->findChild<QPlainTextEdit *>("planField-paths")->setPlainText("desktop");
+    auto *requirements = editor->findChild<QTableWidget *>("planRequirements");
+    requirements->insertRow(0);
+    requirements->setItem(0, 0, new QTableWidgetItem("r-01"));
+    requirements->setItem(0, 1, new QTableWidgetItem("Expose recorded progress."));
+    auto *criteria = editor->findChild<QTableWidget *>("planCriteria");
+    criteria->insertRow(0);
+    criteria->setItem(0, 0, new QTableWidgetItem("a-01"));
+    criteria->setItem(0, 1, new QTableWidgetItem("Inspect the selected criterion."));
+    criteria->setItem(0, 2, new QTableWidgetItem("r-01"));
     confirmSave(save);
     QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
 
+    QCOMPARE(roadmapTree->topLevelItemCount(), 1);
+    QCOMPARE(roadmapTree->topLevelItem(0)->child(0)->child(0)->data(0, Qt::UserRole).toString(), "ac08-core-plan");
     const auto initial = planAction(connection, "Read", {{"id", "ac08-core-plan"}});
     QCOMPARE(initial.value("record").toObject().value("parentId").toString(), "ac08-milestone");
     title->setText("Review recorded supporting evidence");

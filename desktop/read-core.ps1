@@ -279,17 +279,38 @@ function Read-CurrentTaskPreview([scriptblock]$Preview) {
     $result
 }
 
-function Read-Continuity {
-    if (!$options['checkpointRoot']) { throw 'Select the approved local checkpoint root in the profile.' }
-    $arguments = @{
-        Repository=$Repository; CheckpointRoot=(Read-LocalPath $options['checkpointRoot'])
-        AgentFamily='codex'
+function Find-DashboardCheckpointRoot {
+    if ($options['checkpointRoot']) {
+        return Get-ContinuityStorageRoot $worktree (Read-LocalPath $options['checkpointRoot'])
     }
+    $root = Get-ContinuityStorageRoot $worktree ''
+    if ([IO.Directory]::Exists($root) -or [Environment]::GetEnvironmentVariable('CIRNET_LOCAL_STORAGE_ROOT')) {
+        return $root
+    }
+    $origin = @(Get-ContinuityLocalOrigin $worktree)
+    if ($origin.Count -eq 1 -and
+        $origin[0] -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)cirnetlab/cirnet-testing(?:\.git)?\z') {
+        # Match the repository launcher convention. Discovery still verifies each checkpoint against this worktree.
+        $parent = [IO.Path]::GetDirectoryName($worktree.root)
+        if ($parent) {
+            $central = Get-ContinuityStorageRoot $worktree (Join-Path $parent 'Branch/.cirnet/tasks/cirnet-rules')
+            if ([IO.Directory]::Exists($central)) { return $central }
+        }
+    }
+    $root
+}
+
+function Read-Continuity {
+    $root = Find-DashboardCheckpointRoot
+    $arguments = @{ Repository=$Repository; CheckpointRoot=$root; AgentFamily='codex' }
     if ($options['contextRepository']) { $arguments.RelatedRoot = @{'cirnet-context'=(Read-LocalPath $options['contextRepository'])} }
     $entrypoint = Join-Path $scripts 'task-continuity.ps1'
     $selection = & $entrypoint discover @arguments -ConfirmScope
     if ($selection.Status -cnotin @('SELECTED','AMBIGUOUS','NONE','BLOCKED')) { throw 'Unsupported Continuity discovery status.' }
-    $task = if ($Record) { ($Record -split '@',2)[0] } elseif ($options['checkpointTask']) { $options['checkpointTask'] } else { $selection.TaskId }
+    # Automatically found candidates are presented before a checkpoint body is read.
+    $task = if ($Record) { ($Record -split '@',2)[0] }
+        elseif ($options['checkpointTask']) { $options['checkpointTask'] }
+        elseif ($options['checkpointRoot']) { $selection.TaskId }
     $verification = if ($task) {
         if ($task -cnotmatch '^[a-z0-9][a-z0-9-]{0,79}\z') { throw 'Invalid checkpoint task identity.' }
         $candidate = $selection.Candidates | Where-Object TaskId -CEQ $task | Select-Object -First 1
@@ -304,7 +325,7 @@ function Read-Continuity {
             CompletionStatus,Ready,AcceptanceReady,CorrectiveReady,CanContinue,RecoveryOnly,Blockers,Checks,Acceptance,
             CompletedWork,Progress,ProgressReconciliation,References,Git
     }
-    @{ discovery=$selection; verification=$verification }
+    @{ discovery=$selection; verification=$verification; checkpointRoot=$root }
 }
 
 $references = @{

@@ -204,6 +204,9 @@ void DashboardTest::failedSectionClearsCounts()
     settings.profile = root_.filePath("missing-engine.json");
     Dashboard window(settings, preferences);
     window.show();
+    auto *home = window.findChild<QTabWidget *>("dashboardTabs");
+    QCOMPARE(home->currentIndex(), 0);
+    home->setCurrentIndex(1);
     const auto firstMetric = [&window] {
         const auto cards = window.findChildren<QLabel *>("metric");
         return cards.isEmpty() ? QString{} : cards.first()->text();
@@ -227,6 +230,9 @@ void DashboardTest::homeDoesNotReuseFailedEvidence()
     settings.profile = root_.filePath("block-supporting-evidence.json");
     Dashboard window(settings, preferences);
     window.show();
+    auto *home = window.findChild<QTabWidget *>("dashboardTabs");
+    QCOMPARE(home->currentIndex(), 0);
+    home->setCurrentIndex(1);
     auto *refresh = window.findChild<QPushButton *>("refresh");
     const auto showsBoundReport = [&window] {
         const auto labels = window.findChildren<QLabel *>();
@@ -824,6 +830,12 @@ void DashboardTest::operationalControls()
     nav->setCurrentRow(6);
     auto *testing = window.findChild<QWidget *>("testingWorkspace");
     QVERIFY(testing);
+    auto *configuration = testing->findChild<QToolButton *>("verificationConfiguration");
+    QVERIFY(configuration && configuration->isVisible());
+    const auto *configuredRepo = testing->findChild<QLineEdit *>("verificationRepository");
+    QVERIFY(!configuredRepo->isVisible());
+    configuration->click();
+    QVERIFY(configuredRepo->isVisible());
     auto *selector = testing->findChild<QComboBox *>("verificationCapability");
     auto *profile = testing->findChild<QLineEdit *>("verificationProductProfile");
     auto *previewRun = testing->findChild<QPushButton *>("verificationPreview");
@@ -838,6 +850,30 @@ void DashboardTest::operationalControls()
     profile->setText(root_.filePath("another-product.json"));
     QVERIFY(!run->isEnabled());
     QVERIFY(!previewRun->isEnabled());
+    testing->findChild<QPushButton *>("verificationDiscover")->click();
+    auto *repair = testing->findChild<QPushButton *>("verificationRecovery");
+    QTRY_VERIFY(repair->isVisible());
+    const auto checkout = QDir(connection_.repository);
+    QFile manifest(checkout.filePath("package.json"));
+    QVERIFY(manifest.open(QIODevice::WriteOnly));
+    manifest.write(R"JSON({"scripts":{"test:review":"node --test tests/example.js"}})JSON");
+    manifest.close();
+    preferences.setValue("workspace/tools/node", connection_.shell);
+    repair->click();
+    auto *tools = window.findChild<ToolsWorkspace *>();
+    QVERIFY(tools && tools->isVisible());
+    tools->setRepository({connection_.repository, QString(40, 'b'), {}});
+    tools->showProfiles();
+    auto *suggestions = tools->findChild<QComboBox *>("repositoryWorkloadSuggestions");
+    const int suggested = suggestions->findText("Node.js · test:review");
+    QVERIFY(suggested >= 0);
+    suggestions->setCurrentIndex(suggested);
+    tools->findChild<QPushButton *>("useRepositoryWorkload")->click();
+    QCOMPARE(tools->findChild<QComboBox *>("productProfileSelector")->currentText(), "test:review");
+    QCOMPARE(QDir::fromNativeSeparators(tools->findChild<QLineEdit *>("productProfileExecutable")->text()),
+             QDir::fromNativeSeparators(connection_.shell));
+    nav->setCurrentRow(7);
+    QVERIFY(window.findChild<QSplitter *>("benchmarkWorkspaceSplit")->isVisible());
     nav->setCurrentRow(0);
     QVERIFY(!testing->isVisible());
     nav->setCurrentRow(6);

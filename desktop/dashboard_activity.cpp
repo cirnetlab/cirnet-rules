@@ -582,6 +582,7 @@ void DashboardActivity::setRepository(const QString &path, const QString &revisi
     if (target_.repository == path && target_.revision == revision) return;
     target_.repository = path;
     target_.revision = revision;
+    aggregate_ = {};
     filtersChanged();
     runs_ = {};
     drawRuns(runs_);
@@ -689,6 +690,7 @@ void DashboardActivity::refresh()
             const auto result = response.value("result").toObject();
             if (response.value("status") == "PASS") {
                 runs_ = result.value("runs").toArray();
+                aggregate_ = result.value("summary").toObject();
                 nextOffset_ = result.value("nextOffset").toInt(-1);
                 if (!exactRun_.isEmpty()) {
                     QJsonArray matches;
@@ -708,7 +710,8 @@ void DashboardActivity::refresh()
                         .arg(exactRun_.isEmpty() ? result.value("total").toInt() : runs_.size())
                         .arg(result.value("observedAt").toString()));
                 if (result.value("truncated").toBool())
-                    state_->setText(state_->text() + text(" · Index limit reached", " · Đạt giới hạn đọc"));
+                    state_->setText(state_->text() + text(" · Partial scan; totals are provisional",
+                                                          " · Chỉ quét một phần; tổng số là tạm thời"));
                 const auto unreadable = result.value("unreadable").toInt();
                 if (unreadable > 0)
                     state_->setText(state_->text() + text(" · %1 unreadable", " · %1 mục không đọc được").arg(unreadable));
@@ -740,17 +743,11 @@ void DashboardActivity::drawRuns(const QJsonArray &runs)
     drawing_ = true;
     table_->setSortingEnabled(false);
     model_->removeRows(0, model_->rowCount());
-    int active = 0, passed = 0, decided = 0;
     for (const auto &entry : runs) {
         auto run = entry.toObject();
         const auto state = run.value("state").toString();
         const auto verdict = run.value("status").toString();
         const bool current = state == "Running" || state == "Cancelling";
-        active += current;
-        if (!current && run.value("kind") == "test" && (verdict == "PASS" || verdict == "FAIL")) {
-            ++decided;
-            passed += verdict == "PASS";
-        }
         const auto progress = run.value("totalSteps").toInt();
         const auto label = current && progress > 0
             ? state + QStringLiteral(" · %1/%2").arg(run.value("completedSteps").toInt()).arg(progress) : state;
@@ -796,52 +793,33 @@ void DashboardActivity::drawRuns(const QJsonArray &runs)
     updateBaseline();
     updateActions();
     if (!monitor_) return;
-    summary_->setText(text("Active in view: %1    ·    Test pass rate in view: %2",
-                           "Đang chạy trong trang: %1    ·    Tỷ lệ kiểm thử đạt trong trang: %2").arg(active)
-                      .arg(decided ? QStringLiteral("%1% (%2/%3)").arg(100 * passed / decided).arg(passed).arg(decided)
-                                   : text("Unavailable", "Chưa có số liệu")));
+    const auto active = aggregate_.value("active");
+    const auto passed = aggregate_.value("testsPassed").toInt();
+    const auto decided = aggregate_.value("testsDecided").toInt();
+    summary_->setText(active.isDouble()
+        ? text("Active in filtered runs: %1  ·  Test pass rate: %2",
+               "Đang chạy trong bộ lọc: %1  ·  Tỷ lệ kiểm thử đạt: %2").arg(active.toInt())
+              .arg(decided ? QStringLiteral("%1% (%2/%3)").arg(100 * passed / decided).arg(passed).arg(decided)
+                           : text("Unavailable", "Chưa có số liệu"))
+        : text("Filtered totals unavailable", "Chưa có số liệu tổng hợp theo bộ lọc"));
     static_cast<ActivityChart *>(chart_)->setData(runs);
-    struct BenchmarkPoint {
-        QString completed;
-        QString workload;
-        QString runId;
-        double medianMs;
-    };
-    QMap<QString, QList<BenchmarkPoint>> comparable;
-    for (const auto &item : runs) {
-        const auto row = item.toObject();
-        const auto benchmark = row.value("benchmark").toObject();
-        const auto key = benchmark.value("compatibilityKey").toString();
-        const auto completed = row.value("completedAt").toString();
-        const auto median = benchmark.value("medianMs").toDouble();
-        if (row.value("status") == "PASS" && benchmark.value("measurementStatus") == "MEASURED" &&
-            !key.isEmpty() && !completed.isEmpty() && median > 0) {
-            const auto series = row.value("repository").toString() + QChar(10) + key;
-            comparable[series].append({completed, row.value("checkId").toString(),
-                                       row.value("runId").toString(), median});
+    const auto pair = aggregate_.value("benchmarkPair").toArray();
+    QString trend, tooltip;
+    if (pair.size() == 2) {
+        const auto candidate = pair.at(0).toObject();
+        const auto baseline = pair.at(1).toObject();
+        const double latest = candidate.value("medianMs").toDouble();
+        const double previous = baseline.value("medianMs").toDouble();
+        if (previous > 0 && latest > 0) {
+            trend = QStringLiteral("%1 p50: %2 → %3 ms (%4%)")
+                .arg(candidate.value("workload").toString()).arg(previous, 0, 'f', 3).arg(latest, 0, 'f', 3)
+                .arg((latest / previous - 1) * 100, 0, 'f', 1);
+            tooltip = baseline.value("runId").toString() + QChar(10) + candidate.value("runId").toString();
         }
     }
-    QString latest;
-    QString trend;
-    QString tooltip;
-    for (auto &series : comparable) {
-        if (series.size() < 2) continue;
-        std::sort(series.begin(), series.end(), [](const auto &first, const auto &second) {
-            return first.completed < second.completed;
-        });
-        const auto &candidate = series.constLast();
-        if (candidate.completed <= latest) continue;
-        latest = candidate.completed;
-        const auto &baseline = series.at(series.size() - 2);
-        trend = text("%1 p50: %2 → %3 ms (%4%)", "%1 p50: %2 → %3 ms (%4%)")
-            .arg(candidate.workload).arg(baseline.medianMs, 0, 'f', 3).arg(candidate.medianMs, 0, 'f', 3)
-            .arg((candidate.medianMs / baseline.medianMs - 1) * 100, 0, 'f', 1);
-        tooltip = baseline.completed + " · " + baseline.runId + QChar(10)
-            + candidate.completed + " · " + candidate.runId;
-    }
     benchmarkTrend_->setText(trend.isEmpty()
-        ? text("Benchmark trend requires two compatible measurements in view.",
-               "Cần hai phép đo tương thích trong trang để hiển thị xu hướng.") : trend);
+        ? text("Two compatible measurements are needed in the filtered runs.",
+               "Cần hai phép đo tương thích trong các lượt chạy theo bộ lọc.") : trend);
     benchmarkTrend_->setToolTip(tooltip);
 }
 
@@ -870,8 +848,9 @@ void DashboardActivity::setPlanObservation(const QJsonObject &observation)
         if (lines.size() >= 8) break;
         const auto progress = item.toObject();
         if (progress.value("status") != "blocked") continue;
-        lines << QStringLiteral("%1 · %2").arg(progress.value("planId").toString(),
-                                               progress.value("summary").toString());
+        const auto blockers = progress.value("blockers").toArray();
+        const auto reason = blockers.isEmpty() ? progress.value("summary").toString() : blockers.first().toString();
+        lines << QStringLiteral("%1 · %2").arg(progress.value("planId").toString(), reason);
     }
     plans_->setText(lines.join(QChar(10)));
 }

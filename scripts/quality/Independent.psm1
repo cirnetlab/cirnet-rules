@@ -399,7 +399,35 @@ function Get-VerificationActivity([string]$Storage, [string]$Repository, $Reques
         }
     }
     $ordered = @($rows | Sort-Object @{ Expression = { $_.startedAt }; Descending = $true }, @{ Expression = { $_.runId } })
+    $active = $passed = $decided = 0
+    $pairs = @{}
+    foreach ($row in $rows) {
+        if (!$row.completed -and $row.state -cin @('Running', 'Cancelling')) { $active++ }
+        if ($row.completed -and $row.kind -ceq 'test' -and $row.status -cin @('PASS', 'FAIL')) {
+            $decided++
+            if ($row.status -ceq 'PASS') { $passed++ }
+        }
+        $measurement = $row.benchmark
+        if ($row.status -cne 'PASS' -or !$measurement -or $measurement.measurementStatus -cne 'MEASURED' -or
+            !$measurement.compatibilityKey -or !$row.completedAt -or $measurement.medianMs -le 0) { continue }
+        $key = $row.repository + [char]10 + $measurement.compatibilityKey
+        $point = @{ completed = $row.completedAt; workload = $row.checkId; runId = $row.runId; medianMs = $measurement.medianMs }
+        $series = $pairs[$key]
+        $rank = $point.completed + $point.runId
+        if (!$series) { $pairs[$key] = @($point); continue }
+        if ($rank -cgt ($series[0].completed + $series[0].runId)) {
+            $pairs[$key] = @($point, $series[0])
+        } elseif ($series.Count -eq 1 -or $rank -cgt ($series[1].completed + $series[1].runId)) {
+            $pairs[$key] = @($series[0], $point)
+        }
+    }
+    $latest = $null
+    foreach ($series in $pairs.Values) {
+        if ($series.Count -eq 2 -and (!$latest -or
+            ($series[0].completed + $series[0].runId) -cgt ($latest[0].completed + $latest[0].runId))) { $latest = $series }
+    }
     [ordered]@{
+        summary = @{ active = $active; testsPassed = $passed; testsDecided = $decided; benchmarkPair = @($latest | Where-Object { $_ }) }
         runs = @($ordered | Select-Object -Skip $offset -First $limit)
         offset = $offset; limit = $limit; total = $rows.Count
         nextOffset = if ($offset + $limit -lt $rows.Count) { $offset + $limit }

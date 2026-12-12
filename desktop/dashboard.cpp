@@ -899,7 +899,7 @@ void Dashboard::applySettings(const DashboardConnection &connection, bool light,
     if (activity_) activity_->retranslate(vietnamese_);
     if (reports_) reports_->retranslate(vietnamese_);
     if (auto *tabs = qobject_cast<QTabWidget *>(workspaces_.value("Overview"))) {
-        tabs->setTabText(0, label("Activity", "Hoạt động"));
+        tabs->setTabText(0, label("Current development", "Phát triển hiện hành"));
         tabs->setTabText(1, label("Committed overview", "Tổng quan đã commit"));
     }
     if (auto *tabs = qobject_cast<QTabWidget *>(workspaces_.value("Evidence"))) {
@@ -1067,9 +1067,9 @@ QWidget *Dashboard::workspaceFor(const QString &key)
             activity_->setRepository(target_.path, target_.revision);
             auto *snapshot = scrollingPage();
             snapshotPages_.insert(key, snapshot);
-            tabs->addTab(activity_, label("Activity", "Hoạt động"));
+            tabs->addTab(activity_, label("Current development", "Phát triển hiện hành"));
             tabs->addTab(snapshot, label("Committed overview", "Tổng quan đã commit"));
-            if (!connection_.profile.isEmpty()) tabs->setCurrentIndex(1);
+            if (connection_.fixture) tabs->setCurrentIndex(1);
             page = tabs;
         } else if (key == "Roadmap") {
             auto *container = new QWidget;
@@ -1083,6 +1083,10 @@ QWidget *Dashboard::workspaceFor(const QString &key)
             page = container;
         } else if (key == "Quality" || key == "Benchmark") {
             auto *verification = makeVerificationWorkspace(connection_, vietnamese_, key == "Benchmark", preferences_, surface_);
+            verification->recoveryRequested = [this](const QString &route) {
+                navigate(route == "Repositories" ? "Repositories" : "Tools");
+                if (route == "Profile" && tools_) tools_->showProfiles();
+            };
             if (target_.path != connection_.repository || !target_.profile.isEmpty())
                 verification->selectRepository(target_.path, target_.revision, target_.profile);
             page = verification;
@@ -1659,6 +1663,8 @@ void Dashboard::updateChrome()
     if (showWorking)
         source_->setText(label("Working plans and local verification", "Kế hoạch đang làm và kiểm chứng cục bộ")
                          + "   /   " + revision.left(12));
+    else if (key == "Continuity" && !connection_.fixture)
+        source_->setText(label("Local checkpoint discovery", "Tìm checkpoint cục bộ"));
     else if (key == "Progress")
         source_->setText(label("Working planning records", "Hồ sơ kế hoạch đang làm việc") + "   /   " + connection_.repository);
     else
@@ -1812,7 +1818,8 @@ void Dashboard::applyAppearance()
         QLabel#badge[severity="critical"] { color: @bad@; }
         QSplitter::handle { background: transparent; }
         QSplitter::handle:hover { background: @line@; border-radius: 4px; }
-        QLineEdit, QComboBox, QPushButton, QToolButton#settingsAdvanced, QToolButton#planningGitDetails, QMenu {
+        QLineEdit, QComboBox, QPushButton, QToolButton#settingsAdvanced, QToolButton#planningGitDetails,
+        QToolButton#verificationConfiguration, QMenu {
             background: @panel@; border: 1px solid @line@; border-radius: 7px; padding: @controlPadding@;
         }
         QComboBox { padding-right: 30px; min-height: 18px; }
@@ -1841,14 +1848,14 @@ void Dashboard::applyAppearance()
             color: @muted@; background: @soft@; border-color: @line@;
         }
         QLineEdit:focus, QComboBox:focus, QPushButton:focus, QToolButton#settingsAdvanced:focus, QToolButton#planningGitDetails:focus { border: 1px solid @focus@; }
-        QTableView, QListWidget#documents, QListWidget#planningPendingRecords {
+        QTableView, QTreeWidget#roadmapTree, QListWidget#documents, QListWidget#planningPendingRecords {
             background: @panel@; border: 1px solid @line@; border-radius: 9px;
             selection-background-color: @selection@; selection-color: @ink@;
         }
         QListWidget#documents::item { min-height: 37px; padding: 2px 9px; }
         QListWidget#planningPendingRecords::item { min-height: 28px; padding: 2px 7px; }
         QTableView::item { padding-left: 7px; }
-        QTableView::item:selected, QListWidget#documents::item:selected {
+        QTableView::item:selected, QTreeWidget#roadmapTree::item:selected, QListWidget#documents::item:selected {
             background: @selection@; color: @ink@;
         }
         QTableView::item:focus, QListWidget#documents::item:focus,

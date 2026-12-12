@@ -1030,7 +1030,9 @@ void checkpointSelector(QVBoxLayout *layout, const Copy &copy, const QJsonObject
         delete selection;
         return;
     }
+    selection->setObjectName("checkpointCandidate");
     selection->setPlaceholderText(copy("Select a checkpoint task", "Chọn nhiệm vụ có checkpoint"));
+    if (selectedIndex < 0 && selection->count() == 1) selectedIndex = 0;
     selection->setCurrentIndex(selectedIndex);
     layout->addWidget(selection);
 
@@ -1041,6 +1043,7 @@ void checkpointSelector(QVBoxLayout *layout, const Copy &copy, const QJsonObject
                 if (!identity.isEmpty())
                     details("Continuity", identity);
             });
+        verify->setObjectName("verifyCheckpointCandidate");
         verify->setEnabled(selectedIndex >= 0);
         QObject::connect(selection, &QComboBox::currentIndexChanged, verify, [verify](int index) {
             verify->setEnabled(index >= 0);
@@ -1088,7 +1091,14 @@ void continuity(QVBoxLayout *layout, const QJsonObject &response, const Copy &co
         return;
     }
     const auto verification = data.value("verification").toObject();
-    checkpointSelector(discovery, copy, data.value("discovery").toObject(), text(verification, "TaskId"), details);
+    const auto selection = data.value("discovery").toObject();
+    field(discovery, copy("Checkpoint storage", "Nơi lưu checkpoint"), text(data, "checkpointRoot"));
+    checkpointSelector(discovery, copy, selection, text(verification, "TaskId"), details);
+    if (selection.value("Status") == "NONE" || selection.value("Status") == "BLOCKED") {
+        note(discovery, copy("Check local storage in Settings or select the evidence profile for this worktree.",
+                             "Kiểm tra nơi lưu cục bộ trong Cài đặt hoặc chọn hồ sơ bằng chứng cho worktree này."));
+        if (navigate) action(discovery, copy("Open workspace settings", "Mở cài đặt workspace"), [navigate] { navigate("Settings"); });
+    }
     if (!verification.isEmpty())
         checkpointDetails(layout, copy, verification);
 }

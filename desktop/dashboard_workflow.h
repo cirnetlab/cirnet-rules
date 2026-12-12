@@ -15,6 +15,7 @@ public:
     using QWidget::QWidget;
     virtual void selectRepository(const QString &path, const QString &revision, const QString &profile) = 0;
     virtual bool isRunning() const = 0;
+    std::function<void(QString)> recoveryRequested;
 };
 
 QString chooseReportExportPath(QWidget *owner, const QString &title, const QString &filter, const QString &suffix);

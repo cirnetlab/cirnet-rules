@@ -2,6 +2,8 @@
 #include "dashboard_workflow.h"
 #include "dashboard_process.h"
 #include "dashboard_icons.h"
+#include "dashboard_registry.h"
+#include <QResizeEvent>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -30,6 +32,10 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScrollArea>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QHeaderView>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -191,6 +197,168 @@ QString responseMessage(const QJsonObject &response, const QString &error)
 
 using Fields = QList<QPair<QString, QString>>;
 
+class PlanScopeEditor final : public QScrollArea {
+public:
+    PlanScopeEditor(const Copy &copy, QWidget *parent) : QScrollArea(parent)
+    {
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        auto *content = new QWidget;
+        auto *layout = new QVBoxLayout(content);
+        auto *form = new QFormLayout;
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        scope_ = new QComboBox;
+        scope_->setObjectName("planScope");
+        scope_->addItem(copy("Organization", "Tổ chức"), "organization");
+        scope_->addItem(copy("Repository", "Kho mã"), "repository");
+        form->addRow(copy("Scope", "Phạm vi"), scope_);
+        connect(scope_, &QComboBox::currentIndexChanged, this, [this] { notify(); });
+        const Fields fields{{"repository", copy("Repository name", "Tên kho mã")},
+            {"revision", copy("Exact revision", "Revision đầy đủ")}, {"priority", copy("Priority", "Ưu tiên")},
+            {"checkpointKey", copy("Checkpoint key", "Khóa checkpoint")},
+            {"specificationPath", copy("Specification path", "Đường dẫn đặc tả")}};
+        for (const auto &[key, title] : fields) {
+            auto *field = new QLineEdit;
+            field->setObjectName("planField-" + key);
+            form->addRow(title, field);
+            lines_.insert(key, field);
+            connect(field, &QLineEdit::textChanged, this, [this] { notify(); });
+        }
+        const Fields lists{{"paths", copy("Implementation paths", "Đường dẫn triển khai")},
+            {"dependencies", copy("Dependency IDs", "ID phụ thuộc")}, {"references", copy("Reference files", "Tệp tham chiếu")},
+            {"specification", copy("Specification", "Đặc tả")}};
+        for (const auto &[key, title] : lists) {
+            auto *field = textArea(false, "");
+            field->setObjectName("planField-" + key);
+            field->setMaximumHeight(86);
+            if (key != "specification")
+                field->setPlaceholderText(copy("One per line", "Mỗi mục một dòng"));
+            areas_.insert(key, field);
+            form->addRow(title, field);
+            connect(field, &QPlainTextEdit::textChanged, this, [this] { notify(); });
+        }
+        layout->addLayout(form);
+        const auto makeTable = [this, &copy, layout](const QString &name, const QString &title, const QStringList &headers) {
+            layout->addWidget(caption(title, "panelTitle"));
+            auto *table = new QTableWidget(0, headers.size());
+            table->setObjectName(name);
+            table->setAccessibleName(title);
+            table->setHorizontalHeaderLabels(headers);
+            table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+            table->setMinimumHeight(130);
+            layout->addWidget(table);
+            auto *actions = new QHBoxLayout;
+            auto *add = button(actions, copy("Add row", "Thêm dòng"), "");
+            auto *remove = button(actions, copy("Remove selected row", "Xóa dòng đã chọn"), "");
+            actions->addStretch();
+            layout->addLayout(actions);
+            connect(add, &QPushButton::clicked, table, [table] {
+                const auto row = table->rowCount();
+                table->insertRow(row);
+                auto *item = new QTableWidgetItem;
+                table->setItem(row, 0, item);
+                table->editItem(item);
+            });
+            connect(remove, &QPushButton::clicked, table, [this, table] {
+                if (const int row = table->currentRow(); row >= 0) {
+                    table->removeRow(row);
+                    notify();
+                }
+            });
+            connect(table, &QTableWidget::itemChanged, this, [this] { notify(); });
+            return table;
+        };
+        requirements_ = makeTable("planRequirements", copy("Requirements", "Yêu cầu"),
+                                  {"ID", copy("Requirement", "Nội dung yêu cầu")});
+        criteria_ = makeTable("planCriteria", copy("Acceptance criteria", "Tiêu chí nghiệm thu"),
+                             {"ID", copy("Criterion", "Nội dung tiêu chí"), copy("Requirement IDs (comma separated)", "ID yêu cầu (phân cách bằng dấu phẩy)")});
+        setWidget(content);
+    }
+
+    void load(const QJsonObject &record)
+    {
+        scope_->setCurrentIndex(qMax(0, scope_->findData(record.value("scope").toString())));
+        for (auto i = lines_.cbegin(); i != lines_.cend(); ++i) i.value()->setText(record.value(i.key()).toString());
+        for (auto i = areas_.cbegin(); i != areas_.cend(); ++i) {
+            const auto value = record.value(i.key());
+            QStringList items;
+            for (const auto &entry : value.toArray()) items << entry.toString();
+            i.value()->setPlainText(value.isArray() ? items.join('\n') : value.toString());
+        }
+        loadRows(requirements_, record.value("requirements").toArray());
+        loadRows(criteria_, record.value("acceptanceCriteria").toArray());
+    }
+
+    QJsonObject value() const
+    {
+        QJsonObject result{{"scope", scope_->currentData().toString()}};
+        for (auto i = lines_.cbegin(); i != lines_.cend(); ++i)
+            if (!i.value()->text().trimmed().isEmpty()) result.insert(i.key(), i.value()->text().trimmed());
+        for (auto i = areas_.cbegin(); i != areas_.cend(); ++i) {
+            const auto value = i.value()->toPlainText();
+            if (i.key() == "specification") result.insert(i.key(), value);
+            else result.insert(i.key(), items(value, '\n'));
+        }
+        result.insert("requirements", rows(requirements_));
+        result.insert("acceptanceCriteria", rows(criteria_));
+        return result;
+    }
+
+    std::function<void()> changed;
+
+private:
+    void notify() { if (changed) changed(); }
+
+    static QJsonArray items(const QString &value, QChar separator)
+    {
+        QJsonArray result;
+        for (const auto &entry : value.split(separator))
+            if (!entry.trimmed().isEmpty()) result.append(entry.trimmed());
+        return result;
+    }
+
+    static void loadRows(QTableWidget *table, const QJsonArray &entries)
+    {
+        table->clearContents();
+        table->setRowCount(entries.size());
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto entry = entries.at(row).toObject();
+            table->setItem(row, 0, new QTableWidgetItem(entry.value("id").toString()));
+            table->setItem(row, 1, new QTableWidgetItem(entry.value("text").toString()));
+            if (table->columnCount() == 3) {
+                QStringList links;
+                for (const auto &id : entry.value("requirementIds").toArray()) links << id.toString();
+                table->setItem(row, 2, new QTableWidgetItem(links.join(", ")));
+            }
+        }
+    }
+
+    static QJsonArray rows(const QTableWidget *table)
+    {
+        QJsonArray result;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto cell = [table, row](int column) {
+                const auto *item = table->item(row, column);
+                return item ? item->text() : QString{};
+            };
+            const auto id = cell(0).trimmed();
+            const auto description = cell(1);
+            const auto links = table->columnCount() == 3 ? items(cell(2), ',') : QJsonArray{};
+            if (id.isEmpty() && description.trimmed().isEmpty() && links.isEmpty()) continue;
+            QJsonObject entry{{"id", id}, {"text", description}};
+            if (table->columnCount() == 3) entry.insert("requirementIds", links);
+            result.append(entry);
+        }
+        return result;
+    }
+
+    QComboBox *scope_;
+    QHash<QString, QLineEdit *> lines_;
+    QHash<QString, QPlainTextEdit *> areas_;
+    QTableWidget *requirements_;
+    QTableWidget *criteria_;
+};
+
 class PlanningWorkspace final : public QWidget {
 public:
     PlanningWorkspace(const DashboardConnection &source, Copy copy, QWidget *parent)
@@ -248,14 +416,8 @@ public:
         form->addRow(copy_("Description", "Mô tả"), description_);
         tabs->addTab(general, copy_("Details", "Chi tiết"));
 
-        auto *constraints = new QWidget;
-        auto *options = new QVBoxLayout(constraints);
-        options->addWidget(caption(copy_(
-            "Edit scope, repository, revision, paths, dependencies, requirements, acceptance criteria and references as structured fields.",
-            "Chỉnh sửa phạm vi, kho mã, revision, đường dẫn, phụ thuộc, yêu cầu, tiêu chí nghiệm thu và tham chiếu ở dạng có cấu trúc.")));
-        advanced_ = textArea(false, "planConstraints");
-        options->addWidget(advanced_, 1);
-        tabs->addTab(constraints, copy_("Scope and criteria", "Phạm vi và tiêu chí"));
+        scopeEditor_ = new PlanScopeEditor(copy_, tabs);
+        tabs->addTab(scopeEditor_, copy_("Scope and criteria", "Phạm vi và tiêu chí"));
         history_ = textArea(true, "planHistory");
         tabs->addTab(history_, copy_("History and evidence", "Lịch sử và bằng chứng"));
         auto *sync = new QWidget;
@@ -331,8 +493,29 @@ public:
                 synchronize("Publish", request);
             }
         });
-        root->addWidget(tabs, 1);
+        roadmapTree_ = new QTreeWidget;
+        roadmapTree_->setObjectName("roadmapTree");
+        roadmapTree_->setHeaderLabel(copy_("Roadmap", "Cây lộ trình"));
+        roadmapTree_->setMinimumWidth(170);
+        auto *workspace = new QSplitter(Qt::Horizontal);
+        workspace->setChildrenCollapsible(false);
+        workspace->addWidget(roadmapTree_);
+        workspace->addWidget(tabs);
+        workspace->setSizes({220, 780});
+        workspace->setStretchFactor(1, 1);
+        root->addWidget(workspace, 1);
         tabs_ = tabs;
+        connect(roadmapTree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+            if (item) catalog_->setCurrentIndex(catalog_->findData(item->data(0, Qt::UserRole)));
+        });
+        connect(roadmapTree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
+            if (item && !busy_) focusRecord(item->data(0, Qt::UserRole).toString());
+        });
+        connect(catalog_, &QComboBox::currentIndexChanged, this, [this] {
+            const auto id = catalog_->currentData().toString();
+            if (auto *node = treeNodes_.value(id); node && node != roadmapTree_->currentItem())
+                roadmapTree_->setCurrentItem(node);
+        });
 
         auto *footer = new QHBoxLayout;
         footer->addStretch();
@@ -360,8 +543,8 @@ public:
             connect(field, &QLineEdit::textEdited, this, edited);
         for (auto *field : {kind_, state_})
             connect(field, &QComboBox::currentIndexChanged, this, edited);
-        for (auto *field : {advanced_, description_})
-            connect(field, &QPlainTextEdit::textChanged, this, edited);
+        connect(description_, &QPlainTextEdit::textChanged, this, edited);
+        scopeEditor_->changed = edited;
         showRecord({});
         call("List", {});
     }
@@ -391,6 +574,34 @@ private:
                     QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
     }
 
+    void rebuildRoadmap() {
+        const QSignalBlocker lock(roadmapTree_);
+        roadmapTree_->clear();
+        treeNodes_.clear();
+        auto records = planningRecords_.values();
+        std::sort(records.begin(), records.end(), [](const auto &a, const auto &b) {
+            const int left = a.value("order").toInt();
+            const int right = b.value("order").toInt();
+            return left != right ? left < right : a.value("id").toString() < b.value("id").toString();
+        });
+        for (const auto &record : records) {
+            const auto id = record.value("id").toString();
+            auto *node = new QTreeWidgetItem(QStringList{record.value("title").toString(id)});
+            node->setData(0, Qt::UserRole, id);
+            node->setToolTip(0, id + " · " + record.value("kind").toString() + " · " + record.value("status").toString());
+            treeNodes_.insert(id, node);
+        }
+        for (const auto &record : records) {
+            const auto id = record.value("id").toString();
+            auto *node = treeNodes_.value(id);
+            auto *parent = treeNodes_.value(record.value("parentId").toString());
+            if (parent && node != parent) parent->addChild(node);
+            else roadmapTree_->addTopLevelItem(node);
+        }
+        roadmapTree_->expandToDepth(1);
+        roadmapTree_->setCurrentItem(treeNodes_.value(catalog_->currentData().toString()));
+    }
+
     void showRecord(QJsonObject record) {
         updating_ = true;
         id_->setText(record.take("id").toString());
@@ -403,23 +614,14 @@ private:
         order_->setText(order.isDouble() ? QString::number(order.toInt()) : QString{});
         state_->setCurrentIndex(qMax(0, state_->findData(record.take("status").toString())));
         description_->setPlainText(record.take("description").toString());
-        if (record.isEmpty())
-            record.insert("scope", "organization");
-        advanced_->setPlainText(pretty(record));
+        scopeEditor_->load(record);
         history_->clear();
         updating_ = false;
         dirty_ = false;
     }
 
     void saveRecord() {
-        QJsonParseError error;
-        const auto document = QJsonDocument::fromJson(advanced_->toPlainText().toUtf8(), &error);
-        if (error.error != QJsonParseError::NoError || !document.isObject()) {
-            status_->setText(copy_("Scope & criteria must contain one valid JSON object.",
-                                   "Phạm vi và tiêu chí phải chứa một đối tượng JSON hợp lệ."));
-            return;
-        }
-        auto record = document.object();
+        auto record = scopeEditor_->value();
         record.insert("id", id_->text().trimmed());
         record.insert("title", title_->text().trimmed());
         record.insert("kind", kind_->currentData().toString());
@@ -520,6 +722,7 @@ private:
         tabs_->widget(0)->setEnabled(!busy_);
         tabs_->widget(1)->setEnabled(!busy_);
         catalog_->setEnabled(!busy_);
+        roadmapTree_->setEnabled(!busy_);
         open_->setEnabled(!busy_ && catalog_->count() > 0);
         add_->setEnabled(!busy_);
         reload_->setEnabled(!busy_);
@@ -544,13 +747,16 @@ private:
                 if (action == "List") {
                     const auto selected = catalog_->currentData().toString();
                     catalog_->clear();
+                    planningRecords_.clear();
                     for (const auto &item : result.value("records").toArray()) {
                         const auto record = item.toObject();
                         const auto id = record.value("id").toString();
+                        planningRecords_.insert(id, record);
                         catalog_->addItem(id + "  ·  " + record.value("title").toString(), id);
                     }
                     if (catalog_->count())
                         catalog_->setCurrentIndex(qMax(0, catalog_->findData(selected)));
+                    rebuildRoadmap();
                     if (!catalog_->count())
                         status_->setText(copy_("No planning records. Select New to create one.",
                                                "Chưa có hồ sơ kế hoạch. Chọn Thêm để tạo hồ sơ."));
@@ -565,6 +771,8 @@ private:
                         else
                             catalog_->addItem(id + "  ·  " + title_->text(), id);
                         catalog_->setCurrentIndex(catalog_->findData(id));
+                        planningRecords_.insert(id, result.value("record").toObject());
+                        rebuildRoadmap();
                         status_->setText(copy_("Saved · %1", "Đã lưu · %1").arg(basis_));
                     }
                 }
@@ -591,7 +799,10 @@ private:
     QLineEdit *parent_ = nullptr;
     QLineEdit *order_ = nullptr;
     QPlainTextEdit *description_ = nullptr;
-    QPlainTextEdit *advanced_ = nullptr;
+    PlanScopeEditor *scopeEditor_ = nullptr;
+    QTreeWidget *roadmapTree_ = nullptr;
+    QHash<QString, QJsonObject> planningRecords_;
+    QHash<QString, QTreeWidgetItem *> treeNodes_;
     QPlainTextEdit *history_ = nullptr;
     QLabel *status_ = nullptr;
     QPushButton *open_ = nullptr;
@@ -618,21 +829,56 @@ public:
     {
         setObjectName(benchmark ? "benchmarkWorkspace" : "testingWorkspace");
         auto *root = new QVBoxLayout(this);
-        auto *configuration = new QVBoxLayout(card(root));
-        configuration->addWidget(caption(benchmark ? copy_("Software workload", "Khối lượng đo phần mềm")
-                                                  : copy_("Software checks", "Các kiểm tra phần mềm"), "panelTitle"));
-        auto *form = new QFormLayout;
+        auto *configurationPanel = new QFrame;
+        configurationPanel->setObjectName("panel");
+        auto *configuration = new QVBoxLayout(configurationPanel);
+        configuration->addWidget(caption(benchmark ? copy_("Measurement setup", "Thiết lập đo")
+                                                  : copy_("Checks for this repository", "Phép kiểm cho kho mã này"), "panelTitle"));
+        context_ = caption({});
+        context_->setObjectName("verificationContext");
+        configuration->addWidget(context_);
+        auto *configure = new QToolButton;
+        configure->setObjectName("verificationConfiguration");
+        configure->setCheckable(true);
+        configure->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        configure->setText(copy_("Configuration details", "Chi tiết cấu hình"));
+        setDashboardDisclosureIcon(configure, false);
+        configuration->addWidget(configure, 0, Qt::AlignLeft);
+        auto *detailsPanel = new QWidget;
+        auto *form = new QFormLayout(detailsPanel);
+        form->setContentsMargins(0, 0, 0, 0);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        configuration->addWidget(detailsPanel);
+        detailsPanel->hide();
+        connect(configure, &QToolButton::toggled, this, [configure, detailsPanel](bool expanded) {
+            detailsPanel->setVisible(expanded);
+            setDashboardDisclosureIcon(configure, expanded);
+        });
         repository_ = new QLineEdit(source_.repository);
         repository_->setObjectName("verificationRepository");
         revision_ = new QLineEdit(source_.revision);
         revision_->setObjectName("verificationRevision");
-        engine_ = new QLineEdit(preferences_.value("verificationRustc").toString());
+        const auto savedCompiler = preferences_.value("verificationRustc").toString();
+        const bool hasRegistryBinding = !preferences_.value("workspace/tools/rustc").toString().isEmpty();
+        engine_ = new QLineEdit(hasRegistryBinding || savedCompiler.isEmpty()
+            ? dashboardRegistryExecutable(preferences_, "rustc") : savedCompiler);
         engine_->setObjectName("verificationEngine");
         engine_->setPlaceholderText(copy_("Absolute path to rustc", "Đường dẫn tuyệt đối đến rustc"));
         addPicker(form, copy_("Checkout", "Kho mã"), repository_, "verificationBrowseRepository", true);
         form->addRow(copy_("Exact commit", "Commit đã ghim"), revision_);
         addPicker(form, copy_("Reviewed Rust compiler", "Trình biên dịch Rust đã đối chiếu"), engine_, "verificationBrowseEngine", false);
+        auto *registry = new QPushButton(copy_("Use compiler from Tool Registry", "Dùng trình biên dịch từ danh mục công cụ"));
+        registry->setObjectName("verificationUseRegistry");
+        form->addRow(registry);
+        connect(registry, &QPushButton::clicked, this, [this] {
+            const auto tool = dashboardRegistryExecutable(preferences_, "rustc");
+            if (!tool.isEmpty()) engine_->setText(tool);
+            else {
+                status_->setText(copy_("Tool Registry has no valid Rust compiler binding.",
+                                       "Danh mục công cụ chưa có liên kết trình biên dịch Rust hợp lệ."));
+                showRecovery("Registry");
+            }
+        });
         productProfile_ = new QLineEdit(preferences_.value("verificationProductProfile").toString());
         productProfile_->setObjectName("verificationProductProfile");
         productProfile_->setPlaceholderText(copy_("Optional reviewed product JSON", "Hồ sơ JSON sản phẩm đã duyệt, tùy chọn"));
@@ -640,11 +886,14 @@ public:
         capabilities_ = new QComboBox;
         capabilities_->setObjectName("verificationCapability");
         capabilities_->setPlaceholderText(copy_("Discover available commands first", "Dò các lệnh khả dụng trước"));
-        form->addRow(benchmark ? copy_("Workload", "Khối lượng đo") : copy_("Check", "Kiểm tra"), capabilities_);
-        configuration->addLayout(form);
+        auto *workload = new QFormLayout;
+        workload->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        workload->addRow(benchmark ? copy_("Workload", "Tác vụ đo") : copy_("Check", "Phép kiểm"), capabilities_);
+        configuration->addLayout(workload);
 
         auto *commands = new QHBoxLayout;
-        discover_ = button(commands, copy_("Discover", "Dò công cụ"), "verificationDiscover");
+        discover_ = button(commands, benchmark ? copy_("Find benchmarks", "Tìm benchmark")
+                                              : copy_("Find checks", "Tìm phép kiểm"), "verificationDiscover");
         preview_ = button(commands, copy_("Preview", "Xem trước"), "verificationPreview");
         run_ = button(commands, copy_("Run approved command", "Chạy lệnh đã duyệt"), "verificationRun", true);
         cancel_ = button(commands, copy_("Cancel run", "Hủy lượt chạy"), "verificationCancel");
@@ -653,6 +902,13 @@ public:
         status_ = caption({});
         status_->setObjectName("verificationStatus");
         configuration->addWidget(status_);
+        recovery_ = new QPushButton;
+        recovery_->setObjectName("verificationRecovery");
+        recovery_->hide();
+        configuration->addWidget(recovery_, 0, Qt::AlignLeft);
+        connect(recovery_, &QPushButton::clicked, this, [this] {
+            if (recoveryRequested) recoveryRequested(recoveryRoute_);
+        });
         summary_ = caption({});
         summary_->setObjectName("verificationSummary");
         summary_->hide();
@@ -668,7 +924,8 @@ public:
         output_->setPlaceholderText(copy_("Discover capabilities, then select a command to preview its exact inputs.",
                                          "Dò khả năng thực thi, rồi chọn lệnh để xem trước đầu vào."));
         resultsLayout->addWidget(output_, 1);
-        tabs->addTab(results, copy_("Commands and results", "Lệnh và kết quả"));
+        tabs->addTab(results, benchmark ? copy_("Measurements", "Kết quả đo")
+                                       : copy_("Execution and diagnostics", "Thực thi và chẩn đoán"));
         auto *history = new QWidget;
         auto *historyLayout = new QVBoxLayout(history);
         historySearch_ = new QLineEdit;
@@ -713,8 +970,21 @@ public:
         historyLayout->addLayout(historySamples_);
         historyOutput_ = textArea(true, "verificationHistoryOutput");
         historyLayout->addWidget(historyOutput_, 1);
-        tabs->addTab(history, copy_("History and reports", "Lịch sử và báo cáo"));
-        root->addWidget(tabs, 1);
+        tabs->addTab(history, benchmark ? copy_("Compare saved runs", "So sánh các lượt đo")
+                                       : copy_("Test reports", "Báo cáo kiểm thử"));
+        if (benchmark_) {
+            benchmarkSplit_ = new QSplitter(Qt::Horizontal);
+            benchmarkSplit_->setObjectName("benchmarkWorkspaceSplit");
+            benchmarkSplit_->setChildrenCollapsible(false);
+            benchmarkSplit_->addWidget(configurationPanel);
+            benchmarkSplit_->addWidget(tabs);
+            benchmarkSplit_->setSizes({400, 700});
+            benchmarkSplit_->setStretchFactor(1, 1);
+            root->addWidget(benchmarkSplit_, 1);
+        } else {
+            root->addWidget(configurationPanel);
+            root->addWidget(tabs, 1);
+        }
         connect(discover_, &QPushButton::clicked, this, [this] { discover(); });
         connect(preview_, &QPushButton::clicked, this, [this] { preview(); });
         connect(run_, &QPushButton::clicked, this, [this] { run(); });
@@ -754,7 +1024,34 @@ public:
         productProfile_->setText(profile);
     }
 
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        VerificationWorkspace::resizeEvent(event);
+        if (benchmarkSplit_) {
+            const auto orientation = width() >= 880 ? Qt::Horizontal : Qt::Vertical;
+            if (benchmarkSplit_->orientation() != orientation) benchmarkSplit_->setOrientation(orientation);
+        }
+    }
+
 private:
+    void showRecovery(const QString &route)
+    {
+        recoveryRoute_ = route;
+        recovery_->setVisible(!route.isEmpty());
+        if (route == "Repositories") recovery_->setText(copy_("Review repository and revision", "Xem lại kho mã và revision"));
+        else if (route == "Registry") recovery_->setText(copy_("Open Tool Registry", "Mở danh mục công cụ"));
+        else recovery_->setText(copy_("Review workload profile", "Xem lại hồ sơ tác vụ"));
+    }
+
+    QString recoveryRoute() const
+    {
+        if (target().repository.isEmpty() || !QRegularExpression("\\A[a-f0-9]{40}\\z").match(target().revision).hasMatch())
+            return "Repositories";
+        return productProfile_->text().trimmed().isEmpty() && !QFileInfo(engine_->text().trimmed()).isExecutable()
+            ? "Registry" : "Profile";
+    }
+
     void addPicker(QFormLayout *form, const QString &title, QLineEdit *field, const char *name, bool folder) {
         auto *row = new QHBoxLayout;
         row->addWidget(field, 1);
@@ -786,7 +1083,7 @@ private:
         const bool editable = idle && !historyBusy_;
         for (auto *field : {repository_, revision_, engine_, productProfile_})
             field->setEnabled(editable);
-        for (const auto &name : {"verificationBrowseRepository", "verificationBrowseEngine", "verificationBrowseProfile"})
+        for (const auto &name : {"verificationBrowseRepository", "verificationBrowseEngine", "verificationBrowseProfile", "verificationUseRegistry"})
             findChild<QPushButton *>(name)->setEnabled(editable);
         discover_->setEnabled(idle);
         capabilities_->setEnabled(idle && capabilities_->count() > 0);
@@ -847,6 +1144,17 @@ private:
     }
 
     void invalidate() {
+        const auto repo = QFileInfo(repository_->text()).fileName();
+        const auto profile = QFileInfo(productProfile_->text()).fileName();
+        const auto revision = revision_->text().trimmed();
+        QStringList context{repo.isEmpty() ? copy_("Select a repository", "Chọn kho mã") : repo};
+        if (!revision.isEmpty()) context << revision.left(12);
+        if (!profile.isEmpty()) context << profile;
+        else if (!engine_->text().isEmpty()) context << copy_("Rust compiler available", "Có trình biên dịch Rust");
+        else context << copy_("Compiler or reviewed profile required", "Cần trình biên dịch hoặc hồ sơ đã rà soát");
+        context_->setText(context.join("  ·  "));
+        context_->setToolTip(QStringList{repository_->text(), revision, engine_->text(), productProfile_->text()}.join(QChar(10)));
+        showRecovery({});
         showMeasurement(samples_, {});
         fingerprint_.clear();
         summary_->hide();
@@ -866,6 +1174,7 @@ private:
             capabilities_->clear();
             const auto result = response.value("result").toObject();
             QStringList choices;
+            QString firstBlocker;
             for (const auto &item : result.value("capabilities").toArray()) {
                 const auto capability = item.toObject();
                 const auto id = capability.value("id").toString();
@@ -877,14 +1186,20 @@ private:
                 if (!supportedKind) continue;
                 choices.append(title + "  ·  " + capability.value("availability").toVariant().toString());
                 const auto reason = capability.value("reason").toString();
-                if (!reason.isEmpty())
+                if (!reason.isEmpty()) {
                     choices.append(reason);
+                    if (firstBlocker.isEmpty() && capability.value("availability") == "BLOCKED")
+                        firstBlocker = reason;
+                }
             }
             if (capabilities_->count()) capabilities_->setCurrentIndex(0);
             status_->setText(error.isEmpty() && response.value("status") == "PASS"
                 ? copy_("%1 runnable workloads found", "Tìm thấy %1 tác vụ có thể chạy").arg(capabilities_->count())
                 : responseMessage(response, error));
+            if (!capabilities_->count() && !firstBlocker.isEmpty())
+                status_->setText(firstBlocker);
             output_->setPlainText(choices.join('\n'));
+            showRecovery(capabilities_->count() ? QString{} : recoveryRoute());
             controls();
         });
     }
@@ -898,6 +1213,7 @@ private:
             busy_ = false;
             const auto result = response.value("result").toObject();
             const bool ready = error.isEmpty() && response.value("status") == "PASS";
+            showRecovery(ready ? QString{} : recoveryRoute());
             if (ready)
                 fingerprint_ = result.value("fingerprint").toString();
             status_->setText(!fingerprint_.isEmpty() ? copy_("Command preview ready", "Đã có bản xem trước lệnh")
@@ -934,6 +1250,7 @@ private:
             cancelPending_ = false;
             fingerprint_.clear();
             status_->setText(responseMessage(response, error));
+            showRecovery(response.value("status") == "BLOCKED" ? recoveryRoute() : QString{});
             const auto result = response.value("result").toObject();
             const auto benchmark = result.value("benchmark").toObject();
             showMeasurement(samples_, benchmark);
@@ -1130,6 +1447,10 @@ private:
     QPlainTextEdit *output_ = nullptr;
     QPlainTextEdit *historyOutput_ = nullptr;
     QLabel *historyStatus_ = nullptr;
+    QLabel *context_ = nullptr;
+    QSplitter *benchmarkSplit_ = nullptr;
+    QPushButton *recovery_ = nullptr;
+    QString recoveryRoute_;
     QTabWidget *tabs_ = nullptr;
     QLabel *summary_ = nullptr;
     QVBoxLayout *samples_ = nullptr;

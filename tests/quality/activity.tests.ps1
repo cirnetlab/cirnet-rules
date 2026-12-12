@@ -119,13 +119,31 @@ try {
     if ($second.runs.Count -ne 2 -or $second.runs[0].runId -cne $failed.runId -or $null -ne $second.nextOffset) {
         throw 'Second page did not return older runs.'
     }
+    if ($page.summary.active -ne 1 -or $page.summary.testsPassed -ne 1 -or $page.summary.testsDecided -ne 2 -or
+        $page.summary.testsPassed -ne $second.summary.testsPassed -or $page.summary.active -ne $second.summary.active) {
+        throw 'Activity KPI depends on the visible page.'
+    }
     $filtered = (Activity @{ from = '2025-01-02'; to = '2025-01-02'; status = 'FAIL'; search = 'new-' }).result
-    if ($filtered.runs.Count -ne 1 -or $filtered.runs[0].runId -cne $failed.runId) { throw 'Date, status or search filter misclassified an observed result.' }
+    if ($filtered.runs.Count -ne 1 -or $filtered.runs[0].runId -cne $failed.runId -or
+        $filtered.summary.testsDecided -ne 1 -or $filtered.summary.testsPassed -ne 0 -or $filtered.summary.active -ne 0) { throw 'Date, status or search filter misclassified an observed result.' }
     $completed = (Activity @{ state = 'completed' }).result
     if ($completed.runs.Count -ne 2) { throw 'Completed filter misclassified an active or interrupted record.' }
     if ((Activity @{ limit = 0 } 2).status -cne 'BLOCKED' -or
         (Activity @{ from = '2025-02-01'; to = '2025-01-01' } 2).status -cne 'BLOCKED') {
         throw 'Invalid activity query was accepted.'
+    }
+    foreach ($index in 1..3) {
+        $run = New-ActivityRecord "benchmark-$index" "2025-01-0${index}T00:00:00Z"
+        $run.kind = 'software-benchmark'
+        $run.benchmark = @{ measurementStatus = 'MEASURED'; medianMs = 100 - $index
+            compatibilityKey = if ($index -eq 3) { 'unrelated' } else { 'shared' } }
+        $run | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $storage "$($run.runId)/report.json")
+    }
+    $measurements = (Activity @{ kind = 'software-benchmark'; limit = 1 }).result
+    $pair = $measurements.summary.benchmarkPair
+    if ($measurements.runs[0].checkId -cne 'benchmark-3' -or $pair.Count -ne 2 -or
+        $pair[0].workload -cne 'benchmark-2' -or $pair[1].workload -cne 'benchmark-1') {
+        throw 'Benchmark comparison did not span pages or included an incompatible baseline.'
     }
     'PASS: Activity isolates approved repositories and reports bounded, date-filtered live and historical runs.'
 }

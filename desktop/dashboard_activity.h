@@ -51,6 +51,7 @@ private:
     bool stale_ = false, drawing_ = false, inspectFocusedRun_ = false;
     QString exactRun_, displayedRun_;
     QJsonArray runs_;
+    QJsonObject aggregate_;
     QLabel *state_, *summary_, *plans_ = nullptr, *benchmarkTrend_ = nullptr;
     QLabel *emptyTitle_ = nullptr;
     QLabel *emptyHelp_ = nullptr;

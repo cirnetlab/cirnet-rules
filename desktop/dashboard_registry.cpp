@@ -956,6 +956,8 @@ struct ToolDefinition {
 };
 
 constexpr ToolDefinition definitions[] = {
+    {"rustc", "Rust compiler", "rustc", "", "Direct Rust compiler for independent verification",
+     "Trình biên dịch Rust trực tiếp cho kiểm chứng độc lập", ""},
     {"cargo", "Cargo", "cargo", "cargo-test", "Direct toolchain, Cargo.lock and local offline registry",
      "Toolchain trực tiếp, Cargo.lock và registry ngoại tuyến cục bộ", ""},
     {"clippy", "Clippy", "cargo-clippy", "clippy", "Direct toolchain, Cargo.lock and local offline registry",
@@ -1004,6 +1006,16 @@ QString directRustTool(const QString &program)
     return {};
 }
 
+QString detectRegistryTool(const ToolDefinition &tool)
+{
+    const auto program = QString::fromLatin1(tool.program);
+    if (program == "cargo" || program == "cargo-clippy" || program == "rustc") {
+        const auto direct = directRustTool(program);
+        if (!direct.isEmpty()) return direct;
+    }
+    return installed(program);
+}
+
 QString packageTool(const QString &id)
 {
     if (id == "playwright")
@@ -1039,6 +1051,12 @@ QStringList selectorSuggestions(const QString &root, const QString &adapter)
         }
         return names;
     }
+    const auto package = packageTool(adapter);
+    const auto manifest = readObject(directory.filePath("package.json"), 256 * 1024);
+    if (package.isEmpty() || (!manifest.value("dependencies").toObject().contains(package) &&
+                              !manifest.value("devDependencies").toObject().contains(package) &&
+                              !QFileInfo::exists(directory.filePath("node_modules/" + package + "/package.json"))))
+        return {};
     QStringList names;
     for (const auto *name : {"tests", "test", "e2e", "src", "app"}) {
         if (QFileInfo(directory.filePath(name)).isDir())
@@ -1074,6 +1092,16 @@ QString profileStorage(const DashboardConnection &connection)
 }
 
 } // namespace
+
+QString dashboardRegistryExecutable(const QSettings &settings, const QString &toolId)
+{
+    for (const auto &tool : definitions) {
+        if (toolId != tool.id) continue;
+        const auto path = settings.value("workspace/tools/" + toolId).toString();
+        return path.isEmpty() ? detectRegistryTool(tool) : localExecutable(path);
+    }
+    return {};
+}
 
 struct ToolsWorkspace::State : QObject {
     State(ToolsWorkspace *parent, const DashboardConnection &workbench, QSettings &preferences, bool vi)
@@ -1116,6 +1144,14 @@ struct ToolsWorkspace::State : QObject {
         editorLayout->addWidget(binding);
         profileStatus = note("productProfileStatus");
         editorLayout->addWidget(profileStatus);
+        auto *recommendations = new QHBoxLayout;
+        suggestions = new QComboBox;
+        suggestions->setObjectName("repositoryWorkloadSuggestions");
+        suggestions->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        suggestions->setMinimumContentsLength(18);
+        recommendations->addWidget(suggestions, 1);
+        applySuggestion = action(recommendations, "useRepositoryWorkload");
+        editorLayout->addLayout(recommendations);
         auto *split = new QSplitter(Qt::Horizontal);
         split->setObjectName("profileEditorSplit");
         split->setChildrenCollapsible(false);
@@ -1185,6 +1221,10 @@ struct ToolsWorkspace::State : QObject {
                 fillSuggestions(true);
         });
         connect(checkList, &QComboBox::currentIndexChanged, this, [this] { editCheck(); });
+        connect(suggestions, &QComboBox::currentIndexChanged, this, [this](int index) {
+            applySuggestion->setEnabled(index >= 0);
+        });
+        connect(applySuggestion, &QPushButton::clicked, this, [this] { useSuggestedWorkload(); });
         for (auto *field : {id, selector->lineEdit(), executable, guide, dependencies, browsers})
             connect(field, &QLineEdit::textEdited, this, [this] { markFormEdited(); });
         connect(adapter, &QComboBox::activated, this, [this] { markFormEdited(); });
@@ -1275,21 +1315,9 @@ struct ToolsWorkspace::State : QObject {
         return settings.value("workspace/tools/" + QString::fromLatin1(tool.id)).toString();
     }
 
-    QString detected(const ToolDefinition &tool) const
-    {
-        const QString program = QString::fromLatin1(tool.program);
-        if (program == "cargo" || program == "cargo-clippy") {
-            const QString direct = directRustTool(program);
-            if (!direct.isEmpty())
-                return direct;
-        }
-        return installed(program);
-    }
-
     QString effective(const ToolDefinition &tool) const
     {
-        const QString path = configuredPath(tool);
-        return path.isEmpty() ? detected(tool) : localExecutable(path);
+        return dashboardRegistryExecutable(settings, QString::fromLatin1(tool.id));
     }
 
     int toolRow() const
@@ -1351,7 +1379,7 @@ struct ToolsWorkspace::State : QObject {
             const QString id = QString::fromLatin1(tool.id);
             const QString path = effective(tool);
             const bool hasBinding = !configuredPath(tool).isEmpty();
-            const bool available = !path.isEmpty() || (hasBinding && !detected(tool).isEmpty());
+            const bool available = !path.isEmpty() || (hasBinding && !detectRegistryTool(tool).isEmpty());
             const QString package = packageTool(id);
             const bool packageInstalled = package.isEmpty() || (!selected.path.isEmpty() &&
                 QFileInfo(QDir(selected.path).filePath("node_modules/" + package + "/package.json")).isFile());
@@ -1414,7 +1442,7 @@ struct ToolsWorkspace::State : QObject {
         const auto &tool = definitions[row];
         QString path;
         if (restore) {
-            path = detected(tool);
+            path = detectRegistryTool(tool);
         } else {
             path = localExecutable(QFileDialog::getOpenFileName(page, txt("Select the installed tool", "Chọn công cụ đã cài"), effective(tool)));
             if (path.isEmpty())
@@ -1512,8 +1540,45 @@ struct ToolsWorkspace::State : QObject {
         browsers->parentWidget()->setVisible(key == "playwright");
     }
 
+    void useSuggestedWorkload()
+    {
+        const auto entry = suggestions->currentData().toStringList();
+        if (entry.size() != 2) return;
+        checkList->setCurrentIndex(0);
+        editCheck();
+        adapter->setCurrentIndex(adapter->findData(entry.first()));
+        fillSuggestions(true);
+        selector->setCurrentText(entry.last());
+        auto checkId = entry.join('-');
+        checkId.replace(QRegularExpression("[^a-zA-Z0-9_.:-]"), "-");
+        id->setText(checkId.left(80));
+        markFormEdited();
+        profileStatus->setText(executable->text().isEmpty()
+            ? txt("The suggested workload needs an executable from Tool Registry. Configure its adapter tool, then reload the suggestion.",
+                  "Tác vụ đề xuất cần tệp thực thi từ danh mục công cụ. Cấu hình công cụ cho adapter rồi nạp lại gợi ý.")
+            : txt("Review the draft and store the check. Validate and preview it against the pinned commit before saving.",
+                  "Rà soát bản nháp và lưu phép kiểm. Xác minh và xem trước theo commit đã ghim trước khi lưu hồ sơ."));
+    }
+
+    void refreshWorkloads()
+    {
+        suggestions->clear();
+        if (exactRevision(selected.revision)) {
+            for (const auto &tool : definitions) {
+                const auto key = QString::fromLatin1(tool.adapter);
+                for (const auto &workload : selectorSuggestions(selected.path, key))
+                    suggestions->addItem(QString::fromLatin1(tool.name) + " · " + workload, QStringList{key, workload});
+            }
+        }
+        suggestions->setPlaceholderText(txt("Choose a repository workload", "Chọn tác vụ phát hiện từ kho mã"));
+        suggestions->setCurrentIndex(suggestions->count() ? 0 : -1);
+        suggestions->setEnabled(suggestions->count() > 0);
+        applySuggestion->setEnabled(suggestions->currentIndex() >= 0);
+    }
+
     void refreshBinding()
     {
+        refreshWorkloads();
         binding->setText(exactRevision(selected.revision)
             ? QDir::toNativeSeparators(selected.path) + "  •  " + selected.revision
             : txt("Select a validated repository and exact revision in Repositories.",
@@ -1812,6 +1877,7 @@ struct ToolsWorkspace::State : QObject {
         load->setText(txt("Open…", "Mở…"));
         validate->setText(txt("Validate", "Xác minh"));
         preview->setText(txt("Preview command", "Xem trước lệnh"));
+        applySuggestion->setText(txt("Use suggestion", "Dùng gợi ý"));
         save->setText(txt("Save reviewed profile", "Lưu hồ sơ đã rà soát"));
         toolModel->setHeaders({txt("Tool", "Công cụ"), txt("Installed", "Đã cài"), txt("Configuration", "Cấu hình"),
                                 txt("Workload readiness", "Khả năng chạy"), txt("Execution evidence", "Bằng chứng thực thi"),
@@ -1858,6 +1924,8 @@ struct ToolsWorkspace::State : QObject {
     QPlainTextEdit *previewText = nullptr;
     QLabel *binding = nullptr;
     QLabel *profileStatus = nullptr;
+    QComboBox *suggestions = nullptr;
+    QPushButton *applySuggestion = nullptr;
     QLabel *listLabel = nullptr;
     QLabel *adapterLabel = nullptr;
     QLabel *selectorLabel = nullptr;
@@ -1901,4 +1969,5 @@ ToolsWorkspace::ToolsWorkspace(const DashboardConnection &connection, QSettings 
 ToolsWorkspace::~ToolsWorkspace() = default;
 
 void ToolsWorkspace::setRepository(const WorkspaceRepository &repository) { state_->setRepository(repository); }
+void ToolsWorkspace::showProfiles() { state_->tabs->setCurrentIndex(1); }
 void ToolsWorkspace::retranslate(bool vietnamese) { state_->applyLanguage(vietnamese); }
