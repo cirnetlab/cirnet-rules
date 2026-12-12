@@ -29,6 +29,10 @@
 #include <QSettings>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTableView>
 #include <QTabWidget>
@@ -873,7 +877,41 @@ void DashboardTest::operationalControls()
     QCOMPARE(QDir::fromNativeSeparators(tools->findChild<QLineEdit *>("productProfileExecutable")->text()),
              QDir::fromNativeSeparators(connection_.shell));
     nav->setCurrentRow(7);
-    QVERIFY(window.findChild<QSplitter *>("benchmarkWorkspaceSplit")->isVisible());
+    auto *split = window.findChild<QSplitter *>("benchmarkWorkspaceSplit");
+    QVERIFY(split && split->isVisible());
+    auto *benchmarkHistory = split->findChild<QTabWidget *>();
+    benchmarkHistory->setCurrentIndex(1);
+    benchmarkHistory->findChild<QPushButton *>("verificationHistory")->click();
+    auto *candidate = benchmarkHistory->findChild<QComboBox *>("verificationHistoryRun");
+    const auto measured = QString(32, 'a');
+    QTRY_VERIFY(candidate->findData(measured) >= 0);
+    candidate->setCurrentIndex(candidate->findData(measured));
+    auto *trend = benchmarkHistory->findChild<QPushButton *>("verificationBenchmarkTrend");
+    QVERIFY(trend->isEnabled());
+    trend->click();
+    auto *trendDialog = window.findChild<QDialog *>("benchmarkHistoryTrend");
+    QVERIFY(trendDialog);
+    auto *trendTable = trendDialog->findChild<QTableWidget *>();
+    QCOMPARE(trendTable->rowCount(), 2);
+    QCOMPARE(trendTable->item(0, 2)->text(), "20");
+    QCOMPARE(trendTable->item(1, 2)->text(), "15");
+    trendDialog->findChild<QPushButton *>("benchmarkTrendClose")->click();
+    candidate->setCurrentIndex(candidate->findData(QString(32, 'c')));
+    QVERIFY(!trend->isEnabled());
+    candidate->setCurrentIndex(candidate->findData(measured));
+    benchmarkHistory->findChild<QPushButton *>("verificationInspect")->click();
+    QTRY_VERIFY(benchmarkHistory->findChild<QPushButton *>("benchmarkInspectSamples"));
+    benchmarkHistory->findChild<QPushButton *>("benchmarkInspectSamples")->click();
+    auto *samples = split->findChild<QTableWidget *>("benchmarkSamples");
+    auto *samplePage = split->findChild<QSpinBox *>("benchmarkSamplePage");
+    QVERIFY(samples && samplePage);
+    QCOMPARE(samples->rowCount(), 50);
+    QCOMPARE(samplePage->maximum(), 3);
+    samplePage->setValue(3);
+    QCOMPARE(samples->rowCount(), 3);
+    QCOMPARE(samples->item(2, 0)->text(), "103");
+    QCOMPARE(samples->item(2, 1)->text(), "25.75");
+    split->findChild<QPushButton *>("benchmarkSamplesClose")->click();
     nav->setCurrentRow(0);
     QVERIFY(!testing->isVisible());
     nav->setCurrentRow(6);
@@ -932,10 +970,27 @@ void DashboardTest::responsiveWhileBackendBusy()
     window.findChild<QPushButton *>("workspaceSearch")->click();
     auto *query = window.findChild<QLineEdit *>("workspaceSearchInput");
     QTest::keyClicks(query, "settings");
+    QElapsedTimer navigation;
+    navigation.start();
     QTest::keyClick(query, Qt::Key_Return);
     QCOMPARE(window.findChild<QLabel *>("heading")->text(), "Settings");
+    qInfo() << "Navigation to Settings with fixture run active (ms):" << navigation.elapsed();
+    QVERIFY(!profile->isEnabled());
+    auto *advanced = window.findChild<QToolButton *>("settingsAdvanced");
+    QVERIFY(advanced && advanced->isVisible());
+    advanced->click();
+    auto *typeSize = window.findChild<QComboBox *>("settingsCodeSize");
+    QVERIFY(typeSize && typeSize->isVisible());
+    typeSize->setCurrentIndex(typeSize->findData(13));
     QVERIFY(!profile->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(profile->isEnabled(), 6000);
+    nav->setCurrentRow(6);
+    testing->findChild<QTabWidget *>()->setCurrentIndex(0);
+    auto *report = testing->findChild<QTreeWidget *>("verificationResultTree");
+    QVERIFY(report && report->isVisible());
+    QCOMPARE(report->topLevelItemCount(), 3);
+    QCOMPARE(report->topLevelItem(0)->text(1), "Fixture diagnostic");
+    QCOMPARE(report->topLevelItem(1)->child(0)->text(1), "1 case passed");
 }
 
 void DashboardTest::shellAndMonitoring()
@@ -1010,6 +1065,33 @@ void DashboardTest::shellAndMonitoring()
         auto *detail = reports->findChild<QPlainTextEdit *>("activityDetail");
         QTRY_VERIFY(detail->toPlainText().contains(QString(32, 'd')));
         QVERIFY(runs->currentIndex().isValid());
+
+        window.findChild<QListWidget *>("navigation")->setCurrentRow(0);
+        auto *scope = activity->findChild<QComboBox *>("activityRepositoryFilter");
+        auto *search = activity->findChild<QLineEdit *>("activitySearch");
+        auto *tableOnHome = activity->findChild<QTableView *>("activityRuns");
+        QVERIFY(scope && search && tableOnHome);
+        scope->setCurrentIndex(scope->findData("*"));
+        search->setText("software-workload");
+        auto *refreshRuns = activity->findChild<QPushButton *>("activityRefresh");
+        QElapsedTimer refreshTime;
+        refreshTime.start();
+        refreshRuns->click();
+        QTRY_COMPARE(tableOnHome->model()->rowCount(), 3);
+        qInfo() << "Filtered Activity refresh with IPC fixture (ms):" << refreshTime.elapsed();
+        tableOnHome->selectRow(0);
+        tableOnHome->setFocus();
+        QTest::keyClick(tableOnHome, Qt::Key_Return);
+        QTRY_VERIFY(reports->isVisible());
+        auto *reportScope = reports->findChild<QComboBox *>("activityRepositoryFilter");
+        QCOMPARE(reportScope->currentData().toString(), connection_.repository);
+        QTRY_VERIFY(detail->toPlainText().contains(QString(32, 'c')));
+        auto *back = reports->findChild<QPushButton *>("activityReturnToDashboard");
+        QVERIFY(back && back->isVisible());
+        back->click();
+        QVERIFY(activity->isVisible());
+        QCOMPARE(scope->currentData().toString(), "*");
+        QCOMPARE(search->text(), "software-workload");
 
         window.activateWindow();
         window.findChild<QPushButton *>("workspaceSearch")->click();

@@ -1,9 +1,11 @@
 #include "dashboard_settings.h"
 
 #include <QCheckBox>
-#include <QColorDialog>
+#include <QDialog>
+#include <QLineEdit>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -102,14 +104,17 @@ void AppearanceTest::previewApplyAndReset()
     auto *detailSize = settings.findChild<QComboBox *>("settingsDetailSize");
     auto *density = settings.findChild<QComboBox *>("settingsDensity");
     auto *font = settings.findChild<QComboBox *>("settingsFont");
-    QVERIFY(textSize && detailSize && density && font);
+    auto *codeSize = settings.findChild<QComboBox *>("settingsCodeSize");
+    QVERIFY(textSize && detailSize && codeSize && density && font);
     textSize->setCurrentIndex(textSize->findData(14));
     detailSize->setCurrentIndex(detailSize->findData(18));
+    codeSize->setCurrentIndex(codeSize->findData(13));
     density->setCurrentIndex(density->findData(static_cast<int>(Density::Compact)));
     if (font->count() > 1)
         font->setCurrentIndex(1);
     QCOMPARE(preview.interfaceSize, 14);
     QCOMPARE(preview.detailSize, 18);
+    QCOMPARE(preview.codeSize, 13);
     QCOMPARE(preview.density, Density::Compact);
     QCOMPARE(preview.fontFamily, font->currentData().toString());
 
@@ -117,9 +122,15 @@ void AppearanceTest::previewApplyAndReset()
         auto *control = button(field);
         QVERIFY(control);
         control->click();
-        QPointer<QColorDialog> picker = settings.findChild<QColorDialog *>("settingsColorPicker");
+        QPointer<QDialog> picker = settings.findChild<QDialog *>("settingsColorPicker");
         QVERIFY(picker);
-        picker->setCurrentColor(color);
+        auto *hex = picker->findChild<QLineEdit *>("settingsColorHex");
+        QVERIFY(hex);
+        hex->setText(color.name());
+        QTRY_COMPARE(control->text(), color.name().toUpper());
+        const auto captures = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+        if (!captures.isEmpty() && accept && qstrcmp(field, "settingsAccentColor") == 0)
+            QVERIFY(picker->grab().save(QDir(captures).filePath("settings-color-popover.png")));
         auto *actions = picker->findChild<QDialogButtonBox *>();
         QVERIFY(actions);
         auto *action = actions->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel);

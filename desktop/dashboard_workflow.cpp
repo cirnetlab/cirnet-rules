@@ -26,6 +26,7 @@
 #include <QListWidget>
 #include <QMap>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
@@ -39,12 +40,15 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -960,6 +964,8 @@ public:
             comparison->addWidget(caption(copy_("Baseline run", "Lượt chạy cơ sở")));
             comparison->addWidget(compareBase_, 1);
             compare_ = button(comparison, copy_("Compare", "So sánh"), "verificationCompare");
+            trend_ = button(comparison, copy_("History trend", "Xu hướng lịch sử"), "verificationBenchmarkTrend");
+            connect(trend_, &QPushButton::clicked, this, [this] { showHistoryTrend(); });
             historyLayout->addLayout(comparison);
             connect(compare_, &QPushButton::clicked, this, [this] {
                 historyAction("Compare", {{"baselineRunId", compareBase_->currentData().toString()}});
@@ -1099,7 +1105,226 @@ private:
             compareBase_->setEnabled(!historyBusy_ && compareBase_->count() > 0);
             compare_->setEnabled(historyRun_->isEnabled() && compareBase_->isEnabled()
                                  && compareBase_->currentData() != historyRun_->currentData());
+            trend_->setEnabled(historyRun_->isEnabled() && compatibleHistory().size() > 1);
         }
+    }
+
+    QList<QJsonObject> compatibleHistory() const {
+        const auto selected = historyRun_->currentData().toString();
+        const auto chosen = std::find_if(history_.cbegin(), history_.cend(), [&selected](const auto &run) {
+            return run.value("runId") == selected;
+        });
+        if (chosen == history_.cend() || chosen->value("status") != "PASS") return {};
+        const auto reference = chosen->value("benchmark").toObject();
+        const auto key = reference.value("compatibilityKey").toString();
+        if (key.isEmpty() || reference.value("measurementStatus") != "MEASURED") return {};
+        QList<QJsonObject> series;
+        for (const auto &run : history_) {
+            const auto metric = run.value("benchmark").toObject();
+            if (run.value("status") == "PASS" && metric.value("compatibilityKey") == key
+                && metric.value("measurementStatus") == "MEASURED" && metric.value("medianMs").toDouble() > 0)
+                series.append(run);
+        }
+        std::sort(series.begin(), series.end(), [](const auto &left, const auto &right) {
+            const auto l = left.value("completedAt").toString();
+            const auto r = right.value("completedAt").toString();
+            return l == r ? left.value("runId").toString() < right.value("runId").toString() : l < r;
+        });
+        return series;
+    }
+
+    void showHistoryTrend() {
+        const auto history = compatibleHistory();
+        if (history.size() < 2) return;
+        auto *dialog = new QDialog(this);
+        dialog->setWindowTitle(copy_("Compatible benchmark history", "Lịch sử benchmark tương thích"));
+        dialog->setObjectName("benchmarkHistoryTrend");
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowModality(Qt::WindowModal);
+        auto *layout = new QVBoxLayout(dialog);
+        auto *legend = caption(copy_("p50 (solid) and p95 (dashed) · oldest to newest · ms",
+                                    "p50 (nét liền) và p95 (nét đứt) · cũ đến mới · ms"));
+        layout->addWidget(legend);
+        class Trend final : public QWidget {
+        public:
+            Trend(const QList<QJsonObject> &runs, QWidget *parent) : QWidget(parent), runs_(runs) {
+                setMinimumHeight(150);
+            }
+        protected:
+            void paintEvent(QPaintEvent *) override {
+                QPainter painter(this);
+                painter.setRenderHint(QPainter::Antialiasing);
+                const QRectF plot = QRectF(rect()).adjusted(14, 10, -14, -14);
+                double ceiling = 0;
+                for (const auto &run : runs_) {
+                    const auto metric = run.value("benchmark").toObject();
+                    ceiling = qMax(ceiling, qMax(metric.value("medianMs").toDouble(), metric.value("p95Ms").toDouble()));
+                }
+                painter.setPen(palette().color(QPalette::Mid));
+                painter.drawLine(plot.bottomLeft(), plot.bottomRight());
+                for (const auto *key : {"medianMs", "p95Ms"}) {
+                    QPen pen(palette().color(QPalette::Highlight), 2);
+                    if (qstrcmp(key, "p95Ms") == 0) pen.setStyle(Qt::DashLine);
+                    painter.setPen(pen);
+                    QPointF previous;
+                    bool connected = false;
+                    for (qsizetype index = 0; index < runs_.size(); ++index) {
+                        const auto value = runs_.at(index).value("benchmark").toObject().value(key);
+                        if (!value.isDouble() || value.toDouble() < 0) { connected = false; continue; }
+                        const QPointF point(plot.left() + index * plot.width() / (runs_.size() - 1),
+                                            plot.bottom() - value.toDouble() * plot.height() / ceiling);
+                        if (connected) painter.drawLine(previous, point);
+                        painter.drawEllipse(point, 3, 3);
+                        previous = point;
+                        connected = true;
+                    }
+                }
+            }
+        private:
+            QList<QJsonObject> runs_;
+        };
+        auto *trend = new Trend(history, dialog);
+        trend->setAccessibleName(legend->text());
+        layout->addWidget(trend);
+        auto *table = new QTableWidget(history.size(), 4, dialog);
+        table->setHorizontalHeaderLabels({copy_("Finished (UTC)", "Kết thúc (UTC)"), copy_("Run", "Lượt chạy"), "p50 (ms)", "p95 (ms)"});
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->verticalHeader()->hide();
+        for (int row = 0; row < history.size(); ++row) {
+            const auto run = history.at(row);
+            const auto id = run.value("runId").toString();
+            const auto metric = run.value("benchmark").toObject();
+            auto *runItem = new QTableWidgetItem(id.left(12));
+            runItem->setToolTip(id + "\n" + run.value("revision").toString());
+            table->setItem(row, 0, new QTableWidgetItem(run.value("completedAt").toString()));
+            table->setItem(row, 1, runItem);
+            table->setItem(row, 2, new QTableWidgetItem(QString::number(metric.value("medianMs").toDouble(), 'g', 8)));
+            const auto p95 = metric.value("p95Ms");
+            table->setItem(row, 3, new QTableWidgetItem(p95.isDouble() ? QString::number(p95.toDouble(), 'g', 8) : "—"));
+        }
+        layout->addWidget(table, 1);
+        auto *actions = new QHBoxLayout;
+        actions->addStretch();
+        auto *close = button(actions, copy_("Close", "Đóng"), "benchmarkTrendClose");
+        connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+        layout->addLayout(actions);
+        dialog->resize(640, 450);
+        dialog->show();
+    }
+
+    void showResult(QVBoxLayout *layout, const QJsonObject &result) {
+        showMeasurement(layout, result.value("benchmark").toObject());
+        if (benchmark_ || result.isEmpty()) return;
+        auto *details = new QTreeWidget;
+        details->setObjectName("verificationResultTree");
+        details->setHeaderLabels({copy_("Observation", "Quan sát"), copy_("Details", "Chi tiết")});
+        details->setWordWrap(true);
+        details->setMaximumHeight(154);
+        details->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        details->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        details->header()->setStretchLastSection(true);
+        const auto add = [details](const QString &title, const QString &value) {
+            if (value.isEmpty()) return;
+            auto *item = new QTreeWidgetItem(details, QStringList{title, value.left(220)});
+            item->setToolTip(1, value);
+        };
+        for (const auto &failure : result.value("failures").toArray())
+            add(copy_("Failed case", "Ca kiểm thử lỗi"), failure.isString() ? failure.toString() : pretty(failure.toObject()));
+        for (const auto &diagnostic : result.value("diagnostics").toArray()) {
+            const auto data = diagnostic.toObject();
+            add(copy_("Diagnostic", "Chẩn đoán"), data.value("message").toString(pretty(data)));
+        }
+        for (const auto &step : result.value("steps").toArray()) {
+            const auto data = step.toObject();
+            const auto id = data.value("id").toString();
+            if (id.isEmpty()) continue;
+            auto *item = new QTreeWidgetItem(details, QStringList{id, data.value("state").toString()});
+            for (const auto *stream : {"stdout", "stderr"}) {
+                const auto log = data.value(stream).toObject();
+                const auto path = log.value("path").toString();
+                const auto excerpt = log.value("excerpt").toString();
+                if (path.isEmpty() && excerpt.isEmpty()) continue;
+                auto *entry = new QTreeWidgetItem(item, QStringList{stream, excerpt.isEmpty() ? path : excerpt.left(220)});
+                entry->setToolTip(1, path + "\n" + log.value("sha256").toString() + "\n" + excerpt);
+            }
+        }
+        add(copy_("Evidence report", "Báo cáo bằng chứng"), result.value("reportPath").toString());
+        if (details->topLevelItemCount() > 0) layout->addWidget(details);
+        else delete details;
+    }
+
+    void inspectSamples(QWidget *owner, const QJsonArray &samples) {
+        auto *dialog = new QDialog(owner);
+        dialog->setObjectName("benchmarkSampleInspector");
+        dialog->setWindowTitle(copy_("Benchmark sample distribution", "Phân bố mẫu benchmark"));
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowModality(Qt::WindowModal);
+        auto *layout = new QVBoxLayout(dialog);
+        const auto span = std::minmax_element(samples.begin(), samples.end(), [](const auto &left, const auto &right) {
+            return left.toDouble() < right.toDouble();
+        });
+        const auto minimum = (*span.first).toDouble();
+        const auto maximum = (*span.second).toDouble();
+        const auto width = (maximum - minimum) / 8;
+        std::array<int, 8> bins{};
+        for (const auto &value : samples) {
+            const int bin = width > 0 ? qBound(0, int((value.toDouble() - minimum) / width), 7) : 0;
+            ++bins[bin];
+        }
+        const auto peak = *std::max_element(bins.cbegin(), bins.cend());
+        auto *distribution = new QGridLayout;
+        for (int bin = 0; bin < (width > 0 ? int(bins.size()) : 1); ++bin) {
+            const auto upper = bin == 7 ? maximum : minimum + (bin + 1) * width;
+            const auto lower = minimum + bin * width;
+            const auto interval = lower == upper ? QString::number(lower, 'g', 8)
+                : QString("[%1, %2%3").arg(lower, 0, 'g', 8).arg(upper, 0, 'g', 8)
+                    .arg(bin == 7 ? "]" : ")");
+            distribution->addWidget(caption(interval + " ms"), bin, 0);
+            auto *bar = new QProgressBar;
+            bar->setRange(0, peak);
+            bar->setValue(bins[bin]);
+            bar->setTextVisible(false);
+            bar->setAccessibleName(interval + " ms");
+            distribution->addWidget(bar, bin, 1);
+            distribution->addWidget(caption(QString::number(bins[bin])), bin, 2);
+        }
+        layout->addLayout(distribution);
+        auto *table = new QTableWidget(0, 2, dialog);
+        table->setObjectName("benchmarkSamples");
+        table->setHorizontalHeaderLabels({copy_("Sample", "Mẫu"), copy_("Duration (ms)", "Thời gian (ms)")});
+        table->horizontalHeader()->setStretchLastSection(true);
+        table->verticalHeader()->hide();
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        layout->addWidget(table, 1);
+        auto *navigation = new QHBoxLayout;
+        auto *page = new QSpinBox(dialog);
+        page->setObjectName("benchmarkSamplePage");
+        auto *pageLabel = caption(copy_("Page", "Trang"));
+        pageLabel->setBuddy(page);
+        constexpr int pageSize = 50;
+        page->setRange(1, int((samples.size() + pageSize - 1) / pageSize));
+        page->setSuffix(QString(" / %1").arg(page->maximum()));
+        navigation->addWidget(pageLabel);
+        navigation->addWidget(page);
+        navigation->addStretch();
+        auto *close = button(navigation, copy_("Close", "Đóng"), "benchmarkSamplesClose");
+        connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+        layout->addLayout(navigation);
+        const auto showPage = [samples, table](int selected) {
+            const qsizetype first = (selected - 1) * pageSize;
+            const int size = int(qMin<qsizetype>(pageSize, samples.size() - first));
+            table->clearContents();
+            table->setRowCount(size);
+            for (int row = 0; row < size; ++row) {
+                table->setItem(row, 0, new QTableWidgetItem(QString::number(first + row + 1)));
+                table->setItem(row, 1, new QTableWidgetItem(QString::number(samples.at(first + row).toDouble(), 'g', 12)));
+            }
+        };
+        connect(page, &QSpinBox::valueChanged, dialog, showPage);
+        showPage(1);
+        dialog->resize(540, 600);
+        dialog->show();
     }
 
     void showMeasurement(QVBoxLayout *layout, const QJsonObject &measurement) {
@@ -1107,39 +1332,44 @@ private:
             delete item->widget();
             delete item;
         }
-        QList<QPair<QString, double>> bars;
+        if (measurement.isEmpty()) return;
+
+        const Fields statistics{{"minMs", copy_("Minimum", "Nhỏ nhất")},
+                                {"meanMs", copy_("Mean", "Trung bình")},
+                                {"medianMs", "p50"},
+                                {"p95Ms", "p95"},
+                                {"maxMs", copy_("Maximum", "Lớn nhất")}};
+        QStringList values;
+        for (const auto &[key, title] : statistics) {
+            const auto value = measurement.value(key);
+            if (value.isDouble()) values << title + " " + QString::number(value.toDouble(), 'g', 8) + " ms";
+        }
+        const auto throughput = measurement.value("throughput").toDouble(-1);
+        const auto throughputUnit = measurement.value("throughputUnit").toString();
+        if (throughput >= 0 && !throughputUnit.isEmpty())
+            values << copy_("Throughput %1 %2", "Thông lượng %1 %2").arg(throughput).arg(throughputUnit);
+        if (!values.isEmpty()) layout->addWidget(caption(values.join("  ·  ")));
+        QStringList settings;
+        const auto addCount = [&](const char *key, const QString &title) {
+            const auto value = measurement.value(key);
+            if (value.isDouble()) settings << title.arg(value.toInt());
+        };
+        addCount("warmupCount", copy_("%1 warm-up runs", "%1 lượt khởi động"));
+        addCount("sampleCount", copy_("%1 measured samples", "%1 mẫu đã đo"));
+        if (!settings.isEmpty()) layout->addWidget(caption(settings.join("  ·  ")));
+
         const auto samples = measurement.value("samplesMs").toArray();
-        for (qsizetype index = 0; index < qMin<qsizetype>(samples.size(), 8); ++index) {
-            const auto value = samples.at(index);
-            const auto label = copy_("Sample %1", "Mẫu %1").arg(index + 1);
-            if (value.isDouble())
-                bars.append({label, value.toDouble()});
-        }
-        if (bars.isEmpty()) {
-            const Fields statistics{{"minMs", copy_("Minimum", "Nhỏ nhất")},
-                                    {"meanMs", copy_("Mean", "Trung bình")},
-                                    {"medianMs", copy_("Median", "Trung vị")},
-                                    {"p95Ms", copy_("95th percentile", "Phân vị 95")},
-                                    {"maxMs", copy_("Maximum", "Lớn nhất")}};
-            for (const auto &[key, label] : statistics) {
-                const auto value = measurement.value(key);
-                if (value.isDouble())
-                    bars.append({label, value.toDouble()});
-            }
-        }
-        double maximum = 0;
-        for (const auto &bar : bars)
-            maximum = qMax(maximum, bar.second);
-        if (maximum <= 0)
-            return;
-        for (const auto &[label, value] : bars) {
-            auto *bar = new QProgressBar;
-            bar->setRange(0, 1000);
-            bar->setValue(qRound(1000 * value / maximum));
-            bar->setFormat(copy_("%1 · %2 ms", "%1 · %2 ms").arg(label).arg(value, 0, 'f', 3));
-            bar->setAccessibleName(bar->format());
-            bar->setToolTip(bar->format());
-            layout->addWidget(bar);
+        const bool validSamples = !samples.isEmpty() && std::all_of(samples.begin(), samples.end(), [](const auto &value) {
+            return value.isDouble() && std::isfinite(value.toDouble()) && value.toDouble() >= 0;
+        });
+        if (validSamples) {
+            auto *details = new QPushButton(copy_("Inspect %1 recorded samples", "Xem %1 mẫu đã ghi").arg(samples.size()));
+            details->setObjectName("benchmarkInspectSamples");
+            connect(details, &QPushButton::clicked, this, [this, details, samples] { inspectSamples(details, samples); });
+            layout->addWidget(details, 0, Qt::AlignLeft);
+        } else if (!values.isEmpty()) {
+            layout->addWidget(caption(copy_("Individual sample values are unavailable in this report.",
+                                           "Báo cáo không có giá trị của từng mẫu.")));
         }
     }
 
@@ -1253,7 +1483,7 @@ private:
             showRecovery(response.value("status") == "BLOCKED" ? recoveryRoute() : QString{});
             const auto result = response.value("result").toObject();
             const auto benchmark = result.value("benchmark").toObject();
-            showMeasurement(samples_, benchmark);
+            showResult(samples_, result);
             const auto counts = result.value("counts").toObject();
             QStringList measures;
             if (counts.value("total").isDouble()) {
@@ -1411,7 +1641,7 @@ private:
                         historyStatus_->setText(copy_("Report exported.", "Đã xuất báo cáo."));
                 }
             } else {
-                showMeasurement(historySamples_, result.value("benchmark").toObject());
+                showResult(historySamples_, result);
                 historyOutput_->setPlainText(result.isEmpty() ? historyStatus_->text() : pretty(result));
             }
             historyBusy_ = false;
@@ -1463,6 +1693,7 @@ private:
     QPushButton *historyOpen_ = nullptr;
     QPushButton *historyWrite_ = nullptr;
     QPushButton *compare_ = nullptr;
+    QPushButton *trend_ = nullptr;
 };
 
 } // namespace

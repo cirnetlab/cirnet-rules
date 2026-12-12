@@ -362,8 +362,8 @@ function Get-VerificationActivity([string]$Storage, [string]$Repository, $Reques
     $repositories = @($Repository)
     if ($Request.Contains('repositories')) {
         $roots = $Request['repositories']
-        if ($roots -isnot [array] -or !$roots.Count -or $roots.Count -gt 32) {
-            throw 'Activity repositories requires an array of 1 to 32 approved worktree roots.'
+        if ($roots -isnot [array] -or !$roots.Count -or $roots.Count -gt 129) {
+            throw 'Activity repositories requires an array of 1 to 129 approved worktree roots.'
         }
         $repositories = @(foreach ($root in $roots) {
             if ($root -isnot [string] -or ![IO.Path]::IsPathFullyQualified($root) -or ($IsWindows -and $root -match '^[\\/]{2}')) {
@@ -400,9 +400,21 @@ function Get-VerificationActivity([string]$Storage, [string]$Repository, $Reques
     }
     $ordered = @($rows | Sort-Object @{ Expression = { $_.startedAt }; Descending = $true }, @{ Expression = { $_.runId } })
     $active = $passed = $decided = 0
+    $oldestActive = ''
+    $daily = [Collections.Generic.SortedDictionary[string,object]]::new([StringComparer]::Ordinal)
     $pairs = @{}
     foreach ($row in $rows) {
-        if (!$row.completed -and $row.state -cin @('Running', 'Cancelling')) { $active++ }
+        if (!$row.completed -and $row.state -cin @('Running', 'Cancelling')) {
+            $active++
+            if (!$oldestActive -or $row.startedAt -clt $oldestActive) { $oldestActive = $row.startedAt }
+        }
+        if ($row.kind -cne 'software-benchmark' -and $row.state -cnotin @('Running','Cancelling') -and
+            $row.status -cin @('PASS', 'FAIL', 'BLOCKED', 'CANCELLED')) {
+            # Activity filters and day buckets share the run start date in UTC.
+            $day = $row.startedAt.Substring(0, 10)
+            if (!$daily.ContainsKey($day)) { $daily.Add($day, [ordered]@{ PASS=0; FAIL=0; BLOCKED=0; CANCELLED=0 }) }
+            $daily[$day][$row.status]++
+        }
         if ($row.completed -and $row.kind -ceq 'test' -and $row.status -cin @('PASS', 'FAIL')) {
             $decided++
             if ($row.status -ceq 'PASS') { $passed++ }
@@ -411,7 +423,10 @@ function Get-VerificationActivity([string]$Storage, [string]$Repository, $Reques
         if ($row.status -cne 'PASS' -or !$measurement -or $measurement.measurementStatus -cne 'MEASURED' -or
             !$measurement.compatibilityKey -or !$row.completedAt -or $measurement.medianMs -le 0) { continue }
         $key = $row.repository + [char]10 + $measurement.compatibilityKey
-        $point = @{ completed = $row.completedAt; workload = $row.checkId; runId = $row.runId; medianMs = $measurement.medianMs }
+        $point = @{ completed = $row.completedAt; workload = $row.checkId; runId = $row.runId }
+        foreach ($metric in @('minMs', 'maxMs', 'meanMs', 'medianMs', 'p95Ms', 'sampleCount', 'unit')) {
+            if ($measurement.Contains($metric)) { $point[$metric] = $measurement[$metric] }
+        }
         $series = $pairs[$key]
         $rank = $point.completed + $point.runId
         if (!$series) { $pairs[$key] = @($point); continue }
@@ -427,7 +442,10 @@ function Get-VerificationActivity([string]$Storage, [string]$Repository, $Reques
             ($series[0].completed + $series[0].runId) -cgt ($latest[0].completed + $latest[0].runId))) { $latest = $series }
     }
     [ordered]@{
-        summary = @{ active = $active; testsPassed = $passed; testsDecided = $decided; benchmarkPair = @($latest | Where-Object { $_ }) }
+        summary = @{
+            active = $active; oldestActiveAt = $oldestActive; testsPassed = $passed; testsDecided = $decided
+            daily = $daily; benchmarkPair = @($latest | Where-Object { $_ })
+        }
         runs = @($ordered | Select-Object -Skip $offset -First $limit)
         offset = $offset; limit = $limit; total = $rows.Count
         nextOffset = if ($offset + $limit -lt $rows.Count) { $offset + $limit }

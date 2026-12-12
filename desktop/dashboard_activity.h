@@ -7,6 +7,7 @@
 #include <functional>
 
 class QComboBox;
+class QDateEdit;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -20,13 +21,17 @@ class DashboardActivity final : public QWidget {
 public:
     DashboardActivity(DashboardConnection source, QSettings &preferences, bool vietnamese, bool monitor, QWidget *parent);
     void setRepository(const QString &path, const QString &revision);
+    void setRepositoryChoices(const QStringList &paths);
     void retranslate(bool vietnamese);
     void refresh();
     void setPlanObservation(const QJsonObject &observation);
-    void focusRun(const QString &runId);
-    void focusWorkload(const QString &kind);
+    void focusRun(const QString &runId, const QString &repository = {});
+    void focusWorkload(const QString &kind, const QVariantMap &sourceFilters);
+    QVariantMap currentFilters() const;
+    void setReturnToDashboard(bool enabled);
+    std::function<void()> returnToDashboard;
 
-    std::function<void(QString)> runActivated;
+    std::function<void(QJsonObject)> runActivated;
     std::function<void(QJsonObject)> runObservation;
 
 private:
@@ -40,6 +45,7 @@ private:
     void filtersChanged();
     void showColumnsMenu(const QPoint &position);
     void applySavedFilters();
+    void applyFilters(const QVariantMap &filters);
     void updateBaseline();
     void updateActions();
 
@@ -56,9 +62,12 @@ private:
     QLabel *emptyTitle_ = nullptr;
     QLabel *emptyHelp_ = nullptr;
     QLineEdit *search_;
-    QComboBox *kind_, *verdict_, *period_, *baseline_ = nullptr;
+    QComboBox *kind_, *verdict_, *period_, *baseline_ = nullptr, *repositoryFilter_;
+    QDateEdit *from_, *to_;
+    QWidget *customDates_;
+    QStringList registeredRepositories_, repositories_;
     QPushButton *refresh_, *previous_, *next_, *inspect_ = nullptr, *export_ = nullptr, *compare_ = nullptr;
-    QPushButton *columns_, *views_, *copy_ = nullptr;
+    QPushButton *columns_, *views_, *copy_ = nullptr, *back_ = nullptr;
     QTableView *table_;
     QStandardItemModel *model_;
     QTimer *debounce_;

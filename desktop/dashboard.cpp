@@ -1059,12 +1059,22 @@ QWidget *Dashboard::workspaceFor(const QString &key)
                     navigate("Roadmap");
                 } else {
                     openSearchResult("Evidence", {});
-                    if (reports_) reports_->focusWorkload(id == "benchmark" ? "software-benchmark" : "test");
+                    if (reports_) {
+                        reports_->focusWorkload(id == "benchmark" ? "software-benchmark" : "test", activity_->currentFilters());
+                        reports_->setReturnToDashboard(true);
+                    }
                 }
             };
-            activity_->runActivated = [this](const QString &id) { openSearchResult("Evidence", id); };
+            activity_->runActivated = [this](const QJsonObject &run) {
+                openSearchResult("Evidence", {});
+                if (reports_) {
+                    reports_->focusRun(run.value("runId").toString(), run.value("repository").toString());
+                    reports_->setReturnToDashboard(true);
+                }
+            };
             activity_->runObservation = [this](const QJsonObject &result) { observeRuns(result); };
             activity_->setRepository(target_.path, target_.revision);
+            activity_->setRepositoryChoices(repositories_ ? repositories_->registeredPaths() : QStringList{target_.path});
             auto *snapshot = scrollingPage();
             snapshotPages_.insert(key, snapshot);
             tabs->addTab(activity_, label("Current development", "Phát triển hiện hành"));
@@ -1094,7 +1104,9 @@ QWidget *Dashboard::workspaceFor(const QString &key)
             auto *tabs = new QTabWidget;
             tabs->setObjectName("reportTabs");
             reports_ = new DashboardActivity(connection_, preferences_, vietnamese_, false, tabs);
+            reports_->returnToDashboard = [this] { navigate("Overview"); };
             reports_->setRepository(target_.path, target_.revision);
+            reports_->setRepositoryChoices(repositories_ ? repositories_->registeredPaths() : QStringList{target_.path});
             auto *snapshot = scrollingPage();
             snapshotPages_.insert(key, snapshot);
             tabs->addTab(reports_, label("Independent runs", "Lượt chạy độc lập"));
@@ -1136,8 +1148,12 @@ void Dashboard::selectRepository(const WorkspaceRepository &repository)
         : repository;
     updateSearchContext();
     if (tools_) tools_->setRepository(target_);
-    if (activity_) activity_->setRepository(target_.path, target_.revision);
-    if (reports_) reports_->setRepository(target_.path, target_.revision);
+    const auto paths = repositories_ ? repositories_->registeredPaths() : QStringList{target_.path};
+    for (auto *panel : {activity_, reports_}) {
+        if (!panel) continue;
+        panel->setRepositoryChoices(paths);
+        panel->setRepository(target_.path, target_.revision);
+    }
     for (const auto &key : {QStringLiteral("Quality"), QStringLiteral("Benchmark")})
         if (auto *page = workspaces_.value(key))
             static_cast<VerificationWorkspace *>(page)->selectRepository(target_.path, target_.revision, target_.profile);
@@ -1768,6 +1784,7 @@ void Dashboard::applyAppearance()
     theme["controlPadding"] = density == DashboardAppearance::Density::Compact ? "3px 7px"
         : density == DashboardAppearance::Density::Comfortable ? "9px 12px" : "6px 9px";
     theme["detailSize"] = QString::number(appearance_.detailSize) + "pt";
+    theme["codeSize"] = QString::number(appearance_.codeSize) + "pt";
     QPalette colors = palette();
     colors.setColor(QPalette::Window, QColor(theme.value("canvas")));
     colors.setColor(QPalette::WindowText, QColor(theme.value("ink")));
@@ -1868,7 +1885,8 @@ void Dashboard::applyAppearance()
         QProgressBar { background: @soft@; border: 1px solid @line@; border-radius: 5px;
             text-align: center; min-height: 18px; }
         QProgressBar::chunk { background: @selection@; border-radius: 4px; }
-        QPlainTextEdit, QTextBrowser { font-size: @detailSize@; }
+        QTextBrowser { font-size: @detailSize@; }
+        QPlainTextEdit { font-size: @codeSize@; }
         QPlainTextEdit { padding: 6px; selection-background-color: @selection@; selection-color: @ink@; }
         QTabBar::tab { color: @muted@; background: transparent; border: 0;
             border-bottom: 2px solid transparent; padding: 7px 13px; }

@@ -312,10 +312,11 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
                 return control;
         return nullptr;
     };
-    QTRY_VERIFY_WITH_TIMEOUT(selection() && selection()->count() == 2, 45000);
+    const auto claude = fixture.value("checkpointIds").toObject().value("ac08-claude").toString();
+    QTRY_VERIFY_WITH_TIMEOUT(selection() && selection()->count() == (claude.isEmpty() ? 2 : 3), 45000);
     const auto expected = fixture.value("checkpointIds").toObject().value("ac08-checkpoint").toString();
     QVERIFY(!expected.isEmpty());
-    const auto index = selection()->findData("ac08-checkpoint@" + expected);
+    const auto index = selection()->findData("codex@ac08-checkpoint@" + expected);
     QVERIFY(index >= 0);
     selection()->setCurrentIndex(index);
     QPushButton *verify = nullptr;
@@ -329,6 +330,25 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
     QVERIFY(hasVisibleText(window, "Continuation unavailable from this checkpoint"));
     QVERIFY(hasVisibleText(window, "Current implementation authorization has not been confirmed"));
     QVERIFY(screenshot(window, output, "04-checkpoint-inspection.png"));
+    if (!claude.isEmpty()) {
+        auto family = [&] {
+            for (auto *filter : window.findChildren<QComboBox *>("checkpointAgentFamily"))
+                if (filter->isVisible()) return filter;
+            return static_cast<QComboBox *>(nullptr);
+        };
+        QVERIFY(family());
+        family()->setCurrentIndex(family()->findData("claude-code"));
+        QCOMPARE(selection()->count(), 1);
+        QCOMPARE(selection()->currentData().toString(), "claude-code@ac08-claude@" + claude);
+        QPushButton *inspect = nullptr;
+        for (auto *candidate : window.findChildren<QPushButton *>("verifyCheckpointCandidate"))
+            if (candidate->isVisible()) inspect = candidate;
+        QVERIFY(inspect && inspect->isEnabled());
+        inspect->click();
+        QTRY_VERIFY_WITH_TIMEOUT(hasVisibleText(window, claude), 45000);
+        QVERIFY(hasVisibleText(window, "claude-code"));
+        QVERIFY(screenshot(window, output, "04-claude-checkpoint-inspection.png"));
+    }
 
     navigation->setCurrentRow(10);
     auto *documents = window.findChild<QListWidget *>("documents");

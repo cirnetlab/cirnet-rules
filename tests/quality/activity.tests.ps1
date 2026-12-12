@@ -116,6 +116,11 @@ try {
         throw 'Paged activity did not preserve stable live and interrupted state.'
     }
     $second = (Activity @{ limit = 2; offset = $page.nextOffset }).result
+    if ($page.summary.daily['2025-01-01'].PASS -ne 1 -or $page.summary.daily['2025-01-02'].FAIL -ne 1 -or
+        $page.summary.daily['2025-01-04'].BLOCKED -ne 1 -or $page.unreadable -ne 1 -or
+        ($page.summary.daily | ConvertTo-Json -Compress) -cne ($second.summary.daily | ConvertTo-Json -Compress)) {
+        throw 'Daily UTC totals depend on pagination or omitted interrupted and unreadable states.'
+    }
     if ($second.runs.Count -ne 2 -or $second.runs[0].runId -cne $failed.runId -or $null -ne $second.nextOffset) {
         throw 'Second page did not return older runs.'
     }
@@ -131,6 +136,13 @@ try {
     if ((Activity @{ limit = 0 } 2).status -cne 'BLOCKED' -or
         (Activity @{ from = '2025-02-01'; to = '2025-01-01' } 2).status -cne 'BLOCKED') {
         throw 'Invalid activity query was accepted.'
+    }
+    $null = New-ActivityRecord 'end-of-day' '2025-02-01T23:59:59.9999999Z' 'CANCELLED'
+    $null = New-ActivityRecord 'after-day' '2025-02-02T00:00:00Z'
+    $boundary = (Activity @{ from = '2025-02-01'; to = '2025-02-01' }).result
+    if ($boundary.total -ne 1 -or $boundary.summary.daily['2025-02-01'].CANCELLED -ne 1 -or
+        $boundary.summary.daily.Contains('2025-02-02')) {
+        throw 'The UTC end of day filter discarded a cancellation or included the next day.'
     }
     foreach ($index in 1..3) {
         $run = New-ActivityRecord "benchmark-$index" "2025-01-0${index}T00:00:00Z"

@@ -938,6 +938,7 @@ void checkpointDetails(QVBoxLayout *layout, const Copy &copy, const QJsonObject 
 {
     auto *checkpoint = panel(layout, copy("Selected checkpoint", "Checkpoint đã chọn"));
     statusLine(checkpoint, copy, text(verification, "TaskId"), text(verification, "Status"));
+    field(checkpoint, copy("Agent family", "Nhóm tác nhân"), text(verification, "AgentFamily"));
     field(checkpoint, copy("Checkpoint ID", "Mã checkpoint"), text(verification, "CheckpointId"));
     field(checkpoint, copy("Saved at", "Thời điểm lưu"), savedTime(verification.value("SavedAtUnixMs"), copy));
     field(checkpoint, copy("Lifecycle", "Vòng đời"), text(verification, "Lifecycle"));
@@ -1011,30 +1012,40 @@ void checkpointSelector(QVBoxLayout *layout, const Copy &copy, const QJsonObject
     if (candidates.isEmpty())
         return;
 
+    auto *familyFilter = new QComboBox;
+    familyFilter->setObjectName("checkpointAgentFamily");
+    familyFilter->setAccessibleName(copy("Agent family", "Nhóm tác nhân"));
+    familyFilter->addItem(copy("All agents", "Mọi tác nhân"), QString{});
+    familyFilter->addItem("Codex", "codex");
+    familyFilter->addItem("Claude Code", "claude-code");
+    layout->addWidget(familyFilter);
     auto *selection = new QComboBox;
     selection->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     selection->setMinimumContentsLength(14);
     selection->setAccessibleName(copy("Eligible checkpoint task", "Nhiệm vụ có checkpoint đủ điều kiện"));
-    int selectedIndex = -1;
-    for (const auto &entry : candidates) {
-        const auto item = entry.toObject();
-        const auto id = text(item, "TaskId");
-        const auto checkpoint = text(item, "CheckpointId");
-        if (id.isEmpty() || checkpoint.isEmpty())
-            continue;
-        selection->addItem(id, id + "@" + checkpoint);
-        if (id == selected)
-            selectedIndex = selection->count() - 1;
-    }
-    if (selection->count() == 0) {
-        delete selection;
-        return;
-    }
     selection->setObjectName("checkpointCandidate");
     selection->setPlaceholderText(copy("Select a checkpoint task", "Chọn nhiệm vụ có checkpoint"));
-    if (selectedIndex < 0 && selection->count() == 1) selectedIndex = 0;
-    selection->setCurrentIndex(selectedIndex);
     layout->addWidget(selection);
+    const auto populate = [selection, familyFilter, candidates, selected] {
+        selection->clear();
+        int selectedIndex = -1;
+        const auto filter = familyFilter->currentData().toString();
+        for (const auto &entry : candidates) {
+            const auto item = entry.toObject();
+            const auto id = text(item, "TaskId");
+            const auto checkpoint = text(item, "CheckpointId");
+            const auto family = text(item, "AgentFamily");
+            if (id.isEmpty() || checkpoint.isEmpty() || (!filter.isEmpty() && family != filter)) continue;
+            const auto identity = family.isEmpty() ? id + "@" + checkpoint : family + "@" + id + "@" + checkpoint;
+            selection->addItem(id + (family.isEmpty() ? QString{} : QStringLiteral("  ·  ") + family), identity);
+            selection->setItemData(selection->count() - 1, checkpoint, Qt::ToolTipRole);
+            if (identity == selected) selectedIndex = selection->count() - 1;
+        }
+        if (selectedIndex < 0 && selection->count() == 1) selectedIndex = 0;
+        selection->setCurrentIndex(selectedIndex);
+    };
+    QObject::connect(familyFilter, &QComboBox::currentIndexChanged, selection, populate);
+    populate();
 
     if (details) {
         auto *verify = action(layout, copy("Verify selected checkpoint →", "Kiểm chứng checkpoint đã chọn →"),
@@ -1044,7 +1055,7 @@ void checkpointSelector(QVBoxLayout *layout, const Copy &copy, const QJsonObject
                     details("Continuity", identity);
             });
         verify->setObjectName("verifyCheckpointCandidate");
-        verify->setEnabled(selectedIndex >= 0);
+        verify->setEnabled(selection->currentIndex() >= 0);
         QObject::connect(selection, &QComboBox::currentIndexChanged, verify, [verify](int index) {
             verify->setEnabled(index >= 0);
         });
@@ -1092,8 +1103,11 @@ void continuity(QVBoxLayout *layout, const QJsonObject &response, const Copy &co
     }
     const auto verification = data.value("verification").toObject();
     const auto selection = data.value("discovery").toObject();
+    field(discovery, copy("Repository", "Kho mã"), text(data, "repository"));
     field(discovery, copy("Checkpoint storage", "Nơi lưu checkpoint"), text(data, "checkpointRoot"));
-    checkpointSelector(discovery, copy, selection, text(verification, "TaskId"), details);
+    const auto verifiedIdentity = QStringList{text(verification, "AgentFamily"), text(verification, "TaskId"),
+        text(verification, "CheckpointId")}.join("@");
+    checkpointSelector(discovery, copy, selection, verifiedIdentity, details);
     if (selection.value("Status") == "NONE" || selection.value("Status") == "BLOCKED") {
         note(discovery, copy("Check local storage in Settings or select the evidence profile for this worktree.",
                              "Kiểm tra nơi lưu cục bộ trong Cài đặt hoặc chọn hồ sơ bằng chứng cho worktree này."));

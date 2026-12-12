@@ -302,30 +302,56 @@ function Find-DashboardCheckpointRoot {
 
 function Read-Continuity {
     $root = Find-DashboardCheckpointRoot
-    $arguments = @{ Repository=$Repository; CheckpointRoot=$root; AgentFamily='codex' }
+    $arguments = @{ Repository=$Repository; CheckpointRoot=$root }
     if ($options['contextRepository']) { $arguments.RelatedRoot = @{'cirnet-context'=(Read-LocalPath $options['contextRepository'])} }
     $entrypoint = Join-Path $scripts 'task-continuity.ps1'
-    $selection = & $entrypoint discover @arguments -ConfirmScope
-    if ($selection.Status -cnotin @('SELECTED','AMBIGUOUS','NONE','BLOCKED')) { throw 'Unsupported Continuity discovery status.' }
-    # Automatically found candidates are presented before a checkpoint body is read.
-    $task = if ($Record) { ($Record -split '@',2)[0] }
-        elseif ($options['checkpointTask']) { $options['checkpointTask'] }
-        elseif ($options['checkpointRoot']) { $selection.TaskId }
+    $families = @('codex','claude-code')
+    $family = 'codex'
+    $task = $options['checkpointTask']
+    $checkpointId = ''
+    if ($Record) {
+        if ($Record -cmatch '^(?:(codex|claude-code)@)?([a-z0-9][a-z0-9-]{0,79})@([a-f0-9]{32})\z') {
+            if ($Matches[1]) { $family = $Matches[1] }
+            $task = $Matches[2]
+            $checkpointId = $Matches[3]
+        } else { throw 'Invalid checkpoint family, task ID or checkpoint ID.' }
+    }
+    if ($task -and $task -cnotmatch '^[a-z0-9][a-z0-9-]{0,79}\z') { throw 'Invalid checkpoint task identity.' }
+    $results = @{}
+    $candidates = @(foreach ($agent in $families) {
+        $selection = & $entrypoint discover @arguments -AgentFamily $agent -ConfirmScope
+        if ($selection.Status -cnotin @('SELECTED','AMBIGUOUS','NONE','BLOCKED')) { throw 'Unsupported Continuity discovery status.' }
+        $results[$agent] = $selection
+        foreach ($item in $selection.Candidates) {
+            @{ TaskId=$item.TaskId; CheckpointId=$item.CheckpointId; AgentFamily=$agent }
+        }
+    })
+    $blockers = @(foreach ($agent in $families) {
+        if ($results[$agent].Status -ceq 'BLOCKED') {
+            foreach ($message in $results[$agent].Blockers) { "${agent}: $message" }
+        }
+    })
+    $status = if ($blockers.Count) { 'BLOCKED' }
+        elseif ($candidates.Count -gt 1) { 'AMBIGUOUS' }
+        elseif ($candidates.Count -eq 1) { 'SELECTED' } else { 'NONE' }
+    if (!$task -and $options['checkpointRoot']) { $task = $results[$family].TaskId }
     $verification = if ($task) {
-        if ($task -cnotmatch '^[a-z0-9][a-z0-9-]{0,79}\z') { throw 'Invalid checkpoint task identity.' }
-        $candidate = $selection.Candidates | Where-Object TaskId -CEQ $task | Select-Object -First 1
-        if (!$candidate -or ($Record -and $Record -cne "$task@$($candidate.CheckpointId)")) {
-            throw 'The checkpoint is unavailable or no longer matches the selected identity.'
+        $candidate = $candidates | Where-Object { $_.TaskId -ceq $task -and $_.AgentFamily -ceq $family } | Select-Object -First 1
+        if (!$candidate -or ($checkpointId -and $checkpointId -cne $candidate.CheckpointId)) {
+            throw 'The checkpoint is unavailable or no longer matches the selected task, agent family and checkpoint ID.'
         }
-        $verified = & $entrypoint bootstrap @arguments -TaskId $task -ConfirmScope -Compact -ExpectedCheckpointId $candidate.CheckpointId
-        if ($verified.TaskId -cne $task -or $verified.CheckpointId -cne $candidate.CheckpointId) {
-            throw 'Continuity selection became unavailable or changed during the read.'
+        $verified = & $entrypoint bootstrap @arguments -AgentFamily $family -TaskId $task -ConfirmScope -Compact -ExpectedCheckpointId $candidate.CheckpointId
+        if ($verified.TaskId -cne $task -or $verified.AgentFamily -cne $family -or $verified.CheckpointId -cne $candidate.CheckpointId) {
+            throw 'The checkpoint changed during inspection. Refresh discovery and select it again.'
         }
-        $verified | Select-Object TaskId,CheckpointId,Lifecycle,SavedAtUnixMs,IntegrityStatus,Status,EvidenceStatus,
+        $verified | Select-Object TaskId,CheckpointId,AgentFamily,Lifecycle,SavedAtUnixMs,IntegrityStatus,Status,EvidenceStatus,
             CompletionStatus,Ready,AcceptanceReady,CorrectiveReady,CanContinue,RecoveryOnly,Blockers,Checks,Acceptance,
             CompletedWork,Progress,ProgressReconciliation,References,Git
     }
-    @{ discovery=$selection; verification=$verification; checkpointRoot=$root }
+    @{
+        discovery=@{Status=$status; Candidates=$candidates; Blockers=$blockers}
+        verification=$verification; checkpointRoot=$root; repository=$worktree.root
+    }
 }
 
 $references = @{

@@ -21,7 +21,8 @@
 #include <QSignalBlocker>
 #include <QStyleOptionButton>
 #include <QVBoxLayout>
-#include <QColorDialog>
+#include <QDialog>
+#include <QSlider>
 
 #include <utility>
 #include <QTimer>
@@ -370,6 +371,7 @@ DashboardAppearance DashboardAppearance::load(const QSettings &preferences)
         result.fontFamily = family;
     result.interfaceSize = qBound(9, preferences.value("fontSize", result.interfaceSize).toInt(), 16);
     result.detailSize = qBound(9, preferences.value("appearance/detailSize", result.detailSize).toInt(), 20);
+    result.codeSize = qBound(9, preferences.value("appearance/codeSize", result.detailSize).toInt(), 20);
     return result;
 }
 
@@ -382,6 +384,7 @@ void DashboardAppearance::save(QSettings &preferences) const
     preferences.setValue("appearance/foreground", foreground.isValid() ? foreground.name() : QString());
     preferences.setValue("appearance/fontFamily", fontFamily);
     preferences.setValue("appearance/detailSize", detailSize);
+    preferences.setValue("appearance/codeSize", codeSize);
     preferences.setValue("light", isLight());
     preferences.setValue("fontSize", interfaceSize);
 }
@@ -535,15 +538,19 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
 
     textSize_ = choice("settingsTextSize");
     detailSize_ = choice("settingsDetailSize");
+    codeSize_ = choice("settingsCodeSize");
     for (int size = 9; size <= 20; ++size) {
         if (size <= 16)
             textSize_->addItem(QStringLiteral("%1 pt").arg(size), size);
         detailSize_->addItem(QStringLiteral("%1 pt").arg(size), size);
+        codeSize_->addItem(QStringLiteral("%1 pt").arg(size), size);
     }
     row(advancedRows, textSize_, textSize_, "Interface text si&ze", "Cỡ chữ &giao diện",
         "Navigation and workspace controls.", "Điều hướng và các nút điều khiển.");
-    row(advancedRows, detailSize_, detailSize_, "&Inspector and log text", "Cỡ chữ &chi tiết và nhật ký",
-        "Independent size for documents, evidence and command output.", "Cỡ chữ riêng cho tài liệu, bằng chứng và đầu ra lệnh.");
+    row(advancedRows, detailSize_, detailSize_, "&Document text", "Cỡ chữ &tài liệu",
+        "Documents and evidence in the reader.", "Tài liệu và bằng chứng trong khung đọc.");
+    row(advancedRows, codeSize_, codeSize_, "&Code and log text", "Cỡ chữ mã và &nhật ký",
+        "Command output, logs and editable code.", "Đầu ra lệnh, nhật ký và mã có thể sửa.");
 
     density_ = choice("settingsDensity");
     addChoices(density_, "Compact", "Gọn", static_cast<int>(Density::Compact));
@@ -579,13 +586,14 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     connect(foregroundColor_, &QPushButton::clicked, this, [this] {
         pickAppearanceColor(&DashboardAppearance::foreground, draft_.effectiveForeground());
     });
-    for (auto *box : {fontFamily_, textSize_, detailSize_, density_}) {
+    for (auto *box : {fontFamily_, textSize_, detailSize_, codeSize_, density_}) {
         connect(box, &QComboBox::currentIndexChanged, this, [this] {
             if (updatingAppearance_)
                 return;
             draft_.fontFamily = fontFamily_->currentData().toString();
             draft_.interfaceSize = textSize_->currentData().toInt();
             draft_.detailSize = detailSize_->currentData().toInt();
+            draft_.codeSize = codeSize_->currentData().toInt();
             draft_.density = static_cast<Density>(density_->currentData().toInt());
             previewAppearance();
         });
@@ -984,6 +992,7 @@ void DashboardSettings::updateAppearanceControls()
     fontFamily_->setCurrentIndex(qMax(0, fontFamily_->findData(draft_.fontFamily)));
     textSize_->setCurrentIndex(textSize_->findData(draft_.interfaceSize));
     detailSize_->setCurrentIndex(detailSize_->findData(draft_.detailSize));
+    codeSize_->setCurrentIndex(codeSize_->findData(draft_.codeSize));
     density_->setCurrentIndex(density_->findData(static_cast<int>(draft_.density)));
     const auto index = accentPreset_->findData(draft_.accent.isValid() ? draft_.accent.name() : QString());
     accentPreset_->setCurrentIndex(index < 0 ? accentPreset_->findData("custom") : index);
@@ -1014,37 +1023,92 @@ void DashboardSettings::updateAppearanceControls()
 void DashboardSettings::pickAppearanceColor(QColor DashboardAppearance::*channel, const QColor &fallback)
 {
     const auto before = draft_.*channel;
-    auto *picker = new QColorDialog(before.isValid() ? before : fallback, this);
+    const auto initial = before.isValid() ? before : fallback;
+    auto *picker = new QDialog(this, Qt::Popup);
     picker->setObjectName("settingsColorPicker");
-    picker->setOption(QColorDialog::DontUseNativeDialog);
+    picker->setAccessibleName(text("Workspace color", "Màu không gian làm việc"));
     picker->setAttribute(Qt::WA_DeleteOnClose);
-    picker->setWindowModality(Qt::WindowModal);
-    picker->setWindowTitle(text("Choose a workspace color", "Chọn màu không gian làm việc"));
-    auto *actions = picker->findChild<QDialogButtonBox *>();
-    if (actions) {
-        if (auto *apply = actions->button(QDialogButtonBox::Ok))
-            apply->setText(text("Apply", "Áp dụng"));
-        if (auto *cancel = actions->button(QDialogButtonBox::Cancel))
-            cancel->setText(text("Cancel", "Hủy"));
-    }
+    auto *layout = new QVBoxLayout(picker);
+    auto *panel = new QFrame(picker);
+    panel->setObjectName("panel");
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(panel);
+    auto *controls = new QVBoxLayout(panel);
+    controls->setContentsMargins(16, 14, 16, 14);
+    controls->setSpacing(10);
+    auto *title = new QLabel(text("Workspace color", "Màu không gian làm việc"), panel);
+    title->setObjectName("sectionTitle");
+    controls->addWidget(title);
+    auto *hex = new QLineEdit(initial.name().toUpper(), panel);
+    hex->setObjectName("settingsColorHex");
+    hex->setAccessibleName(text("Hexadecimal color", "Mã màu HEX"));
+    hex->setMaxLength(7);
+    hex->setPlaceholderText("#RRGGBB");
+    auto *hexRow = new QHBoxLayout;
+    auto *swatch = new QLabel(panel);
+    swatch->setFixedSize(24, 24);
+    hexRow->addWidget(swatch);
+    hexRow->addWidget(hex, 1);
+    controls->addLayout(hexRow);
+
+    const auto channelRow = [this, panel, controls](const QString &name, int value) {
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel(name, panel);
+        auto *slider = new QSlider(Qt::Horizontal, panel);
+        slider->setAccessibleName(name);
+        slider->setRange(0, 255);
+        slider->setValue(value);
+        label->setBuddy(slider);
+        label->setMinimumWidth(52);
+        row->addWidget(label);
+        row->addWidget(slider, 1);
+        controls->addLayout(row);
+        return slider;
+    };
+    auto *red = channelRow(text("&Red", "Đỏ"), initial.red());
+    auto *green = channelRow(text("&Green", "Lục"), initial.green());
+    auto *blue = channelRow(text("&Blue", "Lam"), initial.blue());
+    auto *error = new QLabel(text("Enter a color in #RRGGBB format.", "Nhập màu theo định dạng #RRGGBB."), panel);
+    error->hide();
+    controls->addWidget(error);
+    auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, panel);
+    auto *apply = actions->button(QDialogButtonBox::Ok);
+    apply->setText(text("Apply", "Áp dụng"));
+    actions->button(QDialogButtonBox::Cancel)->setText(text("Cancel", "Hủy"));
+    controls->addWidget(actions);
+    picker->setMinimumWidth(300);
+    swatch->setPixmap(colorSwatch(initial, swatch).pixmap(22, 22));
+
     auto *preview = new QTimer(picker);
     preview->setSingleShot(true);
     preview->setInterval(40);
-    connect(picker, &QColorDialog::currentColorChanged, preview, [preview] {
+    connect(hex, &QLineEdit::textChanged, picker, [=](const QString &value) {
+        static const QRegularExpression format(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+        const bool valid = format.match(value).hasMatch();
+        error->setVisible(!valid);
+        apply->setEnabled(valid);
+        if (!valid) { preview->stop(); return; }
+        const QColor color(value);
+        const QSignalBlocker r(red), g(green), b(blue);
+        red->setValue(color.red());
+        green->setValue(color.green());
+        blue->setValue(color.blue());
+        swatch->setPixmap(colorSwatch(color, swatch).pixmap(22, 22));
         if (!preview->isActive()) preview->start();
     });
-    connect(preview, &QTimer::timeout, this, [this, channel, picker] {
-        draft_.*channel = picker->currentColor();
+    for (auto *slider : {red, green, blue})
+        connect(slider, &QSlider::valueChanged, picker, [=] {
+            hex->setText(QColor(red->value(), green->value(), blue->value()).name().toUpper());
+        });
+    connect(preview, &QTimer::timeout, this, [this, channel, hex] {
+        draft_.*channel = QColor(hex->text());
         previewAppearance();
     });
-    connect(picker, &QColorDialog::colorSelected, this, [this, channel, preview](const QColor &color) {
+    connect(actions, &QDialogButtonBox::accepted, picker, &QDialog::accept);
+    connect(actions, &QDialogButtonBox::rejected, picker, &QDialog::reject);
+    connect(picker, &QDialog::finished, this, [this, channel, before, hex, preview](int result) {
         preview->stop();
-        draft_.*channel = color;
-        previewAppearance();
-    });
-    connect(picker, &QDialog::rejected, this, [this, channel, before, preview] {
-        preview->stop();
-        draft_.*channel = before;
+        draft_.*channel = result == QDialog::Accepted ? QColor(hex->text()) : before;
         previewAppearance();
     });
     // Keep the picker near its swatch without clipping it at the monitor edge.
@@ -1055,7 +1119,9 @@ void DashboardSettings::pickAppearanceColor(QColor DashboardAppearance::*channel
     picker->adjustSize();
     picker->move(qBound(bounds.left(), point.x(), qMax(bounds.left(), bounds.right() + 1 - picker->width())),
                  qBound(bounds.top(), point.y(), qMax(bounds.top(), bounds.bottom() + 1 - picker->height())));
-    picker->open();
+    picker->show();
+    hex->setFocus();
+    hex->selectAll();
 }
 
 

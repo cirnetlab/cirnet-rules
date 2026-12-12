@@ -36,7 +36,13 @@ int main(int argc, char **argv)
                        {"availability", "AVAILABLE"}, {"label", "Product test"}}}}};
         if (action == "Preview")
             result = {{"fingerprint", QString(64, 'd')}};
-        if (action == "Activity" || action == "Status") {
+        if (action == "Run")
+            result = {{"counts", QJsonObject{{"total", 1}, {"passed", 1}, {"failed", 0}}},
+                      {"steps", QJsonArray{QJsonObject{{"id", "test"}, {"state", "Finished"},
+                          {"stdout", QJsonObject{{"path", "fixture/stdout.log"}, {"excerpt", "1 case passed"}}}}}},
+                      {"diagnostics", QJsonArray{QJsonObject{{"message", "Fixture diagnostic"}}}},
+                      {"reportPath", "fixture/report.json"}};
+        if (action == "Activity" || action == "Status" || action == "History") {
             QByteArray input;
             char bytes[1024];
             for (size_t read = 0; (read = std::fread(bytes, 1, sizeof(bytes), stdin)) > 0;)
@@ -58,7 +64,13 @@ int main(int argc, char **argv)
                     {"completedAt", active ? QString{} : time}, {"durationMs", 3700}, {"completedSteps", 1},
                     {"totalSteps", 2}, {"reportPath", active ? QString{} : "fixture/report.json"}, {"benchmark", metrics}});
             };
-            add('a', "software-workload", "software-benchmark", "PASS", "2026-12-08T01:00:00Z", measurement("compatible", 20));
+            auto sampled = measurement("compatible", 20);
+            QJsonArray samples;
+            for (int sample = 1; sample <= 103; ++sample) samples.append(sample * 0.25);
+            sampled.insert("samplesMs", samples);
+            sampled.insert("sampleCount", samples.size());
+            sampled.insert("warmupCount", 3);
+            add('a', "software-workload", "software-benchmark", "PASS", "2026-12-08T01:00:00Z", sampled);
             add('b', "software-workload", "software-benchmark", "PASS", "2026-12-08T02:00:00Z", measurement("compatible", 15));
             add('c', "software-workload", "software-benchmark", "PASS", "2026-12-08T03:00:00Z", measurement("incompatible", 2));
             add('d', "live-test", "test", QFileInfo::exists(QDir(repo).filePath("finish-live-test")) ? "PASS" : "NOT_RUN",
@@ -75,6 +87,7 @@ int main(int argc, char **argv)
                     (id + ' ' + row.value("checkId").toString()).contains(search, Qt::CaseInsensitive))
                     filtered.append(row);
             }
+            if (action == "History") result = {{"runs", runs}};
             if (action == "Activity") {
                 int active = 0, passed = 0;
                 QJsonArray pair;

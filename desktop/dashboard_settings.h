@@ -30,6 +30,7 @@ struct DashboardAppearance {
     QString fontFamily;
     int interfaceSize = 10;
     int detailSize = 10;
+    int codeSize = 10;
 
     bool isLight() const;
     QColor effectiveAccent() const;
@@ -93,6 +94,7 @@ private:
     QButtonGroup *themes_ = nullptr;
     QComboBox *fontFamily_ = nullptr;
     QComboBox *detailSize_ = nullptr;
+    QComboBox *codeSize_ = nullptr;
     QComboBox *density_ = nullptr;
     QComboBox *accentPreset_ = nullptr;
     QPushButton *accentColor_ = nullptr;

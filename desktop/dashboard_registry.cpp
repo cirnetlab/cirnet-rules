@@ -936,6 +936,13 @@ RepositoryWorkspace::~RepositoryWorkspace() = default;
 
 WorkspaceRepository RepositoryWorkspace::selection() const { return state_->selection(); }
 
+QStringList RepositoryWorkspace::registeredPaths() const
+{
+    QStringList paths;
+    for (const auto &entry : std::as_const(state_->entries)) paths.append(entry.binding.path);
+    return paths;
+}
+
 void RepositoryWorkspace::setProfile(const QString &repository, const QString &profile)
 {
     state_->setProfile(repository, profile);
@@ -1136,6 +1143,25 @@ struct ToolsWorkspace::State : QObject {
         toolInfo->setObjectName("toolDetails");
         toolInfo->setReadOnly(true);
         toolsLayout->addWidget(toolInfo, 1);
+        useTool = new QPushButton;
+        useTool->setObjectName("toolOpenProductProfile");
+        toolsLayout->addWidget(useTool, 0, Qt::AlignLeft);
+        connect(useTool, &QPushButton::clicked, this, [this] {
+            const auto row = toolRow();
+            if (row < 0 || !*definitions[row].adapter) return;
+            const auto adapterId = QString::fromLatin1(definitions[row].adapter);
+            tabs->setCurrentIndex(1);
+            for (int index = 0; index < suggestions->count(); ++index) {
+                const auto workload = suggestions->itemData(index).toStringList();
+                if (!workload.isEmpty() && workload.first() == adapterId) {
+                    suggestions->setCurrentIndex(index);
+                    suggestions->setFocus();
+                    return;
+                }
+            }
+            profileStatus->setText(txt("No suggested workload for this tool. Select a reviewed owner workload in the editor.",
+                                       "Chưa có tác vụ gợi ý cho công cụ này. Chọn tác vụ đã được chủ kho rà soát trong trình chỉnh sửa."));
+        });
         tabs->addTab(tools, {});
 
         auto *editor = new QWidget;
@@ -1407,6 +1433,7 @@ struct ToolsWorkspace::State : QObject {
         toolBrowse->setEnabled(row >= 0);
         repair->setEnabled(row >= 0);
         version->setEnabled(row >= 0 && !effective(definitions[row]).isEmpty());
+        useTool->setEnabled(row >= 0 && *definitions[row].adapter && !selected.path.isEmpty());
         if (row < 0) {
             toolInfo->setPlainText(txt("Select a local tool to inspect prerequisites and configuration.",
                                        "Chọn công cụ cục bộ để xem điều kiện và cấu hình."));
@@ -1420,8 +1447,11 @@ struct ToolsWorkspace::State : QObject {
                          "Đường dẫn đã cấu hình không khả dụng. Dùng Sửa đường dẫn để chọn công cụ đã cài.")
                   << QDir::toNativeSeparators(configuredPath(tool));
         if (!*tool.adapter) {
-            lines << txt("The product execution engine does not dispatch this tool from a product profile.",
-                         "Engine sản phẩm không gọi công cụ này từ hồ sơ sản phẩm.");
+            lines << txt("Use the repository owner's verified workflow and prerequisites. A Dashboard executable adapter is unavailable.",
+                         "Dùng quy trình và các điều kiện đã được chủ kho xác nhận. Dashboard chưa có adapter thực thi cho công cụ này.");
+        } else if (!ready(tool)) {
+            lines << txt("Open Product Profiles to select an owner workload, then validate and preview its exact command.",
+                         "Mở Hồ sơ sản phẩm để chọn tác vụ của chủ kho, sau đó xác minh và xem trước lệnh chính xác.");
         }
         const QString repositoryParent = QFileInfo(connection.repository).absolutePath();
         const QString referenceRoot = QDir(QFileInfo(repositoryParent).absolutePath()).filePath("TOOLS");
@@ -1878,6 +1908,7 @@ struct ToolsWorkspace::State : QObject {
         validate->setText(txt("Validate", "Xác minh"));
         preview->setText(txt("Preview command", "Xem trước lệnh"));
         applySuggestion->setText(txt("Use suggestion", "Dùng gợi ý"));
+        useTool->setText(txt("Open Product Profiles", "Mở hồ sơ sản phẩm"));
         save->setText(txt("Save reviewed profile", "Lưu hồ sơ đã rà soát"));
         toolModel->setHeaders({txt("Tool", "Công cụ"), txt("Installed", "Đã cài"), txt("Configuration", "Cấu hình"),
                                 txt("Workload readiness", "Khả năng chạy"), txt("Execution evidence", "Bằng chứng thực thi"),
@@ -1926,6 +1957,7 @@ struct ToolsWorkspace::State : QObject {
     QLabel *profileStatus = nullptr;
     QComboBox *suggestions = nullptr;
     QPushButton *applySuggestion = nullptr;
+    QPushButton *useTool = nullptr;
     QLabel *listLabel = nullptr;
     QLabel *adapterLabel = nullptr;
     QLabel *selectorLabel = nullptr;

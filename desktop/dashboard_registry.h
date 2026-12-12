@@ -23,6 +23,7 @@ public:
     ~RepositoryWorkspace() override;
 
     WorkspaceRepository selection() const;
+    QStringList registeredPaths() const;
     void setProfile(const QString &repository, const QString &profile);
     void retranslate(bool vietnamese);
 
