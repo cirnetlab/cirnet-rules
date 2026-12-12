@@ -28,7 +28,11 @@
 #include <QScreen>
 #include <QSettings>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
+#include <QStyleOptionHeader>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTreeWidget>
@@ -57,6 +61,7 @@ private slots:
     void failedSectionClearsCounts();
     void homeDoesNotReuseFailedEvidence();
     void workspaceSettingsAndResize();
+    void presentationPolish();
     void backgroundPreloadAndRefresh();
     void nativeSession();
     void nativeAppearance();
@@ -365,6 +370,146 @@ void DashboardTest::homeDoesNotReuseFailedEvidence()
     window.findChild<QListWidget *>("navigation")->setCurrentRow(8);
     QTRY_VERIFY(status->text().startsWith("Stale observation"));
     QVERIFY(showsBoundReport());
+}
+
+void DashboardTest::presentationPolish()
+{
+    QSettings preferences(root_.filePath("polish.ini"), QSettings::IniFormat);
+    preferences.setValue("appearance/mode", "light");
+    preferences.setValue("autoRefresh", false);
+    Dashboard window(connection_, preferences);
+    const auto screen = window.screen()->availableGeometry().size();
+    const QSize wide(1520, qMin(900, screen.height() - 50));
+    window.resize(wide);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto *nav = window.findChild<QListWidget *>("navigation");
+    auto *heading = window.findChild<QLabel *>("heading");
+    const auto initialHeadingSize = heading->font().pointSizeF();
+    QCOMPARE(nav->iconSize(), QSize(20, 20));
+    for (const auto &theme : {"light", "dark"}) {
+        for (const auto &glyph : {"chevron", "chevron-up", "chevron-left", "chevron-right", "check"}) {
+            const auto path = QString(":/cirnet/icons/%1-%2.svg").arg(glyph, theme);
+            const auto pixmap = QIcon(path).pixmap(QSize(20, 20), 2.0);
+            QVERIFY2(!pixmap.isNull(), qPrintable(path));
+            QCOMPARE(pixmap.devicePixelRatio(), 2.0);
+        }
+    }
+
+    nav->setCurrentRow(3);
+    auto *records = window.findChild<QTableView *>("records");
+    auto *document = window.findChild<QTextBrowser *>("detail");
+    QTRY_COMPARE(records->model()->rowCount(), 2);
+    window.findChild<QPushButton *>("related")->click();
+    QTRY_VERIFY(document->toPlainText().contains("Requirements from test snapshot"));
+    const auto markdown = document->document()->toMarkdown();
+    QCOMPARE(document->document()->firstBlock().blockFormat().headingLevel(), 2);
+    auto *header = records->horizontalHeader();
+    const auto sortArrow = [header] {
+        QStyleOptionHeader option;
+        option.initFrom(header);
+        option.rect = QRect(0, 0, header->sectionSize(0), header->height());
+        option.orientation = Qt::Horizontal;
+        option.sortIndicator = QStyleOptionHeader::SortDown;
+        option.section = 0;
+        return header->style()->subElementRect(QStyle::SE_HeaderArrow, &option, header);
+    };
+    records->sortByColumn(0, Qt::DescendingOrder);
+    QVERIFY(sortArrow().isValid());
+    QVERIFY(qAbs(sortArrow().center().y() - header->height() / 2) <= 1);
+    QVERIFY(qAbs(header->sectionSize(0) - sortArrow().right() - 1 - 9) <= 1);
+    const auto output = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    if (!output.isEmpty())
+        QVERIFY(header->grab().save(QDir(output).filePath("sort-arrow-light.png")));
+
+    nav->setCurrentRow(6);
+    auto *log = window.findChild<QPlainTextEdit *>("verificationOutput");
+    QVERIFY(log);
+    nav->setCurrentRow(11);
+    window.findChild<QToolButton *>("settingsAdvanced")->click();
+    const auto choose = [&window](const char *name, int value) {
+        auto *option = window.findChild<QComboBox *>(name);
+        option->setCurrentIndex(option->findData(value));
+    };
+    choose("settingsTextSize", 14);
+    choose("settingsDetailSize", 17);
+    choose("settingsCodeSize", 15);
+    QVERIFY(heading->font().pointSizeF() > initialHeadingSize);
+    QCOMPARE(nav->font().pointSize(), 14);
+    QCOMPARE(document->document()->defaultFont().pointSize(), 17);
+    QCOMPARE(document->document()->firstBlock().blockFormat().headingLevel(), 2);
+    QCOMPARE(document->document()->toMarkdown(), markdown);
+    QCOMPARE(log->document()->defaultFont().pointSize(), 15);
+    window.findChild<QAbstractButton *>("settingsDark")->click();
+    nav->setCurrentRow(7);
+    QList<QPlainTextEdit *> outputs = window.findChildren<QPlainTextEdit *>("verificationOutput");
+    QCOMPARE(outputs.size(), 2);
+    for (auto *view : outputs) QCOMPARE(view->document()->defaultFont().pointSize(), 15);
+
+    nav->setCurrentRow(2);
+    auto *editor = window.findChild<QWidget *>("planningWorkspace");
+    QVERIFY(editor);
+    auto *tabs = editor->findChild<QTabWidget *>();
+    QVERIFY(tabs);
+    tabs->setCurrentIndex(1);
+    auto *criteria = editor->findChild<QTableWidget *>("planCriteria");
+    auto *requirements = editor->findChild<QTableWidget *>("planRequirements");
+    auto *scope = qobject_cast<QScrollArea *>(tabs->currentWidget());
+    QVERIFY(criteria && requirements && scope);
+    scope->ensureWidgetVisible(criteria, 0, 0);
+    auto *columns = criteria->horizontalHeader();
+    QTRY_COMPARE(columns->length(), criteria->viewport()->width());
+    QTRY_COMPARE(requirements->horizontalHeader()->length(), requirements->viewport()->width());
+    const int startingWidth = columns->sectionSize(1);
+    const QPoint edge(columns->sectionViewportPosition(1) + startingWidth - 1, columns->height() / 2);
+    const QPoint target = edge + QPoint(-44, 0);
+    QTest::mousePress(columns->viewport(), Qt::LeftButton, Qt::NoModifier, edge);
+    QTest::mouseMove(columns->viewport(), target);
+    QTest::mouseRelease(columns->viewport(), Qt::LeftButton, Qt::NoModifier, target);
+    QTRY_COMPARE(columns->length(), criteria->viewport()->width());
+    const int customWidth = columns->sectionSize(1);
+    QVERIFY(customWidth < startingWidth);
+    const QString widthKey = "workspace/columns/planCriteria";
+    QCOMPARE(preferences.value(widthKey).toList().value(1).toInt(), customWidth);
+    // Resize through the workspace divider so display window limits cannot mask the viewport change.
+    auto *splitter = qobject_cast<QSplitter *>(tabs->parentWidget());
+    QVERIFY(splitter);
+    const auto widths = splitter->sizes();
+    const auto originalViewport = criteria->viewport()->width();
+    splitter->setSizes({widths.at(0) - 40, widths.at(1) + 40});
+    QTRY_VERIFY(criteria->viewport()->width() > originalViewport);
+    QTRY_COMPARE(columns->length(), criteria->viewport()->width());
+    QCOMPARE(columns->sectionSize(1), customWidth);
+    splitter->setSizes(widths);
+    QTRY_COMPARE(criteria->viewport()->width(), originalViewport);
+    QTRY_COMPARE(columns->length(), criteria->viewport()->width());
+    scope->ensureWidgetVisible(criteria, 0, 0);
+    if (!output.isEmpty())
+        QVERIFY(window.grab().save(QDir(output).filePath("planning-fill-dark.png")));
+
+    window.close();
+    QSettings saved(preferences.fileName(), QSettings::IniFormat);
+    Dashboard reopened(connection_, saved);
+    reopened.resize(wide);
+    reopened.show();
+    reopened.findChild<QListWidget *>("navigation")->setCurrentRow(2);
+    auto *newEditor = reopened.findChild<QWidget *>("planningWorkspace");
+    QVERIFY(newEditor);
+    newEditor->findChild<QTabWidget *>()->setCurrentIndex(1);
+    auto *reopenedCriteria = newEditor->findChild<QTableWidget *>("planCriteria");
+    QVERIFY(reopenedCriteria);
+    QTRY_COMPARE(reopenedCriteria->columnWidth(1), customWidth);
+    reopened.findChild<QListWidget *>("navigation")->setCurrentRow(3);
+    auto *newDocument = reopened.findChild<QTextBrowser *>("detail");
+    auto *newRecords = reopened.findChild<QTableView *>("records");
+    QTRY_COMPARE(newRecords->model()->rowCount(), 2);
+    reopened.findChild<QPushButton *>("related")->click();
+    QTRY_VERIFY(newDocument->toPlainText().contains("Requirements from test snapshot"));
+    QCOMPARE(newDocument->document()->defaultFont().pointSize(), 17);
+    QCOMPARE(newDocument->document()->firstBlock().blockFormat().headingLevel(), 2);
+    if (!output.isEmpty())
+        QVERIFY(newRecords->horizontalHeader()->grab().save(QDir(output).filePath("sort-arrow-dark.png")));
 }
 
 void DashboardTest::workspaceSettingsAndResize()

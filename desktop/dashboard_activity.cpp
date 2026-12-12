@@ -1,4 +1,6 @@
 #include "dashboard_activity.h"
+#include "dashboard_columns.h"
+#include "dashboard_typography.h"
 
 #include "dashboard_workflow.h"
 
@@ -348,7 +350,6 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
     table_->verticalHeader()->hide();
     auto *header = table_->horizontalHeader();
     header->setSectionsMovable(true);
-    header->setStretchLastSection(true);
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(header, &QWidget::customContextMenuRequested, this, [this, header](const QPoint &position) {
         showColumnsMenu(header->viewport()->mapToGlobal(position));
@@ -357,8 +358,6 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
     model_->setSortRole(SortRole);
     table_->setModel(model_);
     table_->sortByColumn(3, Qt::DescendingOrder);
-    const QList<int> widths{160, 76, 95, 138, 82, 130, 160};
-    for (int column = 0; column < widths.size(); ++column) table_->setColumnWidth(column, widths.at(column));
     if (!header->restoreState(preferences_.value(preferencesKey("columns")).toByteArray()) ||
         header->hiddenSectionCount() == model_->columnCount()) {
         for (int column = 0; column < model_->columnCount(); ++column) table_->showColumn(column);
@@ -366,12 +365,12 @@ DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &pref
     const auto saveHeader = [this, header] {
         preferences_.setValue(preferencesKey("columns"), header->saveState());
     };
-    connect(header, &QHeaderView::sectionResized, this, saveHeader);
+    new DashboardColumns(table_, preferences_, preferencesKey("columnWidths"), {160, 76, 95, 138, 82, 130, 160});
     connect(header, &QHeaderView::sectionMoved, this, saveHeader);
     connect(header, &QHeaderView::sortIndicatorChanged, this, saveHeader);
     split->addWidget(table_);
     if (!monitor_) {
-        detail_ = new QPlainTextEdit;
+        detail_ = new DashboardCodeView;
         detail_->setObjectName("activityDetail");
         detail_->setReadOnly(true);
         detail_->setTabChangesFocus(true);

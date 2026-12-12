@@ -32,7 +32,7 @@ bool reportExportOverwritesSource(const QString &destination, const QString &rep
 
 void requestVerification(QWidget *owner, const DashboardConnection &source, const DashboardConnection &target,
                          bool vietnamese, const QString &action, const QJsonObject &request, WorkspaceReply reply);
-QWidget *makePlanningWorkspace(const DashboardConnection &connection, bool vietnamese, QWidget *parent);
+QWidget *makePlanningWorkspace(const DashboardConnection &connection, bool vietnamese, QSettings &preferences, QWidget *parent);
 void focusPlanningRecord(QWidget *workspace, const QString &id);
 void retranslatePlanningWorkspace(QWidget *workspace, bool vietnamese);
 QWidget *makeProgressView(const DashboardConnection &connection, bool vietnamese, QWidget *parent = nullptr);

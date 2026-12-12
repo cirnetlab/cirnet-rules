@@ -181,7 +181,7 @@ int main(int argc, char **argv)
     }
     if (query == "Task") {
         entries.append(QJsonObject{{"id", "Task source"}, {"status", "PASS"},
-                                   {"data", QJsonObject{{"text", "Requirements from test snapshot\n\n![Pinned image](local.png)"},
+                                   {"data", QJsonObject{{"text", "## Requirements from test snapshot\n\nBody with **emphasis** and `code`.\n\n![Pinned image](local.png)"},
                                                         {"path", "tasks/nv-002.md"}, {"sha256", QString(64, 'c')}}}});
     }
     if (query == "TaskHandoff" || query == "TaskVerification") {

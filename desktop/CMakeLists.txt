@@ -19,15 +19,15 @@ set(CIRNET_DASHBOARD_QT_AVAILABLE ON CACHE INTERNAL "Qt Dashboard dependencies d
 
 add_library(cirnet_dashboard STATIC
     core_client.cpp dashboard_process.cpp dashboard.cpp dashboard_activity.cpp dashboard_pages.cpp dashboard_registry.cpp
-    dashboard_settings.cpp dashboard_workflow.cpp dashboard_search.cpp dashboard_cards.cpp)
+    dashboard_settings.cpp dashboard_workflow.cpp dashboard_search.cpp dashboard_cards.cpp dashboard_columns.cpp)
 target_sources(cirnet_dashboard PRIVATE dashboard_settings.h)
 qt_add_resources(cirnet_dashboard "dashboard_glyphs"
     PREFIX "/cirnet"
     FILES
-        icons/chevron-light.png icons/chevron-dark.png
-        icons/chevron-up-light.png icons/chevron-up-dark.png
-        icons/chevron-left-light.png icons/chevron-left-dark.png
-        icons/chevron-right-light.png icons/chevron-right-dark.png
+        icons/chevron-light.svg icons/chevron-dark.svg
+        icons/chevron-up-light.svg icons/chevron-up-dark.svg
+        icons/chevron-left-light.svg icons/chevron-left-dark.svg
+        icons/chevron-right-light.svg icons/chevron-right-dark.svg
         icons/check-light.svg icons/check-dark.svg)
 target_include_directories(cirnet_dashboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cirnet_dashboard PUBLIC Qt6::Widgets)

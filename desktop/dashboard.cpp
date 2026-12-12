@@ -1,5 +1,7 @@
 #include "dashboard.h"
 #include "dashboard_icons.h"
+#include "dashboard_columns.h"
+#include "dashboard_typography.h"
 #include "dashboard_activity.h"
 #include "dashboard_cards.h"
 #include "dashboard_search.h"
@@ -204,6 +206,8 @@ public:
 
     void markdown(const QString &source)
     {
+        ensurePolished();
+        document()->setDefaultFont(font());
         document()->setMarkdown(source, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
         // Local documents are shown as content. Links have no implicit navigation authority.
         QList<QPair<int,int>> links;
@@ -228,6 +232,14 @@ public:
         moveCursor(QTextCursor::Start);
     }
 
+protected:
+    bool event(QEvent *event) override
+    {
+        const bool handled = QTextBrowser::event(event);
+        if (dashboardFontEvent(event->type()))
+            document()->setDefaultFont(font());
+        return handled;
+    }
 };
 
 void paintNavigationGlyph(QPainter &painter, int index, const QColor &ink)
@@ -413,7 +425,7 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     collapse_ = new QPushButton;
     collapse_->setObjectName("collapse");
     collapse_->setFixedWidth(38);
-    collapse_->setIconSize({24, 24});
+    collapse_->setIconSize({20, 20});
     collapse_->setIcon(navigationIcon(14, QColor("#e1edff")));
     identity->addWidget(brand_, 1);
     identity->addWidget(collapse_);
@@ -422,7 +434,7 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     navigation_->setObjectName("navigation");
     navigation_->setItemDelegate(new NavigationGroups(navigation_));
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    navigation_->setIconSize({26, 26});
+    navigation_->setIconSize({20, 20});
     for (size_t index = 0; index < pages.size(); ++index)
         navigation_->addItem(new QListWidgetItem);
     if (!connection_.fixture) navigation_->item(3)->setHidden(true);
@@ -639,11 +651,6 @@ QWidget *Dashboard::makeRecordWorkspace()
     table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     table_->verticalHeader()->hide();
     table_->verticalHeader()->setDefaultSectionSize(40);
-    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    table_->horizontalHeader()->resizeSection(0, 265);
-    table_->horizontalHeader()->resizeSection(1, 135);
-    table_->horizontalHeader()->resizeSection(2, 100);
-    table_->horizontalHeader()->setStretchLastSection(true);
     installColumnMenu(table_, "taskTableHeader");
     connect(recordColumns_, &QPushButton::clicked, this, [this] {
         showColumnMenu(table_, "taskTableHeader", recordColumns_->mapToGlobal(QPoint(0, recordColumns_->height())));
@@ -871,10 +878,10 @@ void Dashboard::installColumnMenu(QTableView *table, const QString &preference)
     header->setSectionsMovable(true);
     const auto saved = preferences_.value(preference).toByteArray();
     if (!saved.isEmpty() && header->restoreState(saved)) table->showColumn(0);
+    new DashboardColumns(table, preferences_, preference + "Widths", {265, 135, 100, 190});
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     const auto save = [this, header, preference] { preferences_.setValue(preference, header->saveState()); };
     connect(header, &QHeaderView::sectionMoved, this, save);
-    connect(header, &QHeaderView::sectionResized, this, save);
     connect(header, &QHeaderView::sortIndicatorChanged, this, save);
     connect(header, &QHeaderView::customContextMenuRequested, table, [this, table, header, preference](const auto &at) {
         showColumnMenu(table, preference, header->mapToGlobal(at));
@@ -1257,7 +1264,7 @@ QWidget *Dashboard::workspaceFor(const QString &key)
             archive->setObjectName("legacyTaskRecords");
             connect(archive, &QPushButton::clicked, this, [this] { navigate("Tasks"); });
             layout->addWidget(archive, 0, Qt::AlignRight);
-            layout->addWidget(makePlanningWorkspace(connection_, vietnamese_, container), 1);
+            layout->addWidget(makePlanningWorkspace(connection_, vietnamese_, preferences_, container), 1);
             page = container;
         } else if (key == "Quality" || key == "Benchmark") {
             auto *verification = makeVerificationWorkspace(connection_, vietnamese_, key == "Benchmark", preferences_, surface_);
@@ -1892,7 +1899,8 @@ void Dashboard::updateChrome()
 
 void Dashboard::adaptLayout()
 {
-    rail_->setFixedWidth(compact_ ? 66 : width() < 960 ? 190 : 225);
+    const int railWidth = (width() < 960 ? 190 : 225) + 15 * qMax(0, fontSize_ - 10);
+    rail_->setFixedWidth(compact_ ? 66 : qMin(railWidth, width() / 3));
     const auto direction = width() - rail_->width() < 816 ? Qt::Vertical : Qt::Horizontal;
     if (recordsSplit_->orientation() != direction) {
         recordsSplit_->setOrientation(direction);
@@ -1990,6 +1998,14 @@ void Dashboard::applyAppearance()
     const auto density = appearance_.density;
     theme["controlPadding"] = density == DashboardAppearance::Density::Compact ? "3px 7px"
         : density == DashboardAppearance::Density::Comfortable ? "9px 12px" : "6px 9px";
+    const auto relativeText = [this](double scale) {
+        return QString::number(fontSize_ * scale, 'f', 2) + "pt";
+    };
+    theme["interfaceSize"] = relativeText(1.0);
+    theme["searchTitleSize"] = relativeText(1.2);
+    theme["panelTitleSize"] = relativeText(1.275);
+    theme["brandSize"] = relativeText(1.65);
+    theme["headingSize"] = relativeText(2.175);
     theme["detailSize"] = QString::number(appearance_.detailSize) + "pt";
     theme["codeSize"] = QString::number(appearance_.codeSize) + "pt";
     QPalette colors = palette();
@@ -2007,13 +2023,13 @@ void Dashboard::applyAppearance()
     QString style = QString::fromLatin1(R"(
         QMainWindow, QWidget#canvas, QScrollArea, QWidget#dashboardViewport, QWidget#dashboardContent,
         QWidget#dashboardSettings, QWidget#progressView, QWidget#dashboardCardsSurface { background: @canvas@; }
-        QWidget { color: @ink@; }
+        QWidget { color: @ink@; font-size: @interfaceSize@; }
         QAbstractItemView { outline: 0; }
         QAbstractItemView::item { border: 1px solid transparent; }
         QAbstractItemView::item:focus { border-color: @focus@; }
         QFrame#rail { background: #102643; }
         QWidget#workspaceSearchPanel { background: @panel@; border: 1px solid @line@; border-radius: 12px; }
-        QLabel#workspaceSearchTitle { font-weight: 700; font-size: 16px; }
+        QLabel#workspaceSearchTitle { font-weight: 700; font-size: @searchTitleSize@; }
         QLineEdit#workspaceSearchInput { background: @soft@; min-height: 23px; padding: 6px 12px; }
         QPushButton#workspaceSearchClose { color: @muted@; background: @soft@; }
         QListWidget#workspaceSearchResults { background: @panel@; outline: 0; border: 0;
@@ -2025,7 +2041,7 @@ void Dashboard::applyAppearance()
         QListWidget#workspaceSearchResults::item:focus { border-color: transparent; }
         QLabel#workspaceSearchFeedback { color: @muted@; padding: 4px 1px; }
         QPushButton#workspaceSearch { padding-left: 11px; padding-right: 12px; }
-        QLabel#brand { color: #8fe6f8; font-size: 22px; font-weight: 800; padding-left: 7px; }
+        QLabel#brand { color: #8fe6f8; font-size: @brandSize@; font-weight: 800; padding-left: 7px; }
         QListWidget#navigation { background: #102643; border: 0; outline: 0; }
         QListWidget#navigation::item {
             color: #e6f0fc; min-height: 35px; padding: 3px 6px; border: 1px solid transparent; border-radius: 7px;
@@ -2035,7 +2051,7 @@ void Dashboard::applyAppearance()
         QListWidget#navigation::item:focus { border-color: #8fe6f8; }
         QPushButton#collapse { background: #1b3859; color: #e6f0fc; border: 1px solid #355579; }
         QPushButton#collapse:hover { background: #245589; }
-        QLabel#heading { font-size: 29px; font-weight: 760; }
+        QLabel#heading { font-size: @headingSize@; font-weight: 760; }
         QLabel#source, QLabel#availability, QLabel#meta, QLabel#statLabel, QLabel[muted="true"] { color: @muted@; }
         QLabel#notice { background: @soft@; border: 1px solid @line@; border-radius: 6px; padding: 6px 9px; }
         QFrame#workspaceToast { background: @panel@; border: 1px solid @line@; border-left: 4px solid @accent@; border-radius: 9px; }
@@ -2043,9 +2059,9 @@ void Dashboard::applyAppearance()
         QFrame#workspaceToast[severity="warning"] { border-left-color: #bb7a25; }
         QFrame#workspaceToast[severity="error"] { border-left-color: #d15668; }
         QLabel#workspaceToastTitle { font-weight: 700; }
-        QPushButton#workspaceToastClose { border: 0; padding: 0 6px; min-height: 22px; font-size: 17px; }
-        QLabel#panelTitle { font-size: 17px; font-weight: 710; }
-        QLabel#metric { font-size: 29px; font-weight: 760; }
+        QPushButton#workspaceToastClose { border: 0; padding: 0 6px; min-height: 22px; font-size: @panelTitleSize@; }
+        QLabel#panelTitle { font-size: @panelTitleSize@; font-weight: 710; }
+        QLabel#metric { font-size: @headingSize@; font-weight: 760; }
         QFrame#panel { background: @panel@; border: 1px solid @line@; border-radius: 11px; }
         QLabel#badge { color: @muted@; background: @soft@; border-radius: 6px; padding: 3px 7px; }
         QLabel#badge[severity="positive"] { color: @good@; }
@@ -2061,17 +2077,19 @@ void Dashboard::applyAppearance()
         QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right;
             width: 27px; border: 0; background: transparent; }
         QComboBox::down-arrow, QHeaderView::down-arrow {
-            image: url(:/cirnet/icons/chevron-@chevron@.png); width: 12px; height: 8px;
+            image: url(:/cirnet/icons/chevron-@chevron@.svg); width: 12px; height: 8px;
         }
-        QHeaderView::up-arrow {
-            image: url(:/cirnet/icons/chevron-up-@chevron@.png); width: 12px; height: 8px;
+        QHeaderView::up-arrow, QHeaderView::down-arrow {
+            subcontrol-origin: border; subcontrol-position: center right; right: 9px;
+            width: 12px; height: 8px;
         }
+        QHeaderView::up-arrow { image: url(:/cirnet/icons/chevron-up-@chevron@.svg); }
         QMenu::item { padding: 6px 26px 6px 25px; border-radius: 5px; }
         QMenu#dashboardCardOptions::indicator { width: 16px; height: 16px; left: 5px; }
         QMenu#dashboardCardOptions::indicator:unchecked { image: none; }
         QMenu#dashboardCardOptions::indicator:checked { image: url(:/cirnet/icons/check-@chevron@.svg); }
-        QMenu::right-arrow { image: url(:/cirnet/icons/chevron-right-@chevron@.png); width: 8px; height: 12px; }
-        QMenu::left-arrow { image: url(:/cirnet/icons/chevron-left-@chevron@.png); width: 8px; height: 12px; }
+        QMenu::right-arrow { image: url(:/cirnet/icons/chevron-right-@chevron@.svg); width: 8px; height: 12px; }
+        QMenu::left-arrow { image: url(:/cirnet/icons/chevron-left-@chevron@.svg); width: 8px; height: 12px; }
         QComboBox QAbstractItemView { background: @panel@; color: @ink@; selection-background-color: @selection@; }
         QFrame#panelDivider { color: @line@; }
         QLineEdit { min-height: 19px; }
@@ -2101,7 +2119,9 @@ void Dashboard::applyAppearance()
             background: @selection@; color: @ink@;
         }
         QHeaderView::section { background: @soft@; border: 0; padding: 8px; font-weight: 650; }
+        QHeaderView { background: @soft@; }
         QHeaderView::section:horizontal { border-right: 1px solid @line@; border-bottom: 1px solid @line@; }
+        QHeaderView::section:horizontal:checked { padding-right: 28px; }
         QHeaderView::section:horizontal:hover { border-right-color: @focus@; }
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }
@@ -2111,7 +2131,7 @@ void Dashboard::applyAppearance()
             text-align: center; min-height: 18px; }
         QProgressBar::chunk { background: @selection@; border-radius: 4px; }
         QTextBrowser { font-size: @detailSize@; }
-        QPlainTextEdit { font-size: @codeSize@; }
+        QPlainTextEdit[dashboardCode="true"] { font-size: @codeSize@; }
         QPlainTextEdit { padding: 6px; selection-background-color: @selection@; selection-color: @ink@; }
         QTabBar::tab { color: @muted@; background: transparent; border: 0;
             border-bottom: 2px solid transparent; padding: 7px 13px; }
@@ -2130,4 +2150,5 @@ void Dashboard::applyAppearance()
     for (auto it = theme.cbegin(); it != theme.cend(); ++it)
         style.replace("@" + it.key() + "@", it.value());
     setStyleSheet(style);
+    adaptLayout();
 }

@@ -1,4 +1,6 @@
 #include "dashboard_registry.h"
+#include "dashboard_columns.h"
+#include "dashboard_typography.h"
 #include "dashboard_process.h"
 #include "dashboard_workflow.h"
 
@@ -212,9 +214,6 @@ QTableView *catalog(QSortFilterProxyModel *proxy, const char *name)
     view->setAlternatingRowColors(true);
     view->setWordWrap(false);
     view->verticalHeader()->hide();
-    view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    view->horizontalHeader()->setDefaultSectionSize(145);
-    view->horizontalHeader()->setStretchLastSection(true);
     return view;
 }
 
@@ -408,7 +407,7 @@ struct RepositoryWorkspace::State : QObject {
         remove = action(buttons, "repositoryRemove");
         buttons->addStretch();
         review->addLayout(buttons);
-        info = new QPlainTextEdit;
+        info = new DashboardCodeView;
         info->setObjectName("repositoryDetails");
         info->setReadOnly(true);
         review->addWidget(info, 1);
@@ -430,11 +429,9 @@ struct RepositoryWorkspace::State : QObject {
         if (entries.isEmpty() && !base.isEmpty())
             path->setText(QDir::toNativeSeparators(base));
         applyLanguage(vietnamese);
-        table->setColumnWidth(1, 225);
-        table->setColumnWidth(3, 270);
-        table->setColumnWidth(5, 210);
         if (!layoutHeader.isEmpty())
             table->horizontalHeader()->restoreState(layoutHeader);
+        new DashboardColumns(table, settings, "workspace/repositoryColumnWidths", {145, 225, 145, 270, 145, 210});
 
         connect(search, &QLineEdit::textChanged, this, [this](const QString &query) {
             proxy->setFilterFixedString(query);
@@ -443,7 +440,7 @@ struct RepositoryWorkspace::State : QObject {
         connect(splitter, &QSplitter::splitterMoved, this, [this] {
             settings.setValue("workspace/repositorySplitter", splitter->saveState());
         });
-        connect(table->horizontalHeader(), &QHeaderView::sectionResized, this, [this] {
+        connect(table->horizontalHeader(), &QHeaderView::sortIndicatorChanged, this, [this] {
             settings.setValue("workspace/repositoryColumns", table->horizontalHeader()->saveState());
         });
         connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged, this, [this](const QModelIndex &row) {
@@ -1138,8 +1135,9 @@ struct ToolsWorkspace::State : QObject {
         toolProxy->setFilterKeyColumn(-1);
         toolProxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
         toolTable = catalog(toolProxy, "toolTable");
+        new DashboardColumns(toolTable, settings, "workspace/toolColumnWidths", {160, 130, 240, 180});
         toolsLayout->addWidget(toolTable, 3);
-        toolInfo = new QPlainTextEdit;
+        toolInfo = new DashboardCodeView;
         toolInfo->setObjectName("toolDetails");
         toolInfo->setReadOnly(true);
         toolsLayout->addWidget(toolInfo, 1);
@@ -1223,7 +1221,7 @@ struct ToolsWorkspace::State : QObject {
         auto *outputPage = new QWidget;
         auto *right = new QVBoxLayout(outputPage);
         right->setContentsMargins(8, 0, 0, 0);
-        previewText = new QPlainTextEdit;
+        previewText = new DashboardCodeView;
         previewText->setObjectName("productProfileResult");
         previewText->setReadOnly(true);
         right->addWidget(previewText, 1);

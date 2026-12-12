@@ -1,5 +1,7 @@
 
 #include "dashboard_workflow.h"
+#include "dashboard_columns.h"
+#include "dashboard_typography.h"
 #include "dashboard_process.h"
 #include "dashboard_icons.h"
 #include "dashboard_registry.h"
@@ -115,9 +117,9 @@ QPushButton *button(QBoxLayout *layout, const QString &text, const char *name, b
     return control;
 }
 
-QPlainTextEdit *textArea(bool readOnly, const char *name)
+QPlainTextEdit *textArea(bool readOnly, const char *name, bool code = false)
 {
-    auto *area = new QPlainTextEdit;
+    auto *area = readOnly || code ? new DashboardCodeView : new QPlainTextEdit;
     area->setObjectName(name);
     area->setReadOnly(readOnly);
     area->setTabChangesFocus(true);
@@ -224,11 +226,15 @@ using Fields = QList<QPair<QString, QString>>;
 
 class PlanScopeEditor final : public QScrollArea {
 public:
-    PlanScopeEditor(const Copy &copy, QWidget *parent) : QScrollArea(parent)
+    PlanScopeEditor(const Copy &copy, QSettings &preferences, QWidget *parent) : QScrollArea(parent)
     {
         setWidgetResizable(true);
         setFrameShape(QFrame::NoFrame);
+        viewport()->setObjectName("dashboardViewport");
+        viewport()->setAttribute(Qt::WA_StyledBackground);
         auto *content = new QWidget;
+        content->setObjectName("dashboardContent");
+        content->setAttribute(Qt::WA_StyledBackground);
         auto *layout = new QVBoxLayout(content);
         auto *form = new QFormLayout;
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -253,7 +259,7 @@ public:
             {"dependencies", copy("Dependency IDs", "ID phụ thuộc")}, {"references", copy("Reference files", "Tệp tham chiếu")},
             {"specification", copy("Specification", "Đặc tả")}};
         for (const auto &[key, title] : lists) {
-            auto *field = textArea(false, "");
+            auto *field = textArea(false, "", key == "specification");
             field->setObjectName("planField-" + key);
             field->setMaximumHeight(86);
             if (key != "specification")
@@ -263,7 +269,7 @@ public:
             connect(field, &QPlainTextEdit::textChanged, this, [this] { notify(); });
         }
         layout->addLayout(form);
-        const auto makeTable = [this, &copy, layout](const QString &name, const QString &title, const QStringList &headers) {
+        const auto makeTable = [this, &copy, &preferences, layout](const QString &name, const QString &title, const QStringList &headers) {
             layout->addWidget(caption(title, "panelTitle"));
             auto *table = new QTableWidget(0, headers.size());
             table->setObjectName(name);
@@ -272,25 +278,15 @@ public:
             layout->addWidget(table);
             table->setHorizontalHeaderLabels(headers);
             auto *header = table->horizontalHeader();
-            header->setSectionResizeMode(QHeaderView::Interactive);
-            header->setStretchLastSection(false);
             header->setSectionsClickable(true);
-            header->setMouseTracking(true);
             for (int column = 0; column < headers.size(); ++column)
                 table->horizontalHeaderItem(column)->setToolTip(headers.at(column));
-            QTimer::singleShot(0, table, [table, header] {
-                table->ensurePolished();
-                header->ensurePolished();
-                for (int column = 0; column < header->count(); ++column) {
-                    const auto width = qMax(header->sectionSizeHint(column), column == 1 ? 300 : 0);
-                    header->resizeSection(column, width + 12);
-                }
-            });
+            auto *columns = new DashboardColumns(table, preferences, "workspace/columns/" + name, {45, 300, 175});
             header->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(header, &QHeaderView::customContextMenuRequested, table, [&copy, header, table](const QPoint &point) {
+            connect(header, &QHeaderView::customContextMenuRequested, table, [&copy, header, table, columns](const QPoint &point) {
                 QMenu menu(table);
                 auto *fit = menu.addAction(copy("Fit columns to contents", "Vừa độ rộng theo nội dung"));
-                if (menu.exec(header->mapToGlobal(point)) == fit) table->resizeColumnsToContents();
+                if (menu.exec(header->mapToGlobal(point)) == fit) columns->fitContents();
             });
             auto *actions = new QHBoxLayout;
             auto *add = button(actions, copy("Add row", "Thêm dòng"), "");
@@ -419,7 +415,7 @@ private:
 
 class PlanningWorkspace final : public QWidget {
 public:
-    PlanningWorkspace(const DashboardConnection &source, Copy copy, QWidget *parent)
+    PlanningWorkspace(const DashboardConnection &source, Copy copy, QSettings &preferences, QWidget *parent)
         : QWidget(parent), source_(source), copy_(copy)
     {
         copy_.translations = &translations_;
@@ -475,7 +471,7 @@ public:
         form->addRow(copy_("Description", "Mô tả"), description_);
         tabs->addTab(general, copy_("Details", "Chi tiết"));
 
-        scopeEditor_ = new PlanScopeEditor(copy_, tabs);
+        scopeEditor_ = new PlanScopeEditor(copy_, preferences, tabs);
         tabs->addTab(scopeEditor_, copy_("Scope and criteria", "Phạm vi và tiêu chí"));
         history_ = textArea(true, "planHistory");
         tabs->addTab(history_, copy_("History and evidence", "Lịch sử và bằng chứng"));
@@ -1436,7 +1432,7 @@ private:
         layout->addWidget(trend);
         auto *table = new QTableWidget(history.size(), 4, dialog);
         table->setHorizontalHeaderLabels({copy_("Finished (UTC)", "Kết thúc (UTC)"), copy_("Run", "Lượt chạy"), "p50 (ms)", "p95 (ms)"});
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        new DashboardColumns(table, preferences_, "workspace/columns/benchmarkHistory", {170, 120, 95, 95});
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->verticalHeader()->hide();
         for (int row = 0; row < history.size(); ++row) {
@@ -1541,7 +1537,7 @@ private:
         auto *table = new QTableWidget(0, 2, dialog);
         table->setObjectName("benchmarkSamples");
         table->setHorizontalHeaderLabels({copy_("Sample", "Mẫu"), copy_("Duration (ms)", "Thời gian (ms)")});
-        table->horizontalHeader()->setStretchLastSection(true);
+        new DashboardColumns(table, preferences_, "workspace/columns/benchmarkSamples", {95, 145});
         table->verticalHeader()->hide();
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         layout->addWidget(table, 1);
@@ -1987,9 +1983,9 @@ void requestVerification(QWidget *owner, const DashboardConnection &source, cons
     invoke(owner, source, Copy{vietnamese}, Workflow::verification, action, request, {}, std::move(reply), target);
 }
 
-QWidget *makePlanningWorkspace(const DashboardConnection &connection, bool vietnamese, QWidget *parent)
+QWidget *makePlanningWorkspace(const DashboardConnection &connection, bool vietnamese, QSettings &preferences, QWidget *parent)
 {
-    return new PlanningWorkspace(connection, Copy{vietnamese}, parent);
+    return new PlanningWorkspace(connection, Copy{vietnamese}, preferences, parent);
 }
 
 void focusPlanningRecord(QWidget *workspace, const QString &id)
