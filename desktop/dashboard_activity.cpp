@@ -2,36 +2,48 @@
 
 #include "dashboard_workflow.h"
 
+#include <QAbstractTextDocumentLayout>
+#include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QFrame>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPainter>
-#include <QMouseEvent>
 #include <QMap>
-#include <algorithm>
-#include <iterator>
-#include <utility>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPageSize>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSet>
+#include <QSettings>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStandardItemModel>
 #include <QTableView>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
 #include <QVBoxLayout>
+#include <QXmlStreamWriter>
+#include <algorithm>
+#include <iterator>
+#include <utility>
 
 namespace {
+constexpr int PageSize = 40;
+constexpr int SortRole = Qt::UserRole + 1;
+
 QString pretty(const QJsonObject &value)
 {
     return QString::fromUtf8(QJsonDocument(value).toJson());
@@ -113,14 +125,132 @@ private:
 QString csvCell(QString value)
 {
     // Spreadsheet applications can otherwise interpret an untrusted string as a formula.
-    if (!value.isEmpty() && QStringLiteral("=+-@\t\r\n").contains(value.front()))
+    const auto trimmed = value.trimmed();
+    if ((!trimmed.isEmpty() && QStringLiteral("=+-@").contains(trimmed.front())) ||
+        (!value.isEmpty() && QStringLiteral("\t\r\n").contains(value.front())))
         value.prepend('\'');
     return '"' + value.replace('"', "\"\"") + '"';
 }
+
+const QStringList SummaryFields{"runId", "checkId", "kind", "status", "state", "startedAt",
+    "completedAt", "durationMs", "repository", "revision", "reportPath"};
+
+QString summaryValue(const QJsonObject &run, const QString &key)
+{
+    const auto value = run.value(key);
+    return value.isDouble() ? QString::number(value.toDouble(), 'g', 16) : value.toString();
 }
 
-DashboardActivity::DashboardActivity(DashboardConnection source, bool vietnamese, bool monitor, QWidget *parent)
-    : QWidget(parent), source_(std::move(source)), target_(source_), vietnamese_(vietnamese), monitor_(monitor)
+QByteArray summaryCsv(const QJsonArray &runs)
+{
+    QByteArray bytes = QByteArray::fromHex("efbbbf");
+    bytes += "workload,result,state,started,repository,run_id\r\n";
+    for (const auto &item : runs) {
+        const auto run = item.toObject();
+        QStringList cells;
+        for (const auto *field : {"checkId", "status", "state", "startedAt", "repository", "runId"})
+            cells << csvCell(run.value(field).toString());
+        bytes += (cells.join(',') + "\r\n").toUtf8();
+    }
+    return bytes;
+}
+
+bool writeSpreadsheet(QIODevice &output, const QJsonArray &runs)
+{
+    QXmlStreamWriter xml(&output);
+    const auto ns = QStringLiteral("urn:schemas-microsoft-com:office:spreadsheet");
+    xml.writeStartDocument();
+    xml.writeProcessingInstruction("mso-application", "progid=\"Excel.Sheet\"");
+    xml.writeStartElement("Workbook");
+    xml.writeDefaultNamespace(ns);
+    xml.writeNamespace(ns, "ss");
+    xml.writeStartElement("Worksheet");
+    xml.writeAttribute(ns, "Name", "Run summaries");
+    xml.writeStartElement("Table");
+    const auto cell = [&xml, &ns](const QString &value, const QString &type) {
+        xml.writeStartElement("Cell");
+        xml.writeStartElement("Data");
+        xml.writeAttribute(ns, "Type", type);
+        xml.writeCharacters(value);
+        xml.writeEndElement();
+        xml.writeEndElement();
+    };
+    xml.writeStartElement("Row");
+    for (const auto &field : SummaryFields) cell(field, "String");
+    xml.writeEndElement();
+    for (const auto &item : runs) {
+        const auto run = item.toObject();
+        xml.writeStartElement("Row");
+        for (const auto &field : SummaryFields)
+            cell(summaryValue(run, field), run.value(field).isDouble() ? "Number" : "String");
+        xml.writeEndElement();
+    }
+    xml.writeEndDocument();
+    return !xml.hasError();
+}
+
+bool writePdf(QIODevice &output, const QJsonArray &runs, const QString &title, const QStringList &labels)
+{
+    QPdfWriter writer(&output);
+    writer.setTitle(title);
+    writer.setCreator("CIRNET Testing");
+    writer.setResolution(72);
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setPageMargins(QMarginsF(36, 36, 36, 36), QPageLayout::Point);
+    const auto page = writer.pageLayout().paintRectPixels(writer.resolution());
+    QTextDocument document;
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    document.setDefaultTextOption(option);
+    document.setPageSize(page.size());
+    document.setDocumentMargin(0);
+    QTextCursor cursor(&document);
+    QTextBlockFormat titleFormat;
+    titleFormat.setHeadingLevel(1);
+    cursor.setBlockFormat(titleFormat);
+    cursor.insertText(title);
+    for (const auto &item : runs) {
+        const auto run = item.toObject();
+        QTextBlockFormat heading;
+        heading.setHeadingLevel(2);
+        heading.setTopMargin(12);
+        heading.setBottomMargin(5);
+        cursor.insertBlock(heading);
+        cursor.insertText(run.value("runId").toString());
+        for (int column = 1; column < SummaryFields.size(); ++column) {
+            const auto value = summaryValue(run, SummaryFields.at(column));
+            if (value.isEmpty()) continue;
+            cursor.insertBlock(QTextBlockFormat{});
+            cursor.insertText(labels.at(column) + QStringLiteral("  ") + value);
+        }
+    }
+    QPainter painter;
+    if (!painter.begin(&writer)) return false;
+    const int pageCount = document.pageCount();
+    for (int number = 0; number < pageCount; ++number) {
+        if (number && !writer.newPage()) return false;
+        painter.save();
+        const QPoint offset(0, number * page.height());
+        const QRect clip(offset, page.size());
+        painter.translate(-offset);
+        painter.setClipRect(clip);
+        document.drawContents(&painter, clip);
+        painter.restore();
+    }
+    return painter.end();
+}
+
+bool commitBytes(const QString &path, const QByteArray &content)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size() && file.commit();
+}
+}
+
+DashboardActivity::DashboardActivity(DashboardConnection source, QSettings &preferences, bool vietnamese, bool monitor,
+                                     QWidget *parent)
+    : QWidget(parent), source_(std::move(source)), target_(source_), preferences_(preferences), vietnamese_(vietnamese),
+      monitor_(monitor)
 {
     setObjectName(monitor ? "monitoringActivity" : "reportLibrary");
     auto *layout = new QVBoxLayout(this);
@@ -129,6 +259,7 @@ DashboardActivity::DashboardActivity(DashboardConnection source, bool vietnamese
     search_ = new QLineEdit;
     search_->setClearButtonEnabled(true);
     search_->setObjectName("activitySearch");
+    search_->setMaxLength(256);
     kind_ = new QComboBox;
     kind_->setObjectName("activityKind");
     verdict_ = new QComboBox;
@@ -138,26 +269,34 @@ DashboardActivity::DashboardActivity(DashboardConnection source, bool vietnamese
     refresh_ = new QPushButton;
     refresh_->setObjectName("activityRefresh");
     filters->addWidget(search_, 1);
-    filters->addWidget(kind_);
-    filters->addWidget(verdict_);
-    filters->addWidget(period_);
     filters->addWidget(refresh_);
     layout->addLayout(filters);
+    auto *facets = new QHBoxLayout;
+    facets->addWidget(kind_);
+    facets->addWidget(verdict_);
+    facets->addWidget(period_);
+    facets->addStretch();
+    layout->addLayout(facets);
     state_ = new QLabel;
     state_->setObjectName("activityState");
+    state_->setTextFormat(Qt::PlainText);
     state_->setWordWrap(true);
     layout->addWidget(state_);
     summary_ = new QLabel;
-    summary_->setObjectName("panelTitle");
+    summary_->setObjectName("activitySummary");
+    summary_->setProperty("role", "panelTitle");
     summary_->setWordWrap(true);
     layout->addWidget(summary_);
+    summary_->setVisible(monitor_);
     if (monitor_) {
         plans_ = new QLabel;
+        plans_->setObjectName("activityPlans");
         plans_->setWordWrap(true);
         plans_->setTextFormat(Qt::PlainText);
         plans_->setTextInteractionFlags(Qt::TextSelectableByMouse);
         layout->addWidget(plans_);
         chart_ = new ActivityChart(this);
+        chart_->setObjectName("activityChart");
         chart_->hide();
         layout->addWidget(chart_);
         benchmarkTrend_ = new QLabel;
@@ -176,9 +315,28 @@ DashboardActivity::DashboardActivity(DashboardConnection source, bool vietnamese
     table_->setSortingEnabled(true);
     table_->setAlternatingRowColors(true);
     table_->verticalHeader()->hide();
-    table_->horizontalHeader()->setStretchLastSection(true);
+    auto *header = table_->horizontalHeader();
+    header->setSectionsMovable(true);
+    header->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(header, &QWidget::customContextMenuRequested, this, [this, header](const QPoint &position) {
+        showColumnsMenu(header->viewport()->mapToGlobal(position));
+    });
     model_ = new QStandardItemModel(0, 7, table_);
+    model_->setSortRole(SortRole);
     table_->setModel(model_);
+    table_->sortByColumn(3, Qt::DescendingOrder);
+    const QList<int> widths{160, 76, 95, 138, 82, 130, 160};
+    for (int column = 0; column < widths.size(); ++column) table_->setColumnWidth(column, widths.at(column));
+    if (!header->restoreState(preferences_.value(preferencesKey("columns")).toByteArray()) ||
+        header->hiddenSectionCount() == model_->columnCount()) {
+        for (int column = 0; column < model_->columnCount(); ++column) table_->showColumn(column);
+    }
+    const auto saveHeader = [this, header] {
+        preferences_.setValue(preferencesKey("columns"), header->saveState());
+    };
+    connect(header, &QHeaderView::sectionResized, this, saveHeader);
+    connect(header, &QHeaderView::sectionMoved, this, saveHeader);
+    connect(header, &QHeaderView::sortIndicatorChanged, this, saveHeader);
     split->addWidget(table_);
     if (!monitor_) {
         detail_ = new QPlainTextEdit;
@@ -192,48 +350,79 @@ DashboardActivity::DashboardActivity(DashboardConnection source, bool vietnamese
     auto *actions = new QHBoxLayout;
     previous_ = new QPushButton;
     next_ = new QPushButton;
+    columns_ = new QPushButton;
+    columns_->setObjectName("activityColumns");
+    views_ = new QPushButton;
+    views_->setObjectName("activitySavedFilters");
+    copy_ = new QPushButton;
+    copy_->setObjectName("activityCopyRunId");
     actions->addWidget(previous_);
     actions->addWidget(next_);
     actions->addStretch();
+    actions->addWidget(columns_);
+    actions->addWidget(views_);
+    actions->addWidget(copy_);
+    layout->addLayout(actions);
+    const auto openColumns = [this] { showColumnsMenu(columns_->mapToGlobal(QPoint(0, columns_->height()))); };
+    connect(columns_, &QPushButton::clicked, this, openColumns);
+    auto *columnShortcut = new QShortcut(QKeySequence("Alt+C"), table_);
+    columnShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(columnShortcut, &QShortcut::activated, this, openColumns);
+    connect(views_, &QPushButton::clicked, this, [this] { applySavedFilters(); });
+    connect(copy_, &QPushButton::clicked, this, [this] {
+        const auto run = selected().value("runId").toString();
+        if (!run.isEmpty()) QApplication::clipboard()->setText(run);
+    });
     if (!monitor_) {
+        auto *reportActions = new QHBoxLayout;
         baseline_ = new QComboBox;
+        baseline_->setObjectName("activityBaseline");
+        baseline_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        baseline_->setMinimumContentsLength(10);
         inspect_ = new QPushButton;
+        inspect_->setObjectName("activityInspect");
         compare_ = new QPushButton;
+        compare_->setObjectName("activityCompare");
         export_ = new QPushButton;
-        actions->addWidget(baseline_);
-        actions->addWidget(inspect_);
-        actions->addWidget(compare_);
-        actions->addWidget(export_);
+        export_->setObjectName("activityExport");
+        reportActions->addWidget(baseline_, 1);
+        reportActions->addWidget(inspect_);
+        reportActions->addWidget(compare_);
+        reportActions->addWidget(export_);
+        layout->addLayout(reportActions);
         connect(inspect_, &QPushButton::clicked, this, [this] { command("Status"); });
         connect(compare_, &QPushButton::clicked, this, [this] { command("Compare"); });
-        connect(export_, &QPushButton::clicked, this, [this] { command("Export"); });
+        connect(export_, &QPushButton::clicked, this, [this] { exportSelection(); });
         connect(table_, &QTableView::doubleClicked, this, [this] { command("Status"); });
         connect(baseline_, &QComboBox::currentIndexChanged, this, [this] { updateActions(); });
+    } else {
+        connect(table_, &QTableView::doubleClicked, this, [this] {
+            const auto id = selected().value("runId").toString();
+            if (!stale_ && runActivated && !id.isEmpty()) runActivated(id);
+        });
     }
-    auto *debounce = new QTimer(this);
-    debounce->setInterval(350);
-    debounce->setSingleShot(true);
-    connect(search_, &QLineEdit::textChanged, debounce, qOverload<>(&QTimer::start));
-    connect(debounce, &QTimer::timeout, this, [this] { offset_ = 0; refresh(); });
+    debounce_ = new QTimer(this);
+    debounce_->setInterval(350);
+    debounce_->setSingleShot(true);
+    connect(search_, &QLineEdit::textChanged, this, [this] { filtersChanged(); debounce_->start(); });
+    connect(debounce_, &QTimer::timeout, this, [this] { refresh(); });
     for (auto *option : {kind_, verdict_, period_})
-        connect(option, &QComboBox::currentIndexChanged, this, [this] { offset_ = 0; refresh(); });
+        connect(option, &QComboBox::currentIndexChanged, this, [this] { filtersChanged(); refresh(); });
     connect(refresh_, &QPushButton::clicked, this, [this] { refresh(); });
-    connect(previous_, &QPushButton::clicked, this, [this] { offset_ = qMax(0, offset_ - 40); refresh(); });
-    connect(next_, &QPushButton::clicked, this, [this] { if (nextOffset_ >= 0) { offset_ = nextOffset_; refresh(); } });
-    connect(table_->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
-        if (baseline_) {
-            const QSignalBlocker block(baseline_);
-            baseline_->clear();
-            const auto row = selected();
-            const auto key = row.value("benchmark").toObject().value("compatibilityKey").toString();
-            for (const auto &item : runs_) {
-                const auto entry = item.toObject();
-                if (!key.isEmpty() && row.value("runId") != entry.value("runId") &&
-                    row.value("repository") == entry.value("repository") &&
-                    entry.value("benchmark").toObject().value("compatibilityKey") == key)
-                    baseline_->addItem(entry.value("runId").toString().left(12), entry.value("runId").toString());
-            }
-        }
+    connect(previous_, &QPushButton::clicked, this, [this] {
+        stale_ = true;
+        offset_ = qMax(0, offset_ - PageSize);
+        refresh();
+    });
+    connect(next_, &QPushButton::clicked, this, [this] {
+        if (nextOffset_ < 0) return;
+        stale_ = true;
+        offset_ = nextOffset_;
+        refresh();
+    });
+    connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+        if (drawing_) return;
+        updateBaseline();
         updateActions();
     });
     retranslate(vietnamese);
@@ -243,6 +432,11 @@ DashboardActivity::DashboardActivity(DashboardConnection source, bool vietnamese
 QString DashboardActivity::text(const char *en, const char *vi) const
 {
     return QString::fromUtf8(vietnamese_ ? vi : en);
+}
+
+QString DashboardActivity::preferencesKey(const char *key) const
+{
+    return QStringLiteral("runWorkspace/%1/%2").arg(monitor_ ? "activity" : "reports", key);
 }
 
 void DashboardActivity::retranslate(bool vietnamese)
@@ -266,15 +460,104 @@ void DashboardActivity::retranslate(bool vietnamese)
     refresh_->setText(text("Refresh runs", "Làm mới lượt chạy"));
     previous_->setText(text("Previous", "Trang trước"));
     next_->setText(text("Next", "Trang sau"));
+    columns_->setText(text("Columns", "Cột"));
+    columns_->setToolTip(text("Show or hide columns (Alt+C)", "Hiện hoặc ẩn cột (Alt+C)"));
+    views_->setText(text("Filters", "Bộ lọc"));
+    views_->setToolTip(text("Save or apply a set of filters", "Lưu hoặc áp dụng một bộ lọc"));
+    copy_->setText(text("Copy Run ID", "Chép ID lượt chạy"));
+    kind_->setAccessibleName(text("Workload type", "Loại phép kiểm"));
+    verdict_->setAccessibleName(text("Run result", "Kết quả lượt chạy"));
+    period_->setAccessibleName(text("Date range", "Khoảng ngày"));
     model_->setHorizontalHeaderLabels({text("Workload", "Phép kiểm"), text("Result", "Kết quả"),
         text("State", "Trạng thái"), text("Started", "Bắt đầu"), text("Elapsed", "Thời lượng"),
         text("Repository", "Kho mã"), text("Run ID", "ID lượt chạy")});
     if (baseline_) {
         baseline_->setAccessibleName(text("Compatible baseline", "Mốc đo tương thích"));
+        baseline_->setPlaceholderText(text("No compatible baseline in view", "Trang này không có mốc tương thích"));
         inspect_->setText(text("Inspect", "Kiểm tra"));
         compare_->setText(text("Compare", "So sánh"));
         export_->setText(text("Export", "Xuất"));
     }
+}
+
+void DashboardActivity::showColumnsMenu(const QPoint &position)
+{
+    QMenu menu(this);
+    auto *header = table_->horizontalHeader();
+    for (int visual = 0; visual < header->count(); ++visual) {
+        const int column = header->logicalIndex(visual);
+        auto *item = menu.addAction(model_->headerData(column, Qt::Horizontal).toString());
+        item->setCheckable(true);
+        item->setChecked(!table_->isColumnHidden(column));
+        item->setEnabled(!item->isChecked() || header->hiddenSectionCount() < header->count() - 1);
+        connect(item, &QAction::toggled, this, [this, header, column](bool visible) {
+            table_->setColumnHidden(column, !visible);
+            preferences_.setValue(preferencesKey("columns"), header->saveState());
+        });
+    }
+    menu.exec(position);
+}
+
+void DashboardActivity::applySavedFilters()
+{
+    QMenu menu(this);
+    auto *save = menu.addAction(text("Save current filters", "Lưu bộ lọc hiện tại"));
+    auto *apply = menu.addAction(text("Apply saved filters", "Áp dụng bộ lọc đã lưu"));
+    auto *clear = menu.addAction(text("Clear filters", "Xóa bộ lọc"));
+    const auto key = preferencesKey("savedFilters");
+    const auto saved = preferences_.value(key).toMap();
+    apply->setEnabled(!saved.isEmpty());
+    const auto *action = menu.exec(views_->mapToGlobal(QPoint(0, views_->height())));
+    if (action == save) {
+        preferences_.setValue(key, QVariantMap{{"search", search_->text()}, {"kind", kind_->currentData()},
+            {"verdict", verdict_->currentData()}, {"period", period_->currentData()}});
+    } else if (action == apply || action == clear) {
+        const auto filters = action == apply ? saved : QVariantMap{};
+        const QSignalBlocker searchBlock(search_), kindBlock(kind_), verdictBlock(verdict_), periodBlock(period_);
+        search_->setText(filters.value("search").toString());
+        kind_->setCurrentIndex(qMax(0, kind_->findData(filters.value("kind"))));
+        verdict_->setCurrentIndex(qMax(0, verdict_->findData(filters.value("verdict"))));
+        period_->setCurrentIndex(qMax(0, period_->findData(filters.value("period"))));
+        filtersChanged();
+        refresh();
+    }
+}
+
+void DashboardActivity::filtersChanged()
+{
+    exactRun_.clear();
+    inspectFocusedRun_ = false;
+    offset_ = 0;
+    nextOffset_ = -1;
+    ++observationGeneration_;
+    stale_ = true;
+    table_->selectionModel()->clear();
+    updateActions();
+}
+
+void DashboardActivity::focusRun(const QString &runId)
+{
+    if (runId.isEmpty()) return;
+    const QSignalBlocker searchBlock(search_), kindBlock(kind_), verdictBlock(verdict_), periodBlock(period_);
+    search_->setText(runId);
+    kind_->setCurrentIndex(0);
+    verdict_->setCurrentIndex(0);
+    period_->setCurrentIndex(0);
+    filtersChanged();
+    exactRun_ = runId;
+    inspectFocusedRun_ = detail_ != nullptr;
+    refresh();
+}
+
+void DashboardActivity::focusWorkload(const QString &kind)
+{
+    const QSignalBlocker searchBlock(search_), kindBlock(kind_), verdictBlock(verdict_), periodBlock(period_);
+    search_->clear();
+    kind_->setCurrentIndex(qMax(0, kind_->findData(kind)));
+    verdict_->setCurrentIndex(0);
+    period_->setCurrentIndex(0);
+    filtersChanged();
+    refresh();
 }
 
 void DashboardActivity::setRepository(const QString &path, const QString &revision)
@@ -282,39 +565,85 @@ void DashboardActivity::setRepository(const QString &path, const QString &revisi
     if (target_.repository == path && target_.revision == revision) return;
     target_.repository = path;
     target_.revision = revision;
-    offset_ = 0;
+    filtersChanged();
     runs_ = {};
     drawRuns(runs_);
     if (detail_) detail_->clear();
+    if (path.isEmpty())
+        state_->setText(text("Select a local repository to view runs.", "Chọn kho mã cục bộ để xem lượt chạy."));
     if (isVisible()) refresh();
 }
 
 QJsonObject DashboardActivity::selected() const
 {
-    const auto index = table_->currentIndex();
-    return index.isValid() ? model_->index(index.row(), 0).data(Qt::UserRole).toJsonObject() : QJsonObject{};
+    const auto rows = table_->selectionModel()->selectedRows(0);
+    return rows.size() == 1 ? rows.first().data(Qt::UserRole).toJsonObject() : QJsonObject{};
+}
+
+QJsonArray DashboardActivity::selectedRuns() const
+{
+    auto rows = table_->selectionModel()->selectedRows(0);
+    std::sort(rows.begin(), rows.end(), [](const auto &left, const auto &right) { return left.row() < right.row(); });
+    QJsonArray result;
+    for (const auto &index : rows) result.append(index.data(Qt::UserRole).toJsonObject());
+    return result;
+}
+
+void DashboardActivity::updateBaseline()
+{
+    if (!baseline_) return;
+    const QSignalBlocker block(baseline_);
+    const auto previous = baseline_->currentData();
+    baseline_->clear();
+    const auto row = selected();
+    const auto benchmark = row.value("benchmark").toObject();
+    const auto key = benchmark.value("compatibilityKey").toString();
+    if (row.value("status") != "PASS" || row.value("reportPath").toString().isEmpty() || key.isEmpty() ||
+        benchmark.value("measurementStatus") != "MEASURED" || benchmark.value("medianMs").toDouble() <= 0)
+        return;
+    for (const auto &item : runs_) {
+        const auto entry = item.toObject();
+        const auto sample = entry.value("benchmark").toObject();
+        if (row.value("runId") == entry.value("runId") || row.value("repository") != entry.value("repository") ||
+            entry.value("status") != "PASS" || entry.value("reportPath").toString().isEmpty() ||
+            sample.value("compatibilityKey") != key || sample.value("measurementStatus") != "MEASURED" ||
+            sample.value("medianMs").toDouble() <= 0)
+            continue;
+        const auto run = entry.value("runId").toString();
+        baseline_->addItem(run.left(12), run);
+        baseline_->setItemData(baseline_->count() - 1, run, Qt::ToolTipRole);
+    }
+    baseline_->setCurrentIndex(qMax(0, baseline_->findData(previous)));
 }
 
 void DashboardActivity::updateActions()
 {
     const auto selection = selected();
+    const auto id = selection.value("runId").toString();
     const bool completed = !selection.value("reportPath").toString().isEmpty();
+    const bool actionable = !busy_ && !stale_;
     previous_->setEnabled(!busy_ && offset_ > 0);
-    next_->setEnabled(!busy_ && nextOffset_ >= 0);
+    next_->setEnabled(actionable && nextOffset_ >= 0);
+    copy_->setEnabled(actionable && !id.isEmpty());
     if (!inspect_) return;
-    inspect_->setEnabled(!busy_ && !selection.isEmpty());
-    export_->setEnabled(!busy_ && completed);
-    compare_->setEnabled(!busy_ && completed && baseline_->count());
+    if (id != displayedRun_) {
+        displayedRun_ = id;
+        detail_->clear();
+    }
+    inspect_->setEnabled(actionable && !selection.isEmpty());
+    export_->setEnabled(actionable && table_->selectionModel()->hasSelection());
+    compare_->setEnabled(actionable && completed && baseline_->count());
 }
 
 void DashboardActivity::refresh()
 {
+    debounce_->stop();
     if (busy_) { queued_ = true; return; }
     if (target_.repository.isEmpty()) return;
     busy_ = true;
     updateActions();
     state_->setText(text("Reading local run evidence…", "Đang đọc bằng chứng lượt chạy…"));
-    QJsonObject request{{"limit", 40}, {"offset", offset_}};
+    QJsonObject request{{"limit", PageSize}, {"offset", offset_}};
     const auto kind = kind_->currentData().toString();
     const auto status = verdict_->currentData().toString();
     if (!kind.isEmpty()) request.insert("kind", kind);
@@ -322,21 +651,40 @@ void DashboardActivity::refresh()
     if (!search_->text().trimmed().isEmpty()) request.insert("search", search_->text().trimmed());
     const int days = period_->currentData().toInt();
     if (days) request.insert("from", QDateTime::currentDateTimeUtc().addDays(-days).toString(Qt::ISODate));
-    const auto path = target_.repository;
-    const auto revision = target_.revision;
-    requestVerification(this, source_, target_, vietnamese_, "Activity", request, [this, path, revision](const auto &response, const auto &error) {
+    const auto generation = observationGeneration_;
+    requestVerification(this, source_, target_, vietnamese_, "Activity", request, [this, generation](const auto &response, const auto &error) {
         busy_ = false;
-        if (path == target_.repository && revision == target_.revision) {
+        bool inspect = false;
+        if (generation == observationGeneration_) {
             const auto result = response.value("result").toObject();
             if (response.value("status") == "PASS") {
                 runs_ = result.value("runs").toArray();
                 nextOffset_ = result.value("nextOffset").toInt(-1);
+                if (!exactRun_.isEmpty()) {
+                    QJsonArray matches;
+                    for (const auto &item : runs_) {
+                        if (item.toObject().value("runId") == exactRun_) matches.append(item);
+                    }
+                    runs_ = matches;
+                    nextOffset_ = -1;
+                }
+                stale_ = false;
                 drawRuns(runs_);
-                state_->setText(runs_.isEmpty() ? text("No matching local runs.", "Chưa có lượt chạy cục bộ phù hợp.")
+                state_->setText(runs_.isEmpty() ?
+                    (exactRun_.isEmpty() ? text("No matching local runs.", "Chưa có lượt chạy cục bộ phù hợp.")
+                         : text("Run ID %1 was not found in this observation.", "Không tìm thấy ID %1 trong lần quan sát này.")
+                               .arg(exactRun_))
                     : text("%1 local matches · %2", "%1 lượt chạy cục bộ · %2")
-                        .arg(result.value("total").toInt()).arg(result.value("observedAt").toString()));
+                        .arg(exactRun_.isEmpty() ? result.value("total").toInt() : runs_.size())
+                        .arg(result.value("observedAt").toString()));
                 if (result.value("truncated").toBool())
                     state_->setText(state_->text() + text(" · Index limit reached", " · Đạt giới hạn đọc"));
+                const auto unreadable = result.value("unreadable").toInt();
+                if (unreadable > 0)
+                    state_->setText(state_->text() + text(" · %1 unreadable", " · %1 mục không đọc được").arg(unreadable));
+                inspect = inspectFocusedRun_ && !runs_.isEmpty();
+                if (inspect) inspectFocusedRun_ = false;
+                if (runObservation) runObservation(result);
             } else {
                 const auto reason = error.isEmpty() ? response.value("reason").toString(response.value("status").toString()) : error;
                 state_->setText((runs_.isEmpty() ? text("Unavailable · ", "Không khả dụng · ")
@@ -344,6 +692,7 @@ void DashboardActivity::refresh()
             }
         }
         updateActions();
+        if (inspect && generation == observationGeneration_) command("Status");
         if (std::exchange(queued_, false)) refresh();
     });
 
@@ -351,7 +700,14 @@ void DashboardActivity::refresh()
 
 void DashboardActivity::drawRuns(const QJsonArray &runs)
 {
-    const auto keep = selected().value("runId");
+    QSet<QString> keep;
+    if (exactRun_.isEmpty()) {
+        for (const auto &item : selectedRuns()) keep.insert(item.toObject().value("runId").toString());
+    } else {
+        keep.insert(exactRun_);
+    }
+    const auto previousCurrent = table_->currentIndex().siblingAtColumn(0).data(Qt::UserRole).toJsonObject().value("runId");
+    drawing_ = true;
     table_->setSortingEnabled(false);
     model_->removeRows(0, model_->rowCount());
     int active = 0, passed = 0, decided = 0;
@@ -370,8 +726,10 @@ void DashboardActivity::drawRuns(const QJsonArray &runs)
             ? state + QStringLiteral(" · %1/%2").arg(run.value("completedSteps").toInt()).arg(progress) : state;
         const auto started = QDateTime::fromString(run.value("startedAt").toString(), Qt::ISODateWithMs);
         const auto duration = run.value("durationMs");
+        const auto elapsedMs = duration.isDouble() ? duration.toDouble()
+            : current && started.isValid() ? double(qMax<qint64>(0, started.msecsTo(QDateTime::currentDateTimeUtc()))) : -1;
         const auto elapsed = duration.isDouble() ? QString::number(duration.toDouble() / 1000, 'f', 1) + " s"
-            : current && started.isValid() ? QString::number(started.secsTo(QDateTime::currentDateTimeUtc())) + " s" : QString{};
+            : elapsedMs >= 0 ? QString::number(elapsedMs / 1000, 'f', 0) + " s" : QString{};
         const QStringList values{run.value("checkId").toString(), current ? QString{} : verdict, label,
             started.isValid() ? started.toLocalTime().toString("yyyy-MM-dd HH:mm") : QString{}, elapsed,
             QFileInfo(run.value("repository").toString()).fileName(), run.value("runId").toString()};
@@ -379,19 +737,34 @@ void DashboardActivity::drawRuns(const QJsonArray &runs)
         for (const auto &value : values) {
             auto *item = new QStandardItem(value);
             item->setToolTip(value);
+            item->setData(value, SortRole);
             row << item;
         }
         row.first()->setData(run, Qt::UserRole);
+        row.at(3)->setData(started.isValid() ? started.toMSecsSinceEpoch() : qint64(0), SortRole);
+        row.at(4)->setData(elapsedMs, SortRole);
         model_->appendRow(row);
     }
     table_->setSortingEnabled(true);
+    auto *selection = table_->selectionModel();
+    auto *header = table_->horizontalHeader();
+    int visual = 0;
+    while (visual < header->count() - 1 && table_->isColumnHidden(header->logicalIndex(visual))) ++visual;
+    QModelIndex focus;
     for (int row = 0; row < model_->rowCount(); ++row) {
-        const auto index = model_->index(row, 0);
-        if (index.data(Qt::UserRole).toJsonObject().value("runId") == keep) {
-            table_->setCurrentIndex(index);
-            break;
-        }
+        const auto id = model_->index(row, 0).data(Qt::UserRole).toJsonObject().value("runId");
+        if (!keep.contains(id.toString())) continue;
+        const auto index = model_->index(row, header->logicalIndex(visual));
+        selection->select(index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        if (!focus.isValid() || id == previousCurrent) focus = index;
     }
+    if (focus.isValid()) {
+        selection->setCurrentIndex(focus, QItemSelectionModel::NoUpdate);
+        if (!exactRun_.isEmpty()) table_->scrollTo(focus);
+    }
+    drawing_ = false;
+    updateBaseline();
+    updateActions();
     if (!monitor_) return;
     summary_->setText(text("Active in view: %1    ·    Test pass rate in view: %2",
                            "Đang chạy trong trang: %1    ·    Tỷ lệ kiểm thử đạt trong trang: %2").arg(active)
@@ -476,25 +849,7 @@ void DashboardActivity::setPlanObservation(const QJsonObject &observation)
 void DashboardActivity::command(const QString &action)
 {
     const auto row = selected();
-    if (row.isEmpty() || busy_ || !detail_) return;
-    if (action == "Export" && table_->selectionModel()->selectedRows().size() > 1) {
-        const auto path = QFileDialog::getSaveFileName(this, text("Export selected run summaries", "Xuất tóm tắt lượt đã chọn"),
-                                                       {}, text("CSV (*.csv)", "CSV (*.csv)"));
-        if (path.isEmpty()) return;
-        QSaveFile file(path);
-        QByteArray csv("workload,result,state,started,repository,run_id\n");
-        for (const auto &index : table_->selectionModel()->selectedRows()) {
-            const auto item = index.data(Qt::UserRole).toJsonObject();
-            QStringList cells;
-            for (const auto *key : {"checkId", "status", "state", "startedAt", "repository", "runId"})
-                cells << csvCell(item.value(key).toString());
-            csv += (cells.join(',') + '\n').toUtf8();
-        }
-        detail_->setPlainText(file.open(QIODevice::WriteOnly) && file.write(csv) == csv.size() && file.commit()
-            ? text("Run summaries exported.", "Đã xuất tóm tắt các lượt chạy.")
-            : text("Could not write the export.", "Không thể ghi bản xuất."));
-        return;
-    }
+    if (row.isEmpty() || busy_ || stale_ || !detail_) return;
     auto runTarget = target_;
     runTarget.repository = row.value("repository").toString();
     runTarget.revision = row.value("revision").toString();
@@ -503,25 +858,106 @@ void DashboardActivity::command(const QString &action)
         if (!baseline_->count()) return;
         request.insert("baselineRunId", baseline_->currentData().toString());
     }
+    const auto generation = observationGeneration_;
+    const auto id = row.value("runId").toString();
     busy_ = true;
     updateActions();
-    requestVerification(this, source_, runTarget, vietnamese_, action, request, [this, action](const auto &reply, const auto &error) {
+    requestVerification(this, source_, runTarget, vietnamese_, action, request, [this, generation, id](const auto &reply, const auto &error) {
         busy_ = false;
-        const auto result = reply.value("result").toObject();
-        if (action == "Export" && reply.value("status") == "PASS") {
-            const auto path = QFileDialog::getSaveFileName(this, text("Export run report", "Xuất báo cáo lượt chạy"),
-                                                           {}, text("JSON (*.json)", "JSON (*.json)"));
-            if (!path.isEmpty()) {
-                QSaveFile file(path);
-                const auto content = QJsonDocument(result.value("report").toObject()).toJson();
-                detail_->setPlainText(file.open(QIODevice::WriteOnly) && file.write(content) == content.size() && file.commit()
-                    ? text("Run report exported.", "Đã xuất báo cáo lượt chạy.")
-                    : text("Could not write the export.", "Không thể ghi bản xuất."));
-            }
-        } else {
+        if (generation == observationGeneration_ && selected().value("runId") == id)
             detail_->setPlainText(error.isEmpty() ? pretty(reply) : error);
-        }
         updateActions();
         if (std::exchange(queued_, false)) refresh();
     });
+}
+
+void DashboardActivity::exportSelection()
+{
+    if (busy_ || stale_) return;
+    const auto runs = selectedRuns();
+    if (runs.isEmpty()) return;
+    const auto run = runs.size() == 1 ? runs.first().toObject() : QJsonObject{};
+    const auto id = run.value("runId").toString();
+    QMenu menu(this);
+    auto *full = menu.addAction(text("Full run report (JSON)", "Báo cáo đầy đủ (JSON)"));
+    full->setEnabled(!run.value("reportPath").toString().isEmpty());
+    full->setToolTip(text("Select one run with a completed report.", "Chọn một lượt chạy có báo cáo hoàn chỉnh."));
+    menu.setToolTipsVisible(true);
+    menu.addSeparator();
+    auto *json = menu.addAction(text("Run summaries (JSON)", "Tóm tắt lượt chạy (JSON)"));
+    auto *csv = menu.addAction(text("Run summaries (CSV)", "Tóm tắt lượt chạy (CSV)"));
+    auto *spreadsheet = menu.addAction(text("Run summaries (Excel XML)", "Tóm tắt lượt chạy (Excel XML)"));
+    auto *pdf = menu.addAction(text("Run summaries (PDF)", "Tóm tắt lượt chạy (PDF)"));
+    const auto *action = menu.exec(export_->mapToGlobal(QPoint(0, export_->height())));
+    if (!action) return;
+    const auto suffix = action == csv ? QStringLiteral("csv") : action == spreadsheet ? QStringLiteral("xml")
+        : action == pdf ? QStringLiteral("pdf") : QStringLiteral("json");
+    const auto filter = action == spreadsheet ? text("Excel XML (*.xml)", "Excel XML (*.xml)")
+        : QStringLiteral("%1 (*.%2)").arg(suffix.toUpper(), suffix);
+    const auto path = chooseReportExportPath(this, action == full ? text("Export full run report", "Xuất báo cáo đầy đủ")
+        : text("Export %1 selected run summaries", "Xuất %1 tóm tắt lượt chạy đã chọn").arg(runs.size()), filter, suffix);
+    if (path.isEmpty()) return;
+    if (QFileInfo(path).suffix().compare(suffix, Qt::CaseInsensitive) != 0) {
+        detail_->setPlainText(text("Use a .%1 file for this format.", "Dùng tệp .%1 cho định dạng này.").arg(suffix));
+        return;
+    }
+    for (const auto &item : runs) {
+        if (reportExportOverwritesSource(path, item.toObject().value("reportPath").toString())) {
+            detail_->setPlainText(text("Choose a path outside the selected run's source report.",
+                                       "Chọn đường dẫn khác với báo cáo gốc của lượt chạy đã chọn."));
+            return;
+        }
+    }
+
+    if (action == full) {
+        auto runTarget = target_;
+        runTarget.repository = run.value("repository").toString();
+        runTarget.revision = run.value("revision").toString();
+        const auto generation = observationGeneration_;
+        busy_ = true;
+        updateActions();
+        requestVerification(this, source_, runTarget, vietnamese_, "Export", {{"runId", id}},
+            [this, id, path, generation](const auto &reply, const auto &error) {
+                busy_ = false;
+                const auto report = reply.value("result").toObject().value("report").toObject();
+                const bool valid = reply.value("status") == "PASS" && report.value("runId") == id;
+                const bool written = valid && commitBytes(path, QJsonDocument(report).toJson());
+                if (generation == observationGeneration_ && selected().value("runId") == id) {
+                    if (!valid) {
+                        auto reason = error.isEmpty() ? reply.value("reason").toString() : error;
+                        detail_->setPlainText(reason.isEmpty()
+                            ? text("The completed report for this run could not be read.",
+                                   "Không thể đọc báo cáo hoàn chỉnh của lượt chạy này.") : reason);
+                    } else {
+                        detail_->setPlainText(written
+                            ? text("Full run report exported to %1", "Đã xuất báo cáo đầy đủ đến %1").arg(path)
+                            : text("Could not write the export to %1", "Không thể ghi bản xuất vào %1").arg(path));
+                    }
+                }
+                updateActions();
+                if (std::exchange(queued_, false)) refresh();
+            });
+        return;
+    }
+
+    bool written = false;
+    if (action == json) {
+        written = commitBytes(path, QJsonDocument(runs).toJson());
+    } else if (action == csv) {
+        written = commitBytes(path, summaryCsv(runs));
+    } else {
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly)) {
+            const QStringList labels{text("Run ID", "ID lượt chạy"), text("Workload", "Phép kiểm"),
+                text("Type", "Loại"), text("Result", "Kết quả"), text("State", "Trạng thái"),
+                text("Started", "Bắt đầu"), text("Completed", "Kết thúc"), text("Duration (ms)", "Thời lượng (ms)"),
+                text("Repository", "Kho mã"), text("Revision", "Phiên bản"), text("Report path", "Đường dẫn báo cáo")};
+            const bool encoded = action == spreadsheet ? writeSpreadsheet(file, runs)
+                : writePdf(file, runs, text("Run summaries", "Tóm tắt lượt chạy"), labels);
+            written = encoded && file.size() > 0 && file.commit();
+        }
+    }
+    detail_->setPlainText(written
+        ? text("Exported %1 run summaries to %2", "Đã xuất %1 tóm tắt lượt chạy đến %2").arg(runs.size()).arg(path)
+        : text("Could not write the export to %1", "Không thể ghi bản xuất vào %1").arg(path));
 }

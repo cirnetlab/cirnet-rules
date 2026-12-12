@@ -89,6 +89,21 @@ A verifiable range that touches only the ledger uses the management check.
 Ranges that also touch source, tools, tests or Context snapshots run the
 technical matrix as well. An unverifiable range uses the technical matrix.
 
+## Desktop navigation and views
+
+Use **Search** or **Ctrl+K** to find pages, working plan IDs, pinned tasks,
+documents and local runs for the selected repository. Open a result to
+inspect its exact record. **Notices** retains recent application messages
+and observed run completions for the session. Select a run notice to open
+its report.
+
+Use **Customize cards** on the Dashboard to show, hide or reorder
+monitoring cards. Open a card's supporting Roadmap or Reports view for
+detail. To choose visible table columns, use **Columns** or right-click a
+table header. **Alt+C** opens the same menu when the table has focus.
+Column order, width and visibility are saved locally. Task and document
+filters are restored when reopening their views.
+
 ## Independent testing and benchmark
 
 Open **Repositories** to add or discover an existing local checkout and
@@ -99,9 +114,15 @@ report prerequisites. Test results come from executing the reviewed workload.
 In **Testing** or **Benchmark**, select the worktree, exact commit and workload.
 Discover compatible operations, inspect the command preview, then authorize
 the run. The workspace retains its selection and run controls when you navigate
-to other pages. Inspect diagnostics and evidence when the run ends. Open
-**Reports & Evidence** to filter and inspect stored results, compare compatible
-measurements, or export results as JSON or CSV.
+to other pages. **History and reports** filters recent runs by workload,
+result, revision or run ID and keeps the selection on refresh. Benchmark
+reports show published samples or summary measurements with millisecond
+tooltips. Open **Reports & Evidence** to filter and inspect stored results or compare
+compatible measurements. Select rows to export a summary as CSV, JSON,
+Excel-compatible XML, or PDF. A single completed run can also be exported
+as a full JSON report. Bulk selection applies to the displayed page.
+Desktop export uses local spreadsheet XML and PDF writers. Dashboard
+Activity and Reports keep independent saved views and column layouts.
 
 Use an absolute path to a reviewed native `rustc` executable obtained with
 `rustup which rustc` when using Rustup. This example previews and runs a

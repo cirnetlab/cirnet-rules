@@ -11,6 +11,8 @@
 #include <QVector>
 
 class DashboardActivity;
+class DashboardCards;
+class DashboardSearch;
 class VerificationWorkspace;
 class QCloseEvent;
 class QComboBox;
@@ -22,6 +24,7 @@ class QPushButton;
 class QResizeEvent;
 class QScrollArea;
 class QSettings;
+class QPoint;
 class QSplitter;
 class QStackedWidget;
 class QTableView;
@@ -58,6 +61,13 @@ private:
     QWidget *workspaceFor(const QString &key);
     void selectRepository(const WorkspaceRepository &repository);
     void navigate(const QString &query);
+    void openSearchResult(const QString &route, const QString &id);
+    void updateSearchContext();
+    void openNotifications();
+    void queueNotification(const QString &message, const QString &route, const QString &detail = {});
+    void observeRuns(const QJsonObject &observation);
+    void installColumnMenu(QTableView *table, const QString &preference);
+    void showColumnMenu(QTableView *table, const QString &preference, const QPoint &at);
     void updateChrome();
     void adaptLayout();
     void applyAppearance();
@@ -107,13 +117,22 @@ private:
     ToolsWorkspace *tools_ = nullptr;
     DashboardActivity *activity_ = nullptr;
     DashboardActivity *reports_ = nullptr;
+    DashboardCards *cards_ = nullptr;
+    DashboardSearch *search_ = nullptr;
+    struct Notification { QString message, route, detail, time; };
+    QList<Notification> notifications_;
+    QHash<QString, QString> activeRuns_;
+    int unreadNotifications_ = 0;
+    QString pendingRecordRoute_, pendingRecordId_, selectedCheckpoint_;
     QTimer activityTimer_;
     QHash<QString,QString> pageFilters_, pageSelections_, pageStates_;
     QString previousPage_;
     QPushButton *repositoryPicker_ = nullptr;
+    QPushButton *searchButton_ = nullptr, *notificationButton_ = nullptr, *recordColumns_ = nullptr;
     bool light_ = true;
     bool inspectorHidden_ = false;
     bool detailModal_ = false;
+    bool checkpointDetailPending_ = false;
     int fontSize_ = 10;
 
     QFrame *rail_;

@@ -1,0 +1,53 @@
+#pragma once
+
+#include "core_client.h"
+
+#include <QHash>
+#include <QSet>
+#include <QWidget>
+#include <functional>
+
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QTimer;
+
+class DashboardSearch final : public QWidget {
+public:
+    DashboardSearch(QWidget *parent);
+    void setContext(const DashboardConnection &source, const DashboardConnection &target);
+    void setPages(const QList<QPair<QString, QString>> &pages, bool vietnamese);
+    void observePlans(const QJsonObject &observation);
+    void open();
+
+    std::function<void(QString, QString)> activated;
+    std::function<void()> dismissed;
+
+private:
+    struct Match {
+        QString route, id, title, extra;
+    };
+
+    void search();
+    void rebuild();
+    void finish(int row);
+    void dismiss();
+    void readSource(const QString &query, const QJsonObject &reply, const QString &error);
+    QString text(const char *en, const char *vi) const;
+
+    DashboardConnection source_, target_;
+    QList<Match> pages_, plans_, runs_, matches_;
+    QHash<QString, QList<Match>> catalog_;
+    QHash<QString, CoreClient *> readers_;
+    QSet<QString> prepared_, pending_, unavailable_;
+    int runGeneration_ = 0;
+    bool runPending_ = false;
+    bool runUnavailable_ = false;
+    bool vietnamese_ = false;
+    QLineEdit *query_;
+    QListWidget *results_;
+    QLabel *feedback_;
+    QPushButton *close_;
+    QTimer *debounce_;
+};

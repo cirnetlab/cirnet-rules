@@ -1,0 +1,380 @@
+#include "dashboard.h"
+#include "dashboard_activity.h"
+#include "dashboard_workflow.h"
+
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QSettings>
+#include <QTabWidget>
+#include <QTableView>
+#include <QTest>
+#include <QTextBrowser>
+#include <QTimer>
+
+namespace {
+
+QByteArray bytes(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+QJsonObject planAction(const DashboardConnection &connection, const QString &action, const QJsonObject &request = {})
+{
+    QProcess process;
+    process.start(connection.shell, {"-NoProfile", "-NonInteractive", "-File",
+        QDir(connection.repository).filePath("scripts/development-plan.ps1"),
+        "-Action", action, "-Repository", connection.repository, "-Isolated"});
+    if (!process.waitForStarted(5000))
+        return {};
+    process.write(QJsonDocument(request).toJson(QJsonDocument::Compact));
+    process.closeWriteChannel();
+    if (!process.waitForFinished(25000))
+        return {};
+    const auto response = QJsonDocument::fromJson(process.readAllStandardOutput()).object();
+    if (process.exitCode() != 0 || response.value("status") != "PASS") {
+        qWarning().noquote() << response.value("reason").toString() << process.readAllStandardError();
+        return {};
+    }
+    return response.value("result").toObject();
+}
+
+void confirmSave(QPushButton *button)
+{
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (dialog && dialog->button(QMessageBox::Save))
+            dialog->button(QMessageBox::Save)->click();
+    });
+    button->click();
+}
+
+bool hasVisibleText(const QWidget &window, const QString &fragment)
+{
+    for (const auto *label : window.findChildren<QLabel *>())
+        if (label->isVisible() && label->text().contains(fragment))
+            return true;
+    return false;
+}
+
+bool saveJson(const QString &path, const QJsonObject &value)
+{
+    QSaveFile file(path);
+    const auto data = QJsonDocument(value).toJson();
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+
+QByteArray gitHead(const DashboardConnection &connection)
+{
+    QProcess git;
+    git.start("git", {"-C", connection.repository, "rev-parse", "HEAD"});
+    return git.waitForFinished(5000) && git.exitCode() == 0 ? git.readAllStandardOutput().trimmed() : QByteArray{};
+}
+
+bool screenshot(QWidget &window, const QDir &output, const QString &name)
+{
+    return window.grab().save(output.filePath(name));
+}
+
+} // namespace
+
+class DashboardSupportTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void nativePlanningProgressAndContinuity();
+    void nativeProductReportInspection();
+};
+
+void DashboardSupportTest::nativePlanningProgressAndContinuity()
+{
+    const auto input = qEnvironmentVariable("CIRNET_DASHBOARD_SUPPORT_FIXTURE");
+    if (input.isEmpty())
+        QSKIP("No owner-scoped native supporting workflow fixture selected.");
+    QVERIFY(QGuiApplication::platformName() == "windows");
+    const auto fixture = QJsonDocument::fromJson(bytes(input)).object();
+    const auto root = fixture.value("repository").toString();
+    const QDir directory(root);
+    const QDir output(qEnvironmentVariable("CIRNET_DASHBOARD_SUPPORT_OUTPUT"));
+    QVERIFY(output.exists());
+    const DashboardConnection connection{root, fixture.value("revision").toString(),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
+        fixture.value("profile").toString(), false, false, true, output.filePath("isolated-runs")};
+    QVERIFY(directory.exists());
+    QVERIFY(QFile::exists(connection.profile));
+    QCOMPARE(gitHead(connection), connection.revision.toLatin1());
+
+    QSettings preferences(output.filePath("support-workflow.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    preferences.setValue("vietnamese", false);
+    preferences.setValue("light", true);
+    Dashboard window(connection, preferences);
+    window.resize(1350, 925);
+    auto *navigation = window.findChild<QListWidget *>("navigation");
+    QVERIFY(navigation);
+    navigation->setCurrentRow(2);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *editor = window.findChild<QWidget *>("planningWorkspace");
+    QVERIFY(editor);
+    auto *save = editor->findChild<QPushButton *>("planSave");
+    auto *newRecord = editor->findChild<QPushButton *>("planNew");
+    auto *catalog = editor->findChild<QComboBox *>("planCatalog");
+    auto *identifier = editor->findChild<QLineEdit *>("planId");
+    auto *kind = editor->findChild<QComboBox *>("planKind");
+    auto *title = editor->findChild<QLineEdit *>("planTitle");
+    auto *order = editor->findChild<QLineEdit *>("planOrder");
+    auto *scope = editor->findChild<QPlainTextEdit *>("planConstraints");
+    auto *planStatus = editor->findChild<QLabel *>("planStatus");
+    auto *tabs = editor->findChild<QTabWidget *>();
+    QVERIFY(save && newRecord && catalog && identifier && kind && title && order && scope && planStatus && tabs);
+    QTRY_VERIFY_WITH_TIMEOUT(save->isEnabled(), 30000);
+    kind->setCurrentIndex(kind->findData("roadmap"));
+    identifier->setText("ac08-roadmap");
+    title->setText("Supporting workflow verification");
+    confirmSave(save);
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+
+    newRecord->click();
+    identifier->setText("ac08-milestone");
+    title->setText("Native supporting activities");
+    kind->setCurrentIndex(kind->findData("milestone"));
+    editor->findChild<QLineEdit *>("planParent")->setText("ac08-roadmap");
+    confirmSave(save);
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+
+    newRecord->click();
+    QCOMPARE(identifier->text(), QString{});
+    identifier->setText("ac08-core-plan");
+    title->setText("Inspect criterion-level evidence");
+    kind->setCurrentIndex(kind->findData("plan"));
+    editor->findChild<QLineEdit *>("planParent")->setText("ac08-milestone");
+    order->setText("5");
+    auto *state = editor->findChild<QComboBox *>("planState");
+    state->setCurrentIndex(state->findData("approved"));
+    const QJsonObject binding{{"scope", "repository"}, {"repository", "cirnet-testing"},
+        {"revision", connection.revision}, {"paths", QJsonArray{"desktop"}},
+        {"requirements", QJsonArray{QJsonObject{{"id", "r-01"}, {"text", "Expose recorded progress."}}}},
+        {"acceptanceCriteria", QJsonArray{QJsonObject{{"id", "a-01"}, {"text", "Inspect the selected criterion."},
+                                                       {"requirementIds", QJsonArray{"r-01"}}}}}};
+    scope->setPlainText(QString::fromUtf8(QJsonDocument(binding).toJson()));
+    confirmSave(save);
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+
+    const auto initial = planAction(connection, "Read", {{"id", "ac08-core-plan"}});
+    QCOMPARE(initial.value("record").toObject().value("parentId").toString(), "ac08-milestone");
+    title->setText("Review recorded supporting evidence");
+    order->setText("10");
+    confirmSave(save);
+    QTRY_VERIFY_WITH_TIMEOUT(planStatus->text().startsWith("Saved"), 30000);
+    const auto revised = planAction(connection, "Read", {{"id", "ac08-core-plan"}});
+    QCOMPARE(revised.value("history").toArray().size(), 1);
+    QCOMPARE(revised.value("record").toObject().value("order").toInt(), 10);
+    QCOMPARE(revised.value("record").toObject().value("requirements").toArray().size(), 1);
+    QCOMPARE(revised.value("record").toObject().value("acceptanceCriteria").toArray().size(), 1);
+    QVERIFY(screenshot(window, output, "01-plan-revision.png"));
+
+    const auto ledgerPath = directory.filePath("management/development-plans.json");
+    const auto beforePreview = bytes(ledgerPath);
+    QVERIFY(!beforePreview.isEmpty());
+    tabs->setCurrentIndex(tabs->count() - 1);
+    auto *preview = editor->findChild<QPushButton *>("planningPreviewCommit");
+    auto *pending = editor->findChild<QListWidget *>("planningPendingRecords");
+    auto *previewText = editor->findChild<QPlainTextEdit *>("planningPublicationPreview");
+    auto *apply = editor->findChild<QPushButton *>("planningApplyPublication");
+    QVERIFY(preview && pending && previewText && apply);
+    QTRY_VERIFY_WITH_TIMEOUT(preview->isEnabled(), 30000);
+    QCOMPARE(pending->count(), 3);
+    for (int row = 0; row < pending->count(); ++row)
+        pending->item(row)->setCheckState(pending->item(row)->text() == "ac08-roadmap" ? Qt::Checked : Qt::Unchecked);
+    preview->click();
+    QTRY_VERIFY_WITH_TIMEOUT(apply->isEnabled(), 30000);
+    const auto reviewed = QJsonDocument::fromJson(previewText->toPlainText().toUtf8()).object();
+    QCOMPARE(reviewed.value("destination").toString(), "refs/heads/master");
+    QCOMPARE(reviewed.value("recordIds").toArray(), QJsonArray{"ac08-roadmap"});
+    QCOMPARE(reviewed.value("fingerprint").toString().size(), 64);
+    QCOMPARE(gitHead(connection), connection.revision.toLatin1());
+    QCOMPARE(bytes(ledgerPath), beforePreview);
+    QVERIFY(saveJson(output.filePath("planning-preview.json"), reviewed));
+    QVERIFY(screenshot(window, output, "02-git-preview.png"));
+
+    auto secondBinding = binding;
+    secondBinding.insert("repository", "ac08-neighbor");
+    secondBinding.insert("id", "ac08-other-plan");
+    secondBinding.insert("title", "Independent fixture update");
+    secondBinding.insert("kind", "plan");
+    secondBinding.insert("status", "approved");
+    const auto other = planAction(connection, "Save", {{"basis", revised.value("basis")}, {"confirmOwner", true},
+                                                           {"record", secondBinding}});
+    QVERIFY(!other.isEmpty());
+
+    const auto artifact = bytes(directory.filePath("README.md"));
+    QVERIFY(!artifact.isEmpty());
+    const auto digest = QString::fromLatin1(QCryptographicHash::hash(artifact, QCryptographicHash::Sha256).toHex());
+    const auto evidence = QJsonObject{{"criterionId", "a-01"}, {"observation", "Read the pinned source artifact."},
+        {"result", "PASS"}, {"artifact", "README.md"}, {"sha256", digest}};
+    const auto older = planAction(connection, "RecordProgress", {{"id", "ac08-other-plan"},
+        {"basis", other.value("basis")}, {"entry", QJsonObject{{"id", "archived-update"}, {"status", "blocked"},
+            {"repositoryRevision", connection.revision}, {"summary", "Archived neighboring update"},
+            {"blockers", QJsonArray{"Fixture approval pending"}}}}});
+    QVERIFY(!older.isEmpty());
+    const auto current = planAction(connection, "RecordProgress", {{"id", "ac08-core-plan"},
+        {"basis", older.value("basis")}, {"entry", QJsonObject{
+            {"id", "current-update"}, {"status", "verified"}, {"summary", "Criterion evidence recorded"},
+            {"repositoryRevision", connection.revision}, {"checkpointKey", "ac08-checkpoint"},
+            {"decisions", QJsonArray{"Reviewed the reported scope"}}, {"changes", QJsonArray{"Reviewed native progress"}},
+            {"evidence", QJsonArray{evidence}}}}});
+    QVERIFY(!current.isEmpty());
+    auto fixtureLedger = QJsonDocument::fromJson(bytes(ledgerPath)).object();
+    auto activity = fixtureLedger.value("progress").toArray();
+    QCOMPARE(activity.size(), 2);
+    auto archiveEvent = activity.first().toObject();
+    archiveEvent.insert("recordedAt", "2000-01-01T00:00:00.0000000Z");
+    activity.replace(0, archiveEvent);
+    fixtureLedger.insert("progress", activity);
+    QVERIFY(saveJson(ledgerPath, fixtureLedger));
+
+    navigation->setCurrentRow(4);
+    auto *progress = window.findChild<QWidget *>("progressView");
+    QVERIFY(progress);
+    auto *updates = progress->findChild<QListWidget *>("progressUpdates");
+    QVERIFY(updates);
+    QTRY_COMPARE_WITH_TIMEOUT(updates->count(), 2, 35000);
+    QVERIFY(updates->item(0)->text().contains("ac08-core-plan"));
+    QVERIFY(updates->item(1)->text().contains("ac08-other-plan"));
+    auto *repository = progress->findChild<QComboBox *>("progressRepository");
+    auto *plan = progress->findChild<QComboBox *>("progressPlan");
+    auto *date = progress->findChild<QComboBox *>("progressPeriod");
+    auto *status = progress->findChild<QComboBox *>("progressStatusFilter");
+    auto *search = progress->findChild<QLineEdit *>("progressSearch");
+    QVERIFY(repository && plan && date && status && search);
+    QVERIFY(repository->findData("ac08-neighbor") > 0);
+    repository->setCurrentIndex(repository->findData("ac08-neighbor"));
+    QCOMPARE(updates->count(), 1);
+    QTRY_VERIFY(hasVisibleText(*progress, "Fixture approval pending"));
+    repository->setCurrentIndex(0);
+
+    plan->setCurrentIndex(plan->findData("ac08-core-plan"));
+    QCOMPARE(updates->count(), 1);
+    plan->setCurrentIndex(0);
+    status->setCurrentIndex(status->findData("blocked"));
+    QCOMPARE(updates->count(), 1);
+    QVERIFY(updates->item(0)->text().contains("ac08-other-plan"));
+    status->setCurrentIndex(0);
+    date->setCurrentIndex(date->findData(7));
+    QCOMPARE(updates->count(), 1);
+    QVERIFY(updates->item(0)->text().contains("ac08-core-plan"));
+    search->setText("pinned source artifact");
+    QCOMPARE(updates->count(), 1);
+    QTRY_VERIFY(hasVisibleText(*progress, "Reviewed the reported scope"));
+    QTRY_VERIFY(hasVisibleText(*progress, "Read the pinned source artifact"));
+    QTRY_VERIFY(hasVisibleText(*progress, "README.md"));
+    QTRY_VERIFY(hasVisibleText(*progress, digest));
+    QVERIFY(screenshot(window, output, "03-progress-filtered.png"));
+    search->setText("no fixture matches this query");
+    QCOMPARE(updates->count(), 0);
+
+    navigation->setCurrentRow(5);
+    const auto selection = [&window]() -> QComboBox * {
+        for (auto *control : window.findChildren<QComboBox *>())
+            if (control->isVisible() && control->accessibleName() == "Eligible checkpoint task")
+                return control;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(selection() && selection()->count() == 2, 45000);
+    const auto expected = fixture.value("checkpointIds").toObject().value("ac08-checkpoint").toString();
+    QVERIFY(!expected.isEmpty());
+    const auto index = selection()->findData("ac08-checkpoint@" + expected);
+    QVERIFY(index >= 0);
+    selection()->setCurrentIndex(index);
+    QPushButton *verify = nullptr;
+    for (auto *button : window.findChildren<QPushButton *>())
+        if (button->isVisible() && button->text().startsWith("Verify selected checkpoint"))
+            verify = button;
+    QVERIFY(verify && verify->isEnabled());
+    verify->click();
+    QTRY_VERIFY_WITH_TIMEOUT(hasVisibleText(window, expected), 45000);
+    QVERIFY(hasVisibleText(window, "Saved fixture progress for AC-08 checkpoint review"));
+    QVERIFY(hasVisibleText(window, "Continuation unavailable from this checkpoint"));
+    QVERIFY(hasVisibleText(window, "Current implementation authorization has not been confirmed"));
+    QVERIFY(screenshot(window, output, "04-checkpoint-inspection.png"));
+
+    navigation->setCurrentRow(10);
+    auto *documents = window.findChild<QListWidget *>("documents");
+    auto *archiveSearch = window.findChild<QLineEdit *>("filter");
+    auto *archiveDetail = window.findChild<QTextBrowser *>("detail");
+    auto *openDocument = window.findChild<QPushButton *>("related");
+    QVERIFY(documents && archiveSearch && archiveDetail && openDocument);
+    QTRY_VERIFY_WITH_TIMEOUT(documents->count() > 0, 45000);
+    archiveSearch->setText("dec-008.md");
+    QCOMPARE(documents->count(), 1);
+    openDocument->click();
+    QTRY_VERIFY_WITH_TIMEOUT(archiveDetail->toPlainText().contains("Explicit Context persistence gate"), 45000);
+    QVERIFY(screenshot(window, output, "06-historical-document.png"));
+}
+
+void DashboardSupportTest::nativeProductReportInspection()
+{
+    const auto path = qEnvironmentVariable("CIRNET_DASHBOARD_SUPPORT_REAL_REPORT");
+    if (path.isEmpty())
+        QSKIP("No existing product report selected for read-only native inspection.");
+    QVERIFY(QGuiApplication::platformName() == "windows");
+    const auto priorBytes = bytes(path);
+    const auto report = QJsonDocument::fromJson(priorBytes).object();
+    QVERIFY(!report.isEmpty());
+    const auto runId = report.value("runId").toString();
+    const auto checkId = report.value("checkId").toString();
+    const auto repository = report.value("repository").toString();
+    const auto revision = report.value("revision").toString();
+    const auto status = report.value("status").toString();
+    QVERIFY(!runId.isEmpty() && !checkId.isEmpty() && !repository.isEmpty() && !revision.isEmpty() && !status.isEmpty());
+    const QDir output(qEnvironmentVariable("CIRNET_DASHBOARD_SUPPORT_OUTPUT"));
+    QSettings preferences(output.filePath("support-reports.ini"), QSettings::IniFormat);
+    QDir storage(QFileInfo(path).absolutePath());
+    QVERIFY(storage.cdUp());
+    const DashboardConnection source{qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"), qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"), {}, false, false, false, storage.absolutePath()};
+    DashboardActivity library(source, preferences, false, false, nullptr);
+    library.setRepository(repository, revision);
+    library.resize(1130, 760);
+    library.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&library));
+
+    auto *search = library.findChild<QLineEdit *>("activitySearch");
+    auto *table = library.findChild<QTableView *>("activityRuns");
+    auto *detail = library.findChild<QPlainTextEdit *>("activityDetail");
+    auto *inspect = library.findChild<QPushButton *>("activityInspect");
+    QVERIFY(search && table && detail && inspect);
+    search->setText(runId);
+    library.refresh();
+    QTRY_COMPARE_WITH_TIMEOUT(table->model()->rowCount(), 1, 45000);
+    QCOMPARE(table->model()->index(0, 0).data().toString(), checkId);
+    QCOMPARE(table->model()->index(0, 1).data().toString(), status);
+    table->setCurrentIndex(table->model()->index(0, 0));
+    QTRY_VERIFY_WITH_TIMEOUT(inspect->isEnabled(), 15000);
+    inspect->click();
+    QTRY_VERIFY_WITH_TIMEOUT(detail->toPlainText().contains(runId) && detail->toPlainText().contains(revision)
+                                 && detail->toPlainText().contains("provenance"), 35000);
+    QCOMPARE(bytes(path), priorBytes);
+    const auto content = QJsonDocument::fromJson(detail->toPlainText().toUtf8()).object();
+    QVERIFY(!content.isEmpty());
+    QVERIFY(saveJson(output.filePath("inspected-product-report.json"), content));
+    QVERIFY(screenshot(library, output, "05-report-inspection.png"));
+}
+
+QTEST_MAIN(DashboardSupportTest)
+#include "dashboard_support_test.moc"

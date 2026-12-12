@@ -4,40 +4,61 @@
 
 #include <QWidget>
 #include <QJsonArray>
+#include <functional>
 
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QSettings;
 class QStandardItemModel;
 class QTableView;
+class QTimer;
 
 class DashboardActivity final : public QWidget {
 public:
-    DashboardActivity(DashboardConnection source, bool vietnamese, bool monitor, QWidget *parent);
+    DashboardActivity(DashboardConnection source, QSettings &preferences, bool vietnamese, bool monitor, QWidget *parent);
     void setRepository(const QString &path, const QString &revision);
     void retranslate(bool vietnamese);
     void refresh();
     void setPlanObservation(const QJsonObject &observation);
+    void focusRun(const QString &runId);
+    void focusWorkload(const QString &kind);
+
+    std::function<void(QString)> runActivated;
+    std::function<void(QJsonObject)> runObservation;
 
 private:
     QString text(const char *en, const char *vi) const;
+    QString preferencesKey(const char *key) const;
     QJsonObject selected() const;
+    QJsonArray selectedRuns() const;
     void drawRuns(const QJsonArray &runs);
     void command(const QString &action);
+    void exportSelection();
+    void filtersChanged();
+    void showColumnsMenu(const QPoint &position);
+    void applySavedFilters();
+    void updateBaseline();
     void updateActions();
 
     DashboardConnection source_, target_;
+    QSettings &preferences_;
     bool vietnamese_, monitor_, busy_ = false, queued_ = false;
     int offset_ = 0, nextOffset_ = -1;
+    unsigned observationGeneration_ = 0;
+    bool stale_ = false, drawing_ = false, inspectFocusedRun_ = false;
+    QString exactRun_, displayedRun_;
     QJsonArray runs_;
     QLabel *state_, *summary_, *plans_ = nullptr, *benchmarkTrend_ = nullptr;
     QLineEdit *search_;
     QComboBox *kind_, *verdict_, *period_, *baseline_ = nullptr;
     QPushButton *refresh_, *previous_, *next_, *inspect_ = nullptr, *export_ = nullptr, *compare_ = nullptr;
+    QPushButton *columns_, *views_, *copy_ = nullptr;
     QTableView *table_;
     QStandardItemModel *model_;
+    QTimer *debounce_;
     QPlainTextEdit *detail_ = nullptr;
     QWidget *chart_ = nullptr;
 };

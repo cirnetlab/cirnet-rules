@@ -87,6 +87,19 @@ commit có thể xác minh mà chỉ chạm ledger sẽ chạy kiểm tra hồ s
 Dải còn chạm mã nguồn, công cụ, bộ kiểm thử hoặc snapshot Context sẽ
 chạy thêm ma trận CI kỹ thuật. Dải chưa xác minh được chạy ma trận kỹ thuật.
 
+## Điều hướng và chế độ xem Desktop
+
+Dùng **Tìm kiếm** hoặc **Ctrl+K** để tìm trang, ID kế hoạch đang làm, nhiệm vụ
+đã ghim, tài liệu và lượt chạy cục bộ của kho mã đang chọn. Mở kết quả để xem
+đúng hồ sơ. **Thông báo** lưu các thông điệp gần đây và các lượt chạy đã quan
+sát thấy hoàn tất trong phiên. Chọn thông báo của lượt chạy để mở báo cáo.
+
+Dùng **Tùy chỉnh thẻ** trên Dashboard để hiện, ẩn hoặc đổi thứ tự thẻ theo dõi.
+Mở lộ trình hoặc báo cáo liên quan từ thẻ để xem chi tiết. Để chọn cột hiển thị,
+dùng **Cột** hoặc nhấp phải vào tiêu đề bảng. **Alt+C** mở cùng menu khi bảng
+có tiêu điểm. Thứ tự, độ rộng và trạng thái hiển thị của cột được lưu cục bộ.
+Bộ lọc nhiệm vụ và tài liệu được khôi phục khi mở lại màn hình.
+
 ## Kiểm thử và benchmark độc lập
 
 Mở **Kho mã** để thêm hoặc dò tìm checkout cục bộ đã có và xác minh liên kết.
@@ -97,9 +110,15 @@ kiểm thử đến từ việc chạy workload đã được xem trước.
 Trong **Kiểm thử** hoặc **Benchmark**, chọn worktree, commit chính xác và
 workload. Dò tìm thao tác tương thích, kiểm tra bản xem trước lệnh rồi cho phép
 chạy. Không gian làm việc giữ lựa chọn và nút điều khiển lượt chạy khi chuyển
-trang. Xem chẩn đoán và bằng chứng khi lượt chạy kết thúc. Mở **Báo cáo & Bằng
-chứng** để lọc và xem kết quả đã lưu, so sánh số đo tương thích hoặc xuất
-kết quả sang JSON hay CSV.
+trang. **Lịch sử và báo cáo** lọc lượt gần đây theo workload, kết quả, revision
+hoặc ID lượt chạy và giữ lựa chọn khi làm mới. Báo cáo benchmark hiển thị các
+mẫu đã công bố hoặc số đo tổng hợp, với chú giải theo mili giây. Mở **Báo cáo &
+Bằng chứng** để lọc và xem kết quả đã lưu hoặc so sánh số đo tương thích. Chọn
+các hàng để xuất bản tóm tắt dưới dạng CSV, JSON, XML tương thích Excel hoặc
+PDF. Với một lượt đã hoàn tất, có thể xuất báo cáo JSON đầy đủ. Lựa chọn
+nhiều hàng áp dụng cho trang đang hiển thị. Ứng dụng dùng bộ xuất XML bảng
+tính và PDF cục bộ. Hoạt động trên Dashboard và Báo cáo lưu bộ lọc và
+bố cục cột độc lập.
 
 Dùng đường dẫn tuyệt đối tới `rustc` native đã duyệt. Khi dùng Rustup,
 lấy đường dẫn bằng `rustup which rustc`. Ví dụ sau xem trước và chạy kiểm
@@ -508,4 +527,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: ca0d3a24d7d54a2849bf2696bb9f19144859a6005eb44b3ef5196ec0c098c5e2 -->
+<!-- source-sha256: e577143e52f2b497706e59bf8208e5112f841f58f8d8f16ab1d3e8ab7639e1ab -->

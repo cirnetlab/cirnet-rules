@@ -1,4 +1,6 @@
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -31,6 +33,49 @@ int main(int argc, char **argv)
                        {"availability", "AVAILABLE"}, {"label", "Product test"}}}}};
         if (action == "Preview")
             result = {{"fingerprint", QString(64, 'd')}};
+        if (action == "Activity" || action == "Status") {
+            QByteArray input;
+            char bytes[1024];
+            for (size_t read = 0; (read = std::fread(bytes, 1, sizeof(bytes), stdin)) > 0;)
+                input.append(bytes, read);
+            const auto request = QJsonDocument::fromJson(input).object();
+            const auto repo = get("-Repository");
+            const auto revision = get("-Revision");
+            const auto measurement = [](const QString &key, double median) {
+                return QJsonObject{{"compatibilityKey", key}, {"medianMs", median},
+                                   {"measurementStatus", "MEASURED"}, {"unit", "ms"}};
+            };
+            QJsonArray runs;
+            const auto add = [&](char id, const QString &check, const QString &kind, const QString &status,
+                                 const QString &time, const QJsonObject &metrics = {}) {
+                const bool active = status == "NOT_RUN";
+                runs.append(QJsonObject{{"runId", QString(32, id)}, {"checkId", check}, {"kind", kind},
+                    {"status", status}, {"state", active ? "Running" : "Finished"}, {"completed", !active},
+                    {"revision", revision}, {"repository", repo}, {"startedAt", time},
+                    {"completedAt", active ? QString{} : time}, {"durationMs", 3700}, {"completedSteps", 1},
+                    {"totalSteps", 2}, {"reportPath", active ? QString{} : "fixture/report.json"}, {"benchmark", metrics}});
+            };
+            add('a', "software-workload", "software-benchmark", "PASS", "2026-12-08T01:00:00Z", measurement("compatible", 20));
+            add('b', "software-workload", "software-benchmark", "PASS", "2026-12-08T02:00:00Z", measurement("compatible", 15));
+            add('c', "software-workload", "software-benchmark", "PASS", "2026-12-08T03:00:00Z", measurement("incompatible", 2));
+            add('d', "live-test", "test", QFileInfo::exists(QDir(repo).filePath("finish-live-test")) ? "PASS" : "NOT_RUN",
+                "2026-12-08T04:00:00Z");
+            QJsonArray filtered;
+            const auto search = request.value("search").toString();
+            const auto kind = request.value("kind").toString();
+            const auto status = request.value("status").toString();
+            for (const auto &value : runs) {
+                const auto row = value.toObject();
+                const auto id = row.value("runId").toString();
+                if (action == "Status" && request.value("runId") == id) result = row;
+                if ((kind.isEmpty() || row.value("kind") == kind) && (status.isEmpty() || row.value("status") == status) &&
+                    (id + ' ' + row.value("checkId").toString()).contains(search, Qt::CaseInsensitive))
+                    filtered.append(row);
+            }
+            if (action == "Activity")
+                result = {{"runs", filtered}, {"total", filtered.size()}, {"nextOffset", QJsonValue{}},
+                          {"observedAt", "2026-12-08T04:01:00Z"}};
+        }
         const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"status", "PASS"}, {"result", result}})
             .toJson(QJsonDocument::Compact);
         std::fwrite(json.constData(), 1, json.size(), stdout);
@@ -62,6 +107,12 @@ int main(int argc, char **argv)
                 {"data", QJsonObject{{"recordCount", 5}, {"taskCount", 2}, {"readyCount", 1}}}});
         }
     }
+    if (query == "Overview" && profile.isEmpty() && QFileInfo::exists(QDir(get("-Repository")).filePath("large-catalog"))) {
+        entries.append(QJsonObject{{"id", "Working plans"}, {"status", "PASS"},
+            {"data", QJsonObject{{"activePlans", 1}, {"blockedPlans", 1}, {"technicallyVerifiedPlans", 0},
+                                 {"criteriaPassed", 2}, {"criteriaTotal", 4}, {"ownerAcceptance", QJsonValue{}},
+                                 {"planMetrics", QJsonArray{QJsonObject{{"id", "active-plan"}, {"title", "Active plan"}}}}}}});
+    }
     if (query == "Evidence" && QFileInfo::exists(profile))
         return 12;
     if (query == "Evidence") {
@@ -71,11 +122,16 @@ int main(int argc, char **argv)
                                    {"data", QJsonObject{{"domains", domains}}}});
     }
     if (query == "Tasks") {
-        entries.append(QJsonObject{{"id", "Tasks"}, {"status", "PASS"}, {"data", QJsonArray{
+        QJsonArray records{
             QJsonObject{{"id", "NV-001"}, {"title", "Preparation"}, {"state", "blocked"}},
             QJsonObject{{"id", "NV-002"}, {"title", "Integration"}, {"state", "in-review"},
                         {"executionSha256", QString(64, 'b')}}
-        }}});
+        };
+        if (QFileInfo::exists(QDir(get("-Repository")).filePath("large-catalog")))
+            for (int i = 0; i < 4000; ++i)
+                records.append(QJsonObject{{"id", "extra-" + QString::number(i)},
+                                           {"title", "Additional task " + QString::number(i)}, {"state", "active"}});
+        entries.append(QJsonObject{{"id", "Tasks"}, {"status", "PASS"}, {"data", records}});
     }
     if (query == "Task") {
         entries.append(QJsonObject{{"id", "Task source"}, {"status", "PASS"},

@@ -17,6 +17,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMenu>
+#include <QHeaderView>
 #include <QProcess>
 #include <QPlainTextEdit>
 #include <QTextBrowser>
@@ -50,6 +52,7 @@ private slots:
     void nativeAppearance();
     void independentWorkflow();
     void operationalControls();
+    void shellAndMonitoring();
     void nativeOperationalProduct();
     void taskOperationPreviews();
 
@@ -737,6 +740,116 @@ void DashboardTest::operationalControls()
     nav->setCurrentRow(6);
     QVERIFY(testing->isVisible());
     QCOMPARE(testing->findChild<QLineEdit *>("verificationProductProfile")->text(), root_.filePath("another-product.json"));
+}
+
+void DashboardTest::shellAndMonitoring()
+{
+    QVERIFY(QDir(connection_.repository).mkpath("scripts"));
+    for (const auto &path : {"scripts/development-plan.ps1", "scripts/run-verification.ps1", "large-catalog"}) {
+        QFile marker(QDir(connection_.repository).filePath(path));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+    }
+    QSettings preferences(root_.filePath("workspace-shell.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    const auto openAction = [](const QString &title, const QString &sub = {}) {
+        QTimer::singleShot(0, qApp, [title, sub] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            for (auto *action : menu->actions()) {
+                if (!action->text().contains(title)) continue;
+                if (sub.isEmpty()) {
+                    action->trigger();
+                } else if (action->menu()) {
+                    for (auto *child : action->menu()->actions()) {
+                        if (child->text() != sub) continue;
+                        child->trigger();
+                        break;
+                    }
+                }
+                break;
+            }
+            menu->close();
+        });
+    };
+    {
+        Dashboard window(connection_, preferences);
+        window.resize(1200, 760);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *activity = window.findChild<QWidget *>("monitoringActivity");
+        QVERIFY(activity);
+        auto *status = activity->findChild<QLabel *>("activitySummary");
+        auto *trend = activity->findChild<QLabel *>("benchmarkTrend");
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("1"), 10000);
+        QTRY_VERIFY(trend->text().contains("20.000") && trend->text().contains("15.000"));
+        QVERIFY(trend->toolTip().contains(QString(32, 'a')) && trend->toolTip().contains(QString(32, 'b')));
+        QVERIFY(!trend->toolTip().contains(QString(32, 'c')));
+        const auto evidence = qEnvironmentVariable("CIRNET_DESKTOP_CORRECTIVE_EVIDENCE");
+        if (!evidence.isEmpty())
+            QVERIFY(window.grab().save(QDir(evidence).filePath("dashboard-monitoring-fixture.png")));
+        auto *plans = activity->findChild<QLabel *>("activityPlans");
+        QTRY_VERIFY(plans->text().contains("Roadmap criteria passed: 2/4"));
+        auto *configure = activity->findChild<QPushButton *>("dashboardCardsConfigure");
+        QVERIFY(configure && configure->isVisible());
+        openAction("Benchmark trend", "Move earlier");
+        configure->click();
+        QCOMPARE(preferences.value("workspace/dashboardCardOrder").toStringList().value(1), QString("benchmark"));
+        openAction("Benchmark trend", "Show card");
+        configure->click();
+        QVERIFY(!trend->isVisible());
+        QCOMPARE(preferences.value("workspace/dashboardHiddenCards").toStringList(), QStringList{"benchmark"});
+
+        QFile finished(QDir(connection_.repository).filePath("finish-live-test"));
+        QVERIFY(finished.open(QIODevice::WriteOnly));
+        finished.close();
+        activity->findChild<QPushButton *>("activityRefresh")->click();
+        auto *notices = window.findChild<QPushButton *>("workspaceNotifications");
+        QTRY_VERIFY(notices->text().startsWith("1"));
+        openAction("live-test");
+        notices->click();
+        auto *reports = window.findChild<QWidget *>("reportLibrary");
+        QVERIFY(reports && reports->isVisible());
+        auto *runs = reports->findChild<QTableView *>("activityRuns");
+        auto *detail = reports->findChild<QPlainTextEdit *>("activityDetail");
+        QTRY_VERIFY(detail->toPlainText().contains(QString(32, 'd')));
+        QVERIFY(runs->currentIndex().isValid());
+
+        window.activateWindow();
+        window.findChild<QPushButton *>("workspaceSearch")->click();
+        auto *query = window.findChild<QLineEdit *>("workspaceSearchInput");
+        QVERIFY(query->isVisible());
+        if (QGuiApplication::platformName() != "offscreen") QTRY_VERIFY(query->hasFocus());
+        QTest::keyClicks(query, "NV-002");
+        auto *matches = window.findChild<QListWidget *>("workspaceSearchResults");
+        QTRY_COMPARE_WITH_TIMEOUT(matches->count(), 1, 10000);
+        if (!evidence.isEmpty())
+            QVERIFY(window.grab().save(QDir(evidence).filePath("global-search-fixture.png")));
+        QTest::keyClick(query, Qt::Key_Return);
+        QTRY_VERIFY(!query->isVisible());
+        auto *table = window.findChild<QTableView *>("records");
+        QTRY_COMPARE_WITH_TIMEOUT(table->model()->rowCount(), 4002, 10000);
+        QCOMPARE(table->currentIndex().siblingAtColumn(2).data().toString(), QString("NV-002"));
+        QTRY_VERIFY(window.findChild<QTextBrowser *>("detail")->toPlainText().contains("Requirements from test snapshot"));
+        auto *columns = window.findChild<QPushButton *>("taskTableColumns");
+        openAction("Revision");
+        columns->click();
+        QVERIFY(table->isColumnHidden(3));
+        table->sortByColumn(0, Qt::DescendingOrder);
+        auto *filter = window.findChild<QLineEdit *>("filter");
+        filter->setText("Additional task 399");
+        QCOMPARE(table->model()->rowCount(), 11);
+        window.resize(780, 560);
+        QTRY_VERIFY(columns->isVisible() && columns->geometry().right() < columns->parentWidget()->width());
+        window.close();
+    }
+
+    Dashboard reopened(connection_, preferences);
+    reopened.show();
+    QTRY_VERIFY(!reopened.findChild<QLabel *>("benchmarkTrend")->isVisible());
+    reopened.findChild<QListWidget *>("navigation")->setCurrentRow(3);
+    auto *table = reopened.findChild<QTableView *>("records");
+    QTRY_COMPARE(table->model()->rowCount(), 11);
+    QVERIFY(table->isColumnHidden(3));
 }
 
 void DashboardTest::nativeOperationalProduct()

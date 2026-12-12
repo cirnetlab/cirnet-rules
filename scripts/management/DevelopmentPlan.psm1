@@ -752,7 +752,8 @@ function Get-PlanProgressView($State, $Index, $PlanIds) {
         if (-not $current.ContainsKey($planId)) {
             $current[$planId] = Get-PlanEvidenceBasis $Index[$planId].versions[-1].record $Index $State.references
         }
-        $approvedRevision = $Index[$planId].versions[$event.revisionNumber - 1].record.revision
+        $recordedPlan = $Index[$planId].versions[$event.revisionNumber - 1].record
+        $approvedRevision = $recordedPlan.revision
         $evidence = @(foreach ($observation in $event.entry.evidence) {
             $id = $observation.criterionId
             $recorded = if ($event.Contains('evidenceBasis')) { $event.evidenceBasis[$id] }
@@ -782,6 +783,7 @@ function Get-PlanProgressView($State, $Index, $PlanIds) {
         [ordered]@{
             planId = $planId
             revisionNumber = $event.revisionNumber
+            repository = $recordedPlan.repository
             recordedAt = $event.recordedAt
             entry = $event.entry
             evidence = $evidence
