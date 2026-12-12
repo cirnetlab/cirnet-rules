@@ -52,6 +52,7 @@ private slots:
     void backendFailures();
     void supersededRequest();
     void navigationAndFiltering();
+    void itemFocusRendering();
     void failedSectionClearsCounts();
     void homeDoesNotReuseFailedEvidence();
     void workspaceSettingsAndResize();
@@ -133,6 +134,73 @@ void DashboardTest::supersededRequest()
     QTest::qWait(75);
     QCOMPARE(results.size(), 1);
     client.request(connection_, "Slow");
+}
+
+void DashboardTest::itemFocusRendering()
+{
+    const auto repository = qEnvironmentVariable("CIRNET_DASHBOARD_REPOSITORY");
+    if (repository.isEmpty()) QSKIP("No actual checkout selected for the native focus check.");
+    const DashboardConnection actual{repository, qEnvironmentVariable("CIRNET_DASHBOARD_REVISION"),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), qEnvironmentVariable("CIRNET_DASHBOARD_SHELL")};
+    QSettings preferences(root_.filePath("item-focus.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    preferences.setValue("light", true);
+    Dashboard window(actual, preferences);
+    window.resize(1200, 780);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *navigation = window.findChild<QListWidget *>("navigation");
+    QVERIFY(navigation);
+    const auto evidence = qEnvironmentVariable("CIRNET_DASHBOARD_NATIVE_OUTPUT");
+    const auto check = [&](QAbstractItemView *view, const char *capture) {
+        QVERIFY(view && view->isVisible());
+        const auto first = view->model()->index(0, 0);
+        const auto second = view->model()->index(1, 0);
+        QVERIFY(first.isValid() && second.isValid());
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, view->visualRect(first).center());
+        QCOMPARE(view->currentIndex(), first);
+        QVERIFY(view->hasFocus());
+        QTest::keyClick(view, Qt::Key_Down);
+        QCOMPARE(view->currentIndex(), second);
+        QVERIFY(view->selectionModel()->isSelected(second));
+        const auto rect = view->visualRect(second);
+        const auto pixels = view->viewport()->grab();
+        const auto image = pixels.toImage();
+        const qreal scale = pixels.devicePixelRatio();
+        if (!evidence.isEmpty())
+            QVERIFY(pixels.copy(QRect(qRound(rect.left() * scale), qRound((rect.top() - rect.height()) * scale),
+                qRound(rect.width() * scale), qRound(2 * rect.height() * scale))).save(QDir(evidence).filePath(capture)));
+        const int x = qRound((rect.right() - 16) * scale);
+        const auto center = image.pixelColor(x, qRound(rect.center().y() * scale));
+        const auto focus = window.palette().color(QPalette::Highlight);
+        QVERIFY(center != focus);
+        const auto distance = [](const QColor &first, const QColor &second) {
+            return qAbs(first.red() - second.red()) + qAbs(first.green() - second.green())
+                + qAbs(first.blue() - second.blue());
+        };
+        bool hasFocusStroke = false;
+        for (int y = qFloor(rect.top() * scale); y <= qCeil((rect.top() + 2) * scale); ++y) {
+            const auto pixel = image.pixelColor(x, y);
+            hasFocusStroke |= distance(pixel, focus) < distance(pixel, center);
+        }
+        QVERIFY(hasFocusStroke);
+        for (int y = qCeil((rect.top() + 3) * scale); y < qFloor((rect.bottom() - 3) * scale); ++y)
+            QCOMPARE(image.pixelColor(x, y), center);
+
+        QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(!view->hasFocus());
+        QCOMPARE(view->currentIndex(), second);
+    };
+
+    navigation->setCurrentRow(12);
+    auto *table = window.findChild<QTableView *>("toolTable");
+    check(table, "table-focus.png");
+
+    navigation->setCurrentRow(9);
+    auto *documents = window.findChild<QListWidget *>("documents");
+    QVERIFY(documents && documents->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(documents->count() >= 2, 15000);
+    check(documents, "list-focus.png");
 }
 
 void DashboardTest::navigationAndFiltering()

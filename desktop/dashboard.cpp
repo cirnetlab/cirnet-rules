@@ -2004,6 +2004,9 @@ void Dashboard::applyAppearance()
         QMainWindow, QWidget#canvas, QScrollArea, QWidget#dashboardViewport, QWidget#dashboardContent,
         QWidget#dashboardSettings, QWidget#progressView, QWidget#dashboardCardsSurface { background: @canvas@; }
         QWidget { color: @ink@; }
+        QAbstractItemView { outline: 0; }
+        QAbstractItemView::item { border: 1px solid transparent; }
+        QAbstractItemView::item:focus { border-color: @focus@; }
         QFrame#rail { background: #102643; }
         QWidget#workspaceSearchPanel { background: @panel@; border: 1px solid @line@; border-radius: 12px; }
         QLabel#workspaceSearchTitle { font-weight: 700; font-size: 16px; }
@@ -2014,6 +2017,8 @@ void Dashboard::applyAppearance()
         QListWidget#workspaceSearchResults::item { border-radius: 6px; }
         QListWidget#workspaceSearchResults::item:hover { background: @soft@; }
         QListWidget#workspaceSearchResults::item:selected { background: @selection@; }
+        /* Search results draw their focus ring in the item delegate. */
+        QListWidget#workspaceSearchResults::item:focus { border-color: transparent; }
         QLabel#workspaceSearchFeedback { color: @muted@; padding: 4px 1px; }
         QPushButton#workspaceSearch { padding-left: 11px; padding-right: 12px; }
         QLabel#brand { color: #8fe6f8; font-size: 22px; font-weight: 800; padding-left: 7px; }
@@ -2078,14 +2083,16 @@ void Dashboard::applyAppearance()
             background: @panel@; border: 1px solid @line@; border-radius: 9px;
             selection-background-color: @selection@; selection-color: @ink@;
         }
+        QListWidget#documents { show-decoration-selected: 1; }
         QListWidget#documents::item { min-height: 37px; padding: 2px 9px; }
+        QListWidget#documents::item:focus, QListWidget#planningPendingRecords::item:focus {
+            border: 1px solid @focus@;
+        }
         QListWidget#planningPendingRecords::item { min-height: 28px; padding: 2px 7px; }
         QTableView::item { padding-left: 7px; }
         QTableView::item:selected, QTreeWidget#roadmapTree::item:selected, QListWidget#documents::item:selected {
             background: @selection@; color: @ink@;
         }
-        QTableView::item:focus, QListWidget#documents::item:focus,
-        QListWidget#planningPendingRecords::item:focus { border: 1px solid @focus@; }
         QHeaderView::section { background: @soft@; border: 0; padding: 8px; font-weight: 650; }
         QTextBrowser { background: @panel@; border: 0; selection-background-color: @selection@; selection-color: @ink@; }
         QDialog { background: @panel@; }
