@@ -1,11 +1,13 @@
 #include "core_client.h"
+#include "dashboard_process.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QRegularExpression>
+
+#include <utility>
 
 namespace {
 constexpr qsizetype responseLimit = 2 * 1024 * 1024;
@@ -19,58 +21,22 @@ bool localAbsolute(const QString &path)
 }
 }
 
-CoreClient::CoreClient(QObject *parent, int timeoutMs) : QObject(parent)
+CoreClient::CoreClient(QObject *parent, int timeoutMs) : QObject(parent), timeoutMs_(timeoutMs)
 {
-    timer_.setSingleShot(true);
-    timer_.setInterval(timeoutMs);
-    connect(&timer_, &QTimer::timeout, this, [this] {
-        fail(tr("The requested data timed out."));
-    });
-}
-
-CoreClient::~CoreClient()
-{
-    if (process_) {
-        process_->disconnect(this);
-        process_->kill();
-        process_->waitForFinished(1500);
-    }
 }
 
 void CoreClient::cancel()
 {
-    timer_.stop();
-    auto *process = process_;
-    process_ = nullptr;
-    if (process) {
+    if (auto *process = std::exchange(process_, nullptr)) {
         process->disconnect(this);
-        if (process->state() == QProcess::NotRunning) {
-            process->deleteLater();
-        } else {
-            connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
-                    process, &QObject::deleteLater);
-            process->kill();
-        }
+        process->deleteLater();
     }
-    output_.clear();
-    errorBytes_ = 0;
 }
 
 void CoreClient::fail(QString message)
 {
     cancel();
     emit completed({}, message);
-}
-
-void CoreClient::collect(QProcess *process)
-{
-    const auto bytes = process->readAllStandardOutput();
-    errorBytes_ += process->readAllStandardError().size();
-    if (bytes.size() > responseLimit - output_.size() || errorBytes_ > diagnosticLimit) {
-        fail(tr("The backend response exceeds the display limit."));
-        return;
-    }
-    output_.append(bytes);
 }
 
 void CoreClient::request(const DashboardConnection &connection, const QString &query, const QString &record)
@@ -104,33 +70,37 @@ void CoreClient::request(const DashboardConnection &connection, const QString &q
     if (connection.fixture)
         arguments << "-FixtureMode";
 
-    auto *process = new QProcess(this);
+    DashboardCommand command;
+    command.program = connection.shell;
+    command.arguments = arguments;
+    command.directory = repository;
+    command.timeoutMs = timeoutMs_;
+    command.outputLimit = responseLimit;
+    command.diagnosticLimit = diagnosticLimit;
+    command.parseJson = true;
+    auto *process = new DashboardProcess(std::move(command), this);
     process_ = process;
-    process->setProgram(connection.shell);
-    process->setArguments(arguments);
-    process->setWorkingDirectory(repository);
-    process->setStandardInputFile(QProcess::nullDevice());
-#if defined(Q_OS_WIN)
-    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
-        args->flags |= 0x08000000; // CREATE_NO_WINDOW
-    });
-#endif
-    connect(process, &QProcess::readyReadStandardOutput, this, [this, process] { collect(process); });
-    connect(process, &QProcess::readyReadStandardError, this, [this, process] { collect(process); });
-    connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart)
+    connect(process, &DashboardProcess::completed, this,
+            [this, process, connection, repository, query, record](const DashboardCommandResult &result) {
+        if (process_ != process) return;
+        using Failure = DashboardCommandResult::Failure;
+        if (result.failure == Failure::FailedToStart) {
             fail(tr("The configured PowerShell could not start."));
-    });
-    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, process, connection, repository, query, record](int exit, QProcess::ExitStatus status) {
-        collect(process);
-        if (process_ != process)
-            return;
-        if (status != QProcess::NormalExit || exit != 0) {
-            fail(tr("The backend process failed (exit %1).").arg(exit));
             return;
         }
-        const auto response = QJsonDocument::fromJson(output_).object();
+        if (result.failure == Failure::TimedOut) {
+            fail(tr("The requested data timed out."));
+            return;
+        }
+        if (result.failure == Failure::OutputLimit) {
+            fail(tr("The backend response exceeds the display limit."));
+            return;
+        }
+        if (result.failure != Failure::None || result.exitCode != 0) {
+            fail(tr("The backend process failed (exit %1).").arg(result.exitCode));
+            return;
+        }
+        const auto &response = result.json;
         if (response.value("schemaVersion").toInt(-1) != 1 || !response.value("sections").isArray()
             || response.value("repository").toString() != repository
             || response.value("revision").toString() != connection.revision
@@ -152,6 +122,4 @@ void CoreClient::request(const DashboardConnection &connection, const QString &q
         cancel();
         emit completed(response, {});
     });
-    timer_.start();
-    process->start();
 }

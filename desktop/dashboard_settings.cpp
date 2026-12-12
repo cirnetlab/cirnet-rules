@@ -1,4 +1,6 @@
 #include "dashboard_settings.h"
+#include "dashboard_process.h"
+#include "dashboard_icons.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -13,12 +15,15 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QProcess>
 #include <QScrollArea>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QStyleOptionButton>
 #include <QVBoxLayout>
 #include <QColorDialog>
+
+#include <utility>
 #include <QTimer>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -506,7 +511,7 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     advanced->setObjectName("settingsAdvanced");
     advanced->setCheckable(true);
     advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    advanced->setArrowType(Qt::RightArrow);
+    setDashboardDisclosureIcon(advanced, false);
     advanced->setFocusPolicy(Qt::StrongFocus);
     caption(advanced, "Advanced", "Nâng cao");
     appearance->addWidget(advanced, 0, Qt::AlignLeft);
@@ -518,7 +523,7 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     appearance->addWidget(advancedOptions);
     advancedOptions->hide();
     connect(advanced, &QToolButton::toggled, advancedOptions, [advanced, advancedOptions](bool expanded) {
-        advanced->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        setDashboardDisclosureIcon(advanced, expanded);
         advancedOptions->setVisible(expanded);
     });
     backgroundColor_ = button("settingsBackground");
@@ -831,7 +836,6 @@ void DashboardSettings::showMessage(Message message)
         break;
     }
     status_->setText(description);
-    status_->setVisible(!description.isEmpty());
     const bool missingPath = repository_->text().trimmed().isEmpty() || engine_->text().trimmed().isEmpty()
                           || shell_->text().trimmed().isEmpty();
     useSuggestions_->setEnabled(missingPath && !git_);
@@ -891,40 +895,29 @@ void DashboardSettings::runGit(bool verifyRoot)
     environment.insert("GIT_ALLOW_PROTOCOL", "");
     environment.insert("GIT_TERMINAL_PROMPT", "0");
 
-    auto *process = new QProcess(this);
-    git_ = process;
-    gitOutput_.clear();
-    gitErrorBytes_ = 0;
-    process->setProgram(gitProgram_);
-    process->setWorkingDirectory(lookupRepository_);
-    process->setProcessEnvironment(environment);
-    process->setStandardInputFile(QProcess::nullDevice());
-    QStringList arguments{"--no-optional-locks", "--no-replace-objects", "--no-pager", "-c", "core.fsmonitor=false", "rev-parse"};
+    DashboardCommand command;
+    command.program = gitProgram_;
+    command.directory = lookupRepository_;
+    command.environment = std::move(environment);
+    command.outputLimit = command.diagnosticLimit = 8192;
+    command.arguments = {"--no-optional-locks", "--no-replace-objects", "--no-pager", "-c", "core.fsmonitor=false", "rev-parse"};
     if (verifyRoot)
-        arguments << "--show-toplevel";
+        command.arguments << "--show-toplevel";
     else
-        arguments << "--verify" << "HEAD^{commit}";
-    process->setArguments(arguments);
-#if defined(Q_OS_WIN)
-    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
-        args->flags |= 0x08000000; // CREATE_NO_WINDOW
-    });
-#endif
-    connect(process, &QProcess::readyReadStandardOutput, this, [this, process] { collectGitOutput(process); });
-    connect(process, &QProcess::readyReadStandardError, this, [this, process] { collectGitOutput(process); });
-    connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
+        command.arguments << "--verify" << "HEAD^{commit}";
+
+    auto *process = new DashboardProcess(std::move(command), this);
+    git_ = process;
+    connect(process, &DashboardProcess::completed, this,
+            [this, process, verifyRoot](const DashboardCommandResult &reply) {
+        if (process != git_) return;
+        const auto result = QString::fromUtf8(reply.output.trimmed());
+        if (reply.failure == DashboardCommandResult::Failure::FailedToStart) {
             stopGit();
             showMessage(Message::GitMissing);
-        }
-    });
-    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, process, verifyRoot](int exit, QProcess::ExitStatus status) {
-        collectGitOutput(process);
-        if (process != git_)
             return;
-        const auto result = QString::fromUtf8(gitOutput_.trimmed());
-        if (exit != 0 || status != QProcess::NormalExit
+        }
+        if (reply.exitCode != 0 || reply.failure != DashboardCommandResult::Failure::None
             || (verifyRoot ? canonicalDirectory(result).compare(lookupRepository_, pathCase) != 0
                            : !validRevision(result))) {
             stopGit();
@@ -949,39 +942,13 @@ void DashboardSettings::runGit(bool verifyRoot)
     apply_->setEnabled(false);
     resolveHead_->setEnabled(false);
     showMessage(Message::ResolvingHead);
-    process->start();
-}
-
-void DashboardSettings::collectGitOutput(QProcess *process)
-{
-    if (process != git_)
-        return;
-    constexpr qsizetype outputLimit = 8192;
-    const auto output = process->readAllStandardOutput();
-    gitErrorBytes_ += process->readAllStandardError().size();
-    if (output.size() > outputLimit - gitOutput_.size() || gitErrorBytes_ > outputLimit) {
-        stopGit();
-        showMessage(Message::HeadUnavailable);
-        return;
-    }
-    gitOutput_.append(output);
 }
 
 void DashboardSettings::stopGit()
 {
     lookupTimer_.stop();
-    auto *process = git_;
-    git_ = nullptr;
-    if (process) {
-        process->disconnect(this);
-        if (process->state() == QProcess::NotRunning) {
-            process->deleteLater();
-        } else {
-            connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
-                    process, &QObject::deleteLater);
-            process->kill();
-        }
-    }
+    if (auto *process = std::exchange(git_, nullptr))
+        process->deleteLater();
     apply_->setEnabled(true);
     resolveHead_->setEnabled(true);
 }

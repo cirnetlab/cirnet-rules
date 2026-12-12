@@ -1,4 +1,5 @@
 #include "dashboard_registry.h"
+#include "dashboard_process.h"
 #include "dashboard_workflow.h"
 
 #include <QAbstractTableModel>
@@ -22,7 +23,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QPointer>
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -35,6 +35,7 @@
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -235,68 +236,30 @@ void observeCommand(QObject *context, const QString &executable, const QStringLi
         return;
     }
 
-    auto *process = new QProcess(QCoreApplication::instance());
-    const QPointer<QObject> owner(context);
-    auto *timer = new QTimer(process);
-    timer->setSingleShot(true);
-    auto reply = std::make_shared<CommandReply>();
-    const auto collect = [process, reply, limit] {
-        reply->output += process->readAllStandardOutput();
-        reply->diagnostics += process->readAllStandardError();
-        if (reply->output.size() > limit || reply->diagnostics.size() > limit) {
-            reply->error = QStringLiteral("The inspection exceeded its output limit.");
-            reply->output.truncate(limit);
-            reply->diagnostics.truncate(limit);
-            process->kill();
-        }
-    };
-    const auto finish = [process, timer, reply, owner, callback = std::move(callback)] {
-        if (process->property("inspectionFinished").toBool())
-            return;
-        process->setProperty("inspectionFinished", true);
-        timer->stop();
+    DashboardCommand command;
+    command.program = executable;
+    command.arguments = arguments;
+    command.directory = workingDirectory;
+    command.input = inputBytes;
+    command.environment = std::move(environment);
+    command.timeoutMs = timeout;
+    command.outputLimit = limit;
+    command.diagnosticLimit = limit;
+    auto *process = new DashboardProcess(std::move(command), context);
+    QObject::connect(process, &DashboardProcess::completed, context,
+                     [process, callback = std::move(callback)](const DashboardCommandResult &result) {
         process->deleteLater();
-        if (owner)
-            callback(std::move(*reply));
-    };
-    QObject::connect(context, &QObject::destroyed, process, [process] {
-        if (process->state() != QProcess::NotRunning)
-            process->kill();
-    });
-    QObject::connect(process, &QProcess::readyReadStandardOutput, process, collect);
-    QObject::connect(process, &QProcess::readyReadStandardError, process, collect);
-    QObject::connect(process, &QProcess::started, process, [process, inputBytes] {
-        if (!inputBytes.isEmpty())
-            process->write(inputBytes);
-        process->closeWriteChannel();
-    });
-    QObject::connect(process, &QProcess::finished, process, [reply, collect, finish](int exitCode, QProcess::ExitStatus status) mutable {
-        collect();
-        reply->exitCode = exitCode;
-        if (status != QProcess::NormalExit && reply->error.isEmpty())
-            reply->error = QStringLiteral("The inspection process stopped unexpectedly.");
-        finish();
-    });
-    QObject::connect(process, &QProcess::errorOccurred, process, [process, reply, finish](QProcess::ProcessError error) mutable {
-        if (error == QProcess::FailedToStart) {
-            reply->error = process->errorString();
-            finish();
+        using Failure = DashboardCommandResult::Failure;
+        QString error;
+        switch (result.failure) {
+        case Failure::None: break;
+        case Failure::FailedToStart: error = result.detail; break;
+        case Failure::TimedOut: error = QStringLiteral("The inspection timed out."); break;
+        case Failure::OutputLimit: error = QStringLiteral("The inspection exceeded its output limit."); break;
+        case Failure::Crashed: error = QStringLiteral("The inspection process stopped unexpectedly."); break;
         }
+        callback({result.output, result.diagnostics, result.exitCode, error});
     });
-    QObject::connect(timer, &QTimer::timeout, process, [process, reply] {
-        reply->error = QStringLiteral("The inspection timed out.");
-        process->kill();
-    });
-
-    process->setProgram(executable);
-    process->setArguments(arguments);
-    process->setWorkingDirectory(workingDirectory);
-    process->setProcessEnvironment(environment);
-#if defined(Q_OS_WIN)
-    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) { args->flags |= 0x08000000; });
-#endif
-    timer->start(timeout);
-    process->start();
 }
 
 QProcessEnvironment readEnvironment()
@@ -1400,7 +1363,7 @@ struct ToolsWorkspace::State : QObject {
                         configuration,
                         !*tool.adapter ? txt("Separate workflow", "Luồng riêng") :
                             (ready(tool) ? txt("Ready", "Sẵn sàng") : txt("Unconfirmed", "Chưa xác nhận")),
-                        evidence.isEmpty() ? txt("No matching result", "Chưa có kết quả tương ứng") : evidence,
+                        evidence.isEmpty() ? txt("No run recorded", "Chưa ghi nhận lượt chạy") : evidence,
                         toolVersion(tool), QDir::toNativeSeparators(path)});
         }
         toolModel->setRows(std::move(rows));

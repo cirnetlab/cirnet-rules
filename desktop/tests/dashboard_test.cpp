@@ -1,3 +1,5 @@
+#include <QScopeGuard>
+#include <QTabBar>
 #include "dashboard.h"
 
 #include <QAction>
@@ -54,6 +56,7 @@ private slots:
     void independentWorkflow();
     void operationalControls();
     void shellAndMonitoring();
+    void responsiveWhileBackendBusy();
     void nativeOperationalProduct();
     void taskOperationPreviews();
 
@@ -461,12 +464,45 @@ void DashboardTest::nativeAppearance()
     QTRY_VERIFY_WITH_TIMEOUT(resolution->text().contains("Local HEAD resolved"), 12000);
     QCOMPARE(window.findChild<QLineEdit *>("workspaceRevision")->text(), actual.revision);
     QVERIFY(capture("08-settings-light.png"));
+    auto *advanced = window.findChild<QToolButton *>("settingsAdvanced");
+    QVERIFY(!advanced->icon().isNull());
+    const auto collapsedIcon = advanced->icon().cacheKey();
+    advanced->click();
+    QVERIFY(advanced->icon().cacheKey() != collapsedIcon);
+    QVERIFY(capture("settings-appearance-expanded.png"));
+    advanced->click();
     navigation->setCurrentRow(0);
     auto *runs = window.findChild<QLabel *>("activityState");
     QTRY_VERIFY_WITH_TIMEOUT(runs && !runs->text().isEmpty() && !runs->text().startsWith("Reading"), 20000);
     QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Observed") && !status->text().contains("Refreshing"), 20000);
-    QVERIFY(window.findChild<QPushButton *>("workspaceRepository")->isVisible());
+    QVERIFY(!window.findChild<QPushButton *>("workspaceRepository"));
+    QCOMPARE(navigation->iconSize(), QSize(26, 26));
     QVERIFY(capture("01-dashboard-light.png"));
+    auto *cards = window.findChild<QPushButton *>("dashboardCardsConfigure");
+    auto *cardsMenu = cards->findChild<QMenu *>("dashboardCardsMenu");
+    QVERIFY(cardsMenu);
+    cards->click();
+    QTRY_VERIFY(cardsMenu->isVisible());
+    QVERIFY(cardsMenu->grab().save(QDir(evidence).filePath("cards-menu-light.png")));
+    cardsMenu->hide();
+    auto *collapse = window.findChild<QPushButton *>("collapse");
+    collapse->click();
+    QVERIFY(navigation->item(0)->text().isEmpty());
+    QVERIFY(capture("sidebar-collapsed-light.png"));
+    collapse->click();
+    window.findChild<QPushButton *>("workspaceSearch")->click();
+    auto *query = window.findChild<QLineEdit *>("workspaceSearchInput");
+    auto *results = window.findChild<QListWidget *>("workspaceSearchResults");
+    QTest::keyClicks(query, "testing");
+    QVERIFY(results->isVisible());
+    QVERIFY(capture("search-results-light.png"));
+    query->setText("query-without-a-matching-cirnet-record");
+    auto *feedback = window.findChild<QLabel *>("workspaceSearchFeedback");
+    QTRY_VERIFY_WITH_TIMEOUT(feedback->text().startsWith("No match"), 35000);
+    QVERIFY(!results->isVisible());
+    QVERIFY(capture("search-empty-light.png"));
+    window.findChild<QPushButton *>("workspaceSearchClose")->click();
+    QVERIFY(!query->isVisible());
     auto *overview = qobject_cast<QTabWidget *>(window.findChild<QWidget *>("monitoringActivity")->parentWidget()->parentWidget());
     QVERIFY(overview);
     overview->setCurrentIndex(1);
@@ -481,10 +517,11 @@ void DashboardTest::nativeAppearance()
     auto *planning = window.findChild<QWidget *>("planningWorkspace");
     QVERIFY(planning);
     auto *planningTabs = planning->findChild<QTabWidget *>();
-    QTRY_VERIFY_WITH_TIMEOUT(planningTabs->isEnabled(), 15000);
+    auto *planningReload = planning->findChild<QPushButton *>("planReload");
+    QTRY_VERIFY_WITH_TIMEOUT(planningReload->isEnabled(), 15000);
     planningTabs->setCurrentIndex(3);
     auto *sync = window.findChild<QLabel *>("planningSyncStatus");
-    QTRY_VERIFY_WITH_TIMEOUT(planningTabs->isEnabled() && !sync->text().startsWith("Refresh"), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(planningReload->isEnabled() && !sync->text().startsWith("Refresh"), 15000);
     auto *gitDetails = window.findChild<QToolButton *>("planningGitDetails");
     auto *gitJson = window.findChild<QPlainTextEdit *>("planningPublicationPreview");
     QVERIFY(!gitJson->isVisible());
@@ -766,7 +803,7 @@ void DashboardTest::operationalControls()
     QVERIFY(planning);
     auto *tabs = planning->findChild<QTabWidget *>();
     QVERIFY(tabs);
-    QTRY_VERIFY(tabs->isEnabled());
+    QTRY_VERIFY(planning->findChild<QPushButton *>("planReload")->isEnabled());
     tabs->setCurrentIndex(3);
     auto *state = planning->findChild<QLabel *>("planningSyncStatus");
     auto *preview = planning->findChild<QPushButton *>("planningPreviewCommit");
@@ -806,6 +843,63 @@ void DashboardTest::operationalControls()
     nav->setCurrentRow(6);
     QVERIFY(testing->isVisible());
     QCOMPARE(testing->findChild<QLineEdit *>("verificationProductProfile")->text(), root_.filePath("another-product.json"));
+}
+
+void DashboardTest::responsiveWhileBackendBusy()
+{
+    const QDir checkout(connection_.repository);
+    QVERIFY(checkout.mkpath("scripts"));
+    for (const auto *name : {"scripts/development-plan.ps1", "scripts/run-verification.ps1", "slow-workflow"}) {
+        QFile marker(checkout.filePath(name));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+    }
+    auto cleanup = qScopeGuard([&] { QFile::remove(checkout.filePath("slow-workflow")); });
+    QSettings preferences(root_.filePath("responsive.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    Dashboard window(connection_, preferences);
+    window.resize(1100, 740);
+    window.show();
+    auto *nav = window.findChild<QListWidget *>("navigation");
+    nav->setCurrentRow(2);
+    auto *plan = window.findChild<QWidget *>("planningWorkspace");
+    auto *tabs = plan->findChild<QTabWidget *>();
+    auto *reload = plan->findChild<QPushButton *>("planReload");
+    QTRY_VERIFY(reload->isEnabled());
+    tabs->setCurrentIndex(3);
+    QVERIFY(!reload->isEnabled());
+    QVERIFY(tabs->tabBar()->isEnabled());
+    QTest::mouseClick(tabs->tabBar(), Qt::LeftButton, Qt::NoModifier, tabs->tabBar()->tabRect(2).center());
+    QCOMPARE(tabs->currentIndex(), 2);
+    QVERIFY(!reload->isEnabled());
+
+    nav->setCurrentRow(6);
+    auto *testing = window.findChild<QWidget *>("testingWorkspace");
+    auto *profile = testing->findChild<QLineEdit *>("verificationProductProfile");
+    profile->setText(root_.filePath("reviewed-product.json"));
+    testing->findChild<QPushButton *>("verificationDiscover")->click();
+    auto *preview = testing->findChild<QPushButton *>("verificationPreview");
+    QTRY_VERIFY(preview->isEnabled());
+    preview->click();
+    auto *run = testing->findChild<QPushButton *>("verificationRun");
+    QTRY_VERIFY(run->isEnabled());
+    QTimer::singleShot(0, &window, [] {
+        if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            dialog->button(QMessageBox::Yes)->click();
+    });
+    run->click();
+    QVERIFY(!profile->isEnabled());
+    testing->findChild<QTabWidget *>()->setCurrentIndex(1);
+    auto *history = testing->findChild<QLineEdit *>("verificationHistorySearch");
+    QVERIFY(history->isEnabled());
+    QTest::keyClicks(history, "recent");
+    QCOMPARE(history->text(), "recent");
+    window.findChild<QPushButton *>("workspaceSearch")->click();
+    auto *query = window.findChild<QLineEdit *>("workspaceSearchInput");
+    QTest::keyClicks(query, "settings");
+    QTest::keyClick(query, Qt::Key_Return);
+    QCOMPARE(window.findChild<QLabel *>("heading")->text(), "Settings");
+    QVERIFY(!profile->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(profile->isEnabled(), 6000);
 }
 
 void DashboardTest::shellAndMonitoring()
@@ -860,10 +954,10 @@ void DashboardTest::shellAndMonitoring()
         QVERIFY(configure && configure->isVisible());
         openAction("Benchmark trend", "Move earlier");
         configure->click();
-        QCOMPARE(preferences.value("workspace/dashboardCardOrder").toStringList().value(1), QString("benchmark"));
+        QTRY_COMPARE(preferences.value("workspace/dashboardCardOrder").toStringList().value(1), QString("benchmark"));
         openAction("Benchmark trend", "Show card");
         configure->click();
-        QVERIFY(!trend->isVisible());
+        QTRY_VERIFY(!trend->isVisible());
         QCOMPARE(preferences.value("workspace/dashboardHiddenCards").toStringList(), QStringList{"benchmark"});
 
         QFile finished(QDir(connection_.repository).filePath("finish-live-test"));

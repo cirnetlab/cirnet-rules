@@ -1,4 +1,5 @@
 #include "dashboard_cards.h"
+#include "dashboard_icons.h"
 
 #include <QFrame>
 #include <QGridLayout>
@@ -90,7 +91,21 @@ DashboardCards::DashboardCards(QWidget *activity, QSettings &settings)
     for (const auto &id : defaultOrder)
         if (!order_.contains(id)) order_ << id;
     hidden_ = settings_.value("workspace/dashboardHiddenCards").toStringList();
-    connect(configure_, &QPushButton::clicked, this, &DashboardCards::customize);
+    auto *menu = new QMenu(configure_);
+    menu->setObjectName("dashboardCardsMenu");
+    setDashboardDisclosureIcon(configure_, false);
+    connect(configure_, &QPushButton::clicked, this, [this, menu] {
+        if (menu->isVisible()) {
+            menu->hide();
+            return;
+        }
+        customize(*menu);
+        const auto position = configure_->mapToGlobal(QPoint(configure_->width() - menu->sizeHint().width(),
+                                                             configure_->height() + 4));
+        menu->popup(position);
+    });
+    connect(menu, &QMenu::aboutToShow, this, [this] { setDashboardDisclosureIcon(configure_, true); });
+    connect(menu, &QMenu::aboutToHide, this, [this] { setDashboardDisclosureIcon(configure_, false); });
     retranslate(false);
     arrange();
 }
@@ -160,10 +175,9 @@ void DashboardCards::resizeEvent(QResizeEvent *event)
     else if (event->oldSize().width() != width()) fitHeight();
 }
 
-void DashboardCards::customize()
+void DashboardCards::customize(QMenu &menu)
 {
-    QMenu menu(this);
-    menu.setObjectName("dashboardCardsMenu");
+    menu.clear();
     for (const auto &id : std::as_const(order_)) {
         auto *card = menu.addMenu(cardTitle(id));
         auto *visible = card->addAction(text("Show card", "Hiện thẻ"));
@@ -195,5 +209,4 @@ void DashboardCards::customize()
         settings_.remove("workspace/dashboardHiddenCards");
         arrange();
     });
-    menu.exec(configure_->mapToGlobal(QPoint(0, configure_->height())));
 }

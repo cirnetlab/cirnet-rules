@@ -18,12 +18,16 @@ endif()
 set(CIRNET_DASHBOARD_QT_AVAILABLE ON CACHE INTERNAL "Qt Dashboard dependencies discovered")
 
 add_library(cirnet_dashboard STATIC
-    core_client.cpp dashboard.cpp dashboard_activity.cpp dashboard_pages.cpp dashboard_registry.cpp
+    core_client.cpp dashboard_process.cpp dashboard.cpp dashboard_activity.cpp dashboard_pages.cpp dashboard_registry.cpp
     dashboard_settings.cpp dashboard_workflow.cpp dashboard_search.cpp dashboard_cards.cpp)
 target_sources(cirnet_dashboard PRIVATE dashboard_settings.h)
 qt_add_resources(cirnet_dashboard "dashboard_glyphs"
     PREFIX "/cirnet"
-    FILES icons/chevron-light.png icons/chevron-dark.png)
+    FILES
+        icons/chevron-light.png icons/chevron-dark.png
+        icons/chevron-up-light.png icons/chevron-up-dark.png
+        icons/chevron-left-light.png icons/chevron-left-dark.png
+        icons/chevron-right-light.png icons/chevron-right-dark.png)
 target_include_directories(cirnet_dashboard PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cirnet_dashboard PUBLIC Qt6::Widgets)
 if(MSVC)
@@ -46,7 +50,7 @@ if(BUILD_TESTING)
     add_executable(dashboard_support_test tests/dashboard_support_test.cpp)
     target_link_libraries(dashboard_support_test PRIVATE cirnet_dashboard Qt6::Test)
     add_test(NAME dashboard-appearance COMMAND dashboard_appearance_test)
-    add_test(NAME dashboard-ui-ipc COMMAND dashboard_test backendFailures supersededRequest navigationAndFiltering failedSectionClearsCounts homeDoesNotReuseFailedEvidence workspaceSettingsAndResize operationalControls shellAndMonitoring)
+    add_test(NAME dashboard-ui-ipc COMMAND dashboard_test backendFailures supersededRequest navigationAndFiltering failedSectionClearsCounts homeDoesNotReuseFailedEvidence workspaceSettingsAndResize operationalControls shellAndMonitoring responsiveWhileBackendBusy)
     set_tests_properties(dashboard-ui-ipc dashboard-appearance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
     if(WIN32)
         set_tests_properties(dashboard-ui-ipc dashboard-appearance PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")

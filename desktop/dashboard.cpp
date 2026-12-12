@@ -1,4 +1,5 @@
 #include "dashboard.h"
+#include "dashboard_icons.h"
 #include "dashboard_activity.h"
 #include "dashboard_cards.h"
 #include "dashboard_search.h"
@@ -29,6 +30,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -229,7 +231,7 @@ public:
 void paintNavigationGlyph(QPainter &painter, int index, const QColor &ink)
 {
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(ink, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setPen(QPen(ink, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     const auto line = [&](qreal x, qreal y, qreal endX, qreal endY) {
         painter.drawLine(QPointF(x, y), QPointF(endX, endY));
     };
@@ -282,6 +284,28 @@ void paintNavigationGlyph(QPainter &painter, int index, const QColor &ink)
         painter.drawRoundedRect(QRectF(2.5, 3.5, 15, 4), 1, 1);
         line(8, 11, 12, 11);
         break;
+    case 16:
+    case 17: {
+        const qreal edge = index == 16 ? 8 : 12;
+        const qreal point = index == 16 ? 12 : 8;
+        line(5, edge, 10, point);
+        line(10, point, 15, edge);
+        break;
+    }
+    case 13:
+        painter.drawEllipse(QRectF(2.75, 2.75, 10.25, 10.25));
+        line(11.5, 11.5, 17, 17);
+        break;
+    case 14:
+    case 15:
+        painter.drawRoundedRect(QRectF(2.5, 3.5, 15, 13), 2, 2);
+        line(7, 4, 7, 16);
+        if (index == 14) {
+            line(14, 7.5, 11, 10); line(11, 10, 14, 12.5);
+        } else {
+            line(11, 7.5, 14, 10); line(14, 10, 11, 12.5);
+        }
+        break;
     case 12:
         line(4, 16, 11, 9); line(5.5, 17.5, 12.5, 10.5);
         painter.drawArc(QRectF(9, 2, 8, 8), 25 * 16, 260 * 16);
@@ -297,9 +321,10 @@ void paintNavigationGlyph(QPainter &painter, int index, const QColor &ink)
 
 class NavigationIconEngine final : public QIconEngine {
 public:
-    NavigationIconEngine(int index, QColor ink) : index_(index), ink_(std::move(ink)) {}
+    NavigationIconEngine(int index, QColor ink, const QAbstractButton *button = nullptr)
+        : index_(index), ink_(std::move(ink)), button_(button) {}
 
-    QIconEngine *clone() const override { return new NavigationIconEngine(index_, ink_); }
+    QIconEngine *clone() const override { return new NavigationIconEngine(index_, ink_, button_); }
 
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode, QIcon::State) override
     {
@@ -307,13 +332,14 @@ public:
         painter->save();
         painter->translate(rect.x() + (rect.width() - size) / 2.0, rect.y() + (rect.height() - size) / 2.0);
         painter->scale(size / 20.0, size / 20.0);
-        paintNavigationGlyph(*painter, index_, ink_);
+        const auto color = button_ ? button_->palette().color(QPalette::ButtonText) : ink_;
+        paintNavigationGlyph(*painter, index_, color);
         painter->restore();
     }
 
     QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
     {
-        #if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
+#if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
         const QSize logicalSize = size / scale;
 #else
         const QSize logicalSize = size;
@@ -334,12 +360,19 @@ public:
 private:
     int index_;
     QColor ink_;
+    QPointer<const QAbstractButton> button_;
 };
 
 QIcon navigationIcon(int index, const QColor &ink)
 {
     return QIcon(new NavigationIconEngine(index, ink));
 }
+}
+
+void setDashboardDisclosureIcon(QAbstractButton *button, bool expanded)
+{
+    button->setIconSize({17, 17});
+    button->setIcon(QIcon(new NavigationIconEngine(expanded ? 17 : 16, {}, button)));
 }
 
 Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWidget *parent)
@@ -377,7 +410,9 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     brand_->setText("CIRNET");
     collapse_ = new QPushButton;
     collapse_->setObjectName("collapse");
-    collapse_->setFixedWidth(34);
+    collapse_->setFixedWidth(38);
+    collapse_->setIconSize({24, 24});
+    collapse_->setIcon(navigationIcon(14, QColor("#e1edff")));
     identity->addWidget(brand_, 1);
     identity->addWidget(collapse_);
     railLayout->addLayout(identity);
@@ -385,7 +420,7 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     navigation_->setObjectName("navigation");
     navigation_->setItemDelegate(new NavigationGroups(navigation_));
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    navigation_->setIconSize({20, 20});
+    navigation_->setIconSize({26, 26});
     for (size_t index = 0; index < pages.size(); ++index)
         navigation_->addItem(new QListWidgetItem);
     if (!connection_.fixture) navigation_->item(3)->setHidden(true);
@@ -402,21 +437,17 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
     heading_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     refresh_ = new QPushButton;
     refresh_->setObjectName("refresh");
-    repositoryPicker_ = new QPushButton;
-    repositoryPicker_->setObjectName("workspaceRepository");
     searchButton_ = new QPushButton;
     searchButton_->setObjectName("workspaceSearch");
+    searchButton_->setIconSize({19, 19});
     notificationButton_ = new QPushButton;
     notificationButton_->setObjectName("workspaceNotifications");
     bar->addWidget(heading_, 1);
-    bar->addWidget(repositoryPicker_);
     bar->addWidget(searchButton_);
     bar->addWidget(notificationButton_);
     bar->addWidget(refresh_);
-    connect(repositoryPicker_, &QPushButton::clicked, this, [this] { navigate("Repositories"); });
     main->addLayout(bar);
-    search_ = new DashboardSearch(workspace);
-    main->addWidget(search_);
+    search_ = new DashboardSearch(searchButton_, workspace);
     search_->activated = [this](const auto &route, const auto &id) { openSearchResult(route, id); };
     search_->dismissed = [this] { searchButton_->setFocus(); };
     connect(searchButton_, &QPushButton::clicked, search_, &DashboardSearch::open);
@@ -1568,16 +1599,18 @@ void Dashboard::updateChrome()
 {
     const bool collapsed = rail_->width() < 70;
     brand_->setVisible(!collapsed);
-    collapse_->setText(collapsed ? "»" : "«");
-    collapse_->setToolTip(collapsed ? label("Expand navigation", "Mở rộng điều hướng")
-                                     : label("Collapse navigation", "Thu gọn điều hướng"));
+    const auto collapseHint = collapsed ? label("Expand navigation", "Mở rộng điều hướng")
+                                        : label("Collapse navigation", "Thu gọn điều hướng");
+    if (collapse_->toolTip() != collapseHint)
+        collapse_->setIcon(navigationIcon(collapsed ? 15 : 14, QColor("#e1edff")));
+    collapse_->setToolTip(collapseHint);
     collapse_->setAccessibleName(collapse_->toolTip());
     for (int index = 0; index < navigation_->count(); ++index) {
         const auto &page = pages.at(index);
         auto *item = navigation_->item(index);
         const auto title = label(page.english, page.vietnamese);
         if (item->icon().isNull())
-            item->setIcon(navigationIcon(index, QColor("#c5dbfa")));
+            item->setIcon(navigationIcon(index, QColor("#dceaff")));
         item->setText(collapsed ? QString{} : title);
         item->setToolTip(title);
         item->setData(Qt::AccessibleTextRole, title);
@@ -1587,12 +1620,6 @@ void Dashboard::updateChrome()
     const auto &page = pages.at(index);
     heading_->setText(label(page.english, page.vietnamese));
     const auto key = pageKey();
-    const auto repoName = QFileInfo(target_.path).fileName();
-    const auto repositoryText = repoName.isEmpty() ? label("Choose repository", "Chọn kho mã") : repoName;
-    repositoryPicker_->setText(repositoryPicker_->fontMetrics().elidedText(repositoryText, Qt::ElideMiddle,
-        qMax(60, repositoryPicker_->maximumWidth() - 26)));
-    repositoryPicker_->setToolTip(target_.path + '\n' + target_.revision);
-    repositoryPicker_->setAccessibleName(label("Choose active repository", "Chọn kho mã hiện hành"));
     searchButton_->setText(label("Search", "Tìm kiếm"));
     searchButton_->setToolTip(label("Search the workspace (Ctrl+K)", "Tìm trong không gian làm việc (Ctrl+K)"));
     notificationButton_->setText(unreadNotifications_ ? QString::number(unreadNotifications_) + "  •"
@@ -1665,16 +1692,13 @@ void Dashboard::updateChrome()
 
 void Dashboard::adaptLayout()
 {
-    rail_->setFixedWidth(compact_ ? 58 : width() < 960 ? 186 : 218);
+    rail_->setFixedWidth(compact_ ? 66 : width() < 960 ? 190 : 225);
     const auto direction = width() - rail_->width() < 816 ? Qt::Vertical : Qt::Horizontal;
     if (recordsSplit_->orientation() != direction) {
         recordsSplit_->setOrientation(direction);
         recordsSplit_->setSizes(direction == Qt::Vertical ? QList<int>{230, 300} : QList<int>{590, 500});
     }
     recordCount_->setVisible(width() - rail_->width() >= 650);
-    const auto narrow = width() - rail_->width() < 620;
-    repositoryPicker_->setMaximumWidth(narrow ? 119 : 205);
-    repositoryPicker_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     updateChrome();
 }
 
@@ -1733,6 +1757,7 @@ void Dashboard::applyAppearance()
     theme["accent"] = appearance_.effectiveAccent().name();
     theme["focus"] = theme["accent"];
     theme["chevron"] = appearance_.effectiveBackground().lightness() >= 120 ? "light" : "dark";
+    searchButton_->setIcon(navigationIcon(13, QColor(theme["ink"])));
     const auto density = appearance_.density;
     theme["controlPadding"] = density == DashboardAppearance::Density::Compact ? "3px 7px"
         : density == DashboardAppearance::Density::Comfortable ? "9px 12px" : "6px 9px";
@@ -1754,10 +1779,21 @@ void Dashboard::applyAppearance()
         QWidget#dashboardSettings, QWidget#progressView, QWidget#dashboardCardsSurface { background: @canvas@; }
         QWidget { color: @ink@; }
         QFrame#rail { background: #102643; }
+        QWidget#workspaceSearchPanel { background: @panel@; border: 1px solid @line@; border-radius: 12px; }
+        QLabel#workspaceSearchTitle { font-weight: 700; font-size: 16px; }
+        QLineEdit#workspaceSearchInput { background: @soft@; min-height: 23px; padding: 6px 12px; }
+        QPushButton#workspaceSearchClose { color: @muted@; background: @soft@; }
+        QListWidget#workspaceSearchResults { background: @panel@; outline: 0; border: 0;
+            selection-background-color: @selection@; selection-color: @ink@; }
+        QListWidget#workspaceSearchResults::item { border-radius: 6px; }
+        QListWidget#workspaceSearchResults::item:hover { background: @soft@; }
+        QListWidget#workspaceSearchResults::item:selected { background: @selection@; }
+        QLabel#workspaceSearchFeedback { color: @muted@; padding: 4px 1px; }
+        QPushButton#workspaceSearch { padding-left: 11px; padding-right: 12px; }
         QLabel#brand { color: #8fe6f8; font-size: 22px; font-weight: 800; padding-left: 7px; }
         QListWidget#navigation { background: #102643; border: 0; outline: 0; }
         QListWidget#navigation::item {
-            color: #e6f0fc; min-height: 33px; padding: 3px 8px; border: 1px solid transparent; border-radius: 7px;
+            color: #e6f0fc; min-height: 35px; padding: 3px 6px; border: 1px solid transparent; border-radius: 7px;
         }
         QListWidget#navigation::item:hover { background: #1e3b61; }
         QListWidget#navigation::item:selected { background: #18599d; color: #ffffff; }
@@ -1782,7 +1818,15 @@ void Dashboard::applyAppearance()
         QComboBox { padding-right: 30px; min-height: 18px; }
         QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right;
             width: 27px; border: 0; background: transparent; }
-        QComboBox::down-arrow { image: url(:/cirnet/icons/chevron-@chevron@.png); width: 12px; height: 8px; }
+        QComboBox::down-arrow, QHeaderView::down-arrow {
+            image: url(:/cirnet/icons/chevron-@chevron@.png); width: 12px; height: 8px;
+        }
+        QHeaderView::up-arrow {
+            image: url(:/cirnet/icons/chevron-up-@chevron@.png); width: 12px; height: 8px;
+        }
+        QMenu::item { padding: 6px 26px 6px 25px; border-radius: 5px; }
+        QMenu::right-arrow { image: url(:/cirnet/icons/chevron-right-@chevron@.png); width: 8px; height: 12px; }
+        QMenu::left-arrow { image: url(:/cirnet/icons/chevron-left-@chevron@.png); width: 8px; height: 12px; }
         QComboBox QAbstractItemView { background: @panel@; color: @ink@; selection-background-color: @selection@; }
         QFrame#panelDivider { color: @line@; }
         QLineEdit { min-height: 19px; }

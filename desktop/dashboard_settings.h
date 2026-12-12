@@ -4,10 +4,12 @@
 
 #include <QColor>
 #include <QList>
+#include <QTimer>
 #include <QWidget>
 
 #include <functional>
 
+class DashboardProcess;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -68,7 +70,6 @@ private:
     void useSuggestions();
     void resolveHead();
     void runGit(bool verifyRoot);
-    void collectGitOutput(QProcess *process);
     void stopGit();
     void apply();
     void previewAppearance();
@@ -111,8 +112,6 @@ private:
     QString inferredRevision_;
     QString gitProgram_;
     QString lookupRepository_;
-    QProcess *git_ = nullptr;
+    DashboardProcess *git_ = nullptr;
     QTimer lookupTimer_;
-    QByteArray gitOutput_;
-    qsizetype gitErrorBytes_ = 0;
 };

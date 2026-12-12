@@ -15,7 +15,7 @@ class QTimer;
 
 class DashboardSearch final : public QWidget {
 public:
-    DashboardSearch(QWidget *parent);
+    DashboardSearch(QPushButton *anchor, QWidget *parent);
     void setContext(const DashboardConnection &source, const DashboardConnection &target);
     void setPages(const QList<QPair<QString, QString>> &pages, bool vietnamese);
     void observePlans(const QJsonObject &observation);
@@ -24,11 +24,15 @@ public:
     std::function<void(QString, QString)> activated;
     std::function<void()> dismissed;
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     struct Match {
         QString route, id, title, extra;
     };
 
+    void fitPanel();
     void search();
     void rebuild();
     void finish(int row);
@@ -37,16 +41,20 @@ private:
     QString text(const char *en, const char *vi) const;
 
     DashboardConnection source_, target_;
+    QList<QPair<QString, QString>> pageNames_;
     QList<Match> pages_, plans_, runs_, matches_;
     QHash<QString, QList<Match>> catalog_;
     QHash<QString, CoreClient *> readers_;
     QSet<QString> prepared_, pending_, unavailable_;
     int runGeneration_ = 0;
+    QString observedRunTerm_;
     bool runPending_ = false;
     bool runUnavailable_ = false;
     bool vietnamese_ = false;
+    QPushButton *anchor_;
     QLineEdit *query_;
     QListWidget *results_;
+    QLabel *title_;
     QLabel *feedback_;
     QPushButton *close_;
     QTimer *debounce_;

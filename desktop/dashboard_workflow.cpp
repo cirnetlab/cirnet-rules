@@ -1,5 +1,7 @@
 
 #include "dashboard_workflow.h"
+#include "dashboard_process.h"
+#include "dashboard_icons.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -24,7 +26,6 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
-#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -119,22 +120,16 @@ void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy,
                        "Luồng này cần không gian làm việc đáng tin cậy và tập lệnh cục bộ tương ứng."));
         return;
     }
-    auto *process = new QProcess(QCoreApplication::instance());
     const auto deliver = [owner = QPointer<QWidget>(owner), reply = std::move(reply)]
                          (const QJsonObject &response, const QString &error) {
-        if (owner)
-            reply(response, error);
+        if (owner) reply(response, error);
     };
+    DashboardCommand command;
+    command.program = source.shell;
     if (action != "Run" && action != "Publish") {
         const bool readsProductInputs = !profile.isEmpty() && (action == "Discover" || action == "Preview");
-        QTimer::singleShot(readsProductInputs ? ProductInspectionTimeoutMs : 45000, process, [process] {
-            if (process->state() != QProcess::NotRunning) {
-                process->setProperty("workflowTimedOut", true);
-                process->kill();
-            }
-        });
+        command.timeoutMs = readsProductInputs ? ProductInspectionTimeoutMs : 45000;
     }
-    process->setProgram(source.shell);
     QStringList args{"-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
                      "-Action", action, "-Repository", QDir::toNativeSeparators(selection.repository)};
     if (planning && source.isolatedAuthoring)
@@ -148,61 +143,41 @@ void invoke(QWidget *owner, const DashboardConnection &source, const Copy &copy,
         if (!profile.isEmpty())
             args << "-ProductProfile" << QDir::toNativeSeparators(profile);
     }
-    process->setArguments(args);
-    process->setWorkingDirectory(root);
-#ifdef Q_OS_WIN
-    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *parameters) {
-        parameters->flags |= 0x08000000;
-    });
-#endif
-    const auto data = QJsonDocument(input).toJson(QJsonDocument::Compact);
-    QObject::connect(process, &QProcess::started, process, [process, data] {
-        process->write(data);
-        process->closeWriteChannel();
-    });
-    struct Output {
-        QByteArray json;
-        qsizetype diagnosticBytes = 0;
-        bool oversized = false;
-    };
-    const auto output = std::make_shared<Output>();
-    const auto collect = [process, output] {
-        constexpr qsizetype limit = 2 * 1024 * 1024;
-        const auto next = process->readAllStandardOutput();
-        output->diagnosticBytes += process->readAllStandardError().size();
-        if (output->oversized || next.size() > limit - output->json.size() || output->diagnosticBytes > limit) {
-            output->json.clear();
-            output->oversized = true;
-        } else {
-            output->json.append(next);
-        }
-    };
-    QObject::connect(process, &QProcess::readyReadStandardOutput, process, collect);
-    QObject::connect(process, &QProcess::readyReadStandardError, process, collect);
-    QObject::connect(process, &QProcess::errorOccurred, process, [process, copy, deliver](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) {
+    command.arguments = args;
+    command.directory = root;
+    command.input = QJsonDocument(input).toJson(QJsonDocument::Compact);
+    command.diagnosticLimit = command.outputLimit;
+    command.parseJson = true;
+    command.terminateOnOverflow = false;
+    // A view change must not interrupt an authorized operation.
+    auto *process = new DashboardProcess(std::move(command), QCoreApplication::instance());
+    QObject::connect(process, &DashboardProcess::completed, process,
+                     [process, copy, deliver](const DashboardCommandResult &result) {
+        process->deleteLater();
+        using Failure = DashboardCommandResult::Failure;
+        if (result.failure == Failure::FailedToStart) {
             deliver({}, copy("Could not start the selected PowerShell.", "Không thể chạy PowerShell đã chọn."));
-            process->deleteLater();
+            return;
         }
-    });
-    QObject::connect(process, &QProcess::finished, process,
-                     [process, output, collect, copy, deliver](int exit, QProcess::ExitStatus exitStatus) {
-        collect();
-        const auto response = QJsonDocument::fromJson(output->json).object();
+        if (result.failure == Failure::TimedOut) {
+            deliver({}, copy("The workflow inspection timed out.", "Hết thời gian kiểm tra luồng thao tác."));
+            return;
+        }
+        if (result.failure == Failure::OutputLimit) {
+            deliver({}, copy("The workflow response exceeds the display limit.", "Kết quả vượt giới hạn hiển thị."));
+            return;
+        }
+        const auto &response = result.json;
         const auto status = response.value("status").toString();
         const QStringList statuses{"PASS", "FAIL", "BLOCKED", "NOT_RUN", "CANCELLED", "RUNNING"};
-        if (process->property("workflowTimedOut").toBool()) {
-            deliver({}, copy("The workflow inspection timed out.", "Hết thời gian kiểm tra luồng thao tác."));
-        } else if (exitStatus != QProcess::NormalExit || response.value("schemaVersion").toInt() != 1
-                   || !statuses.contains(status)) {
+        if (result.failure != Failure::None || response.value("schemaVersion").toInt() != 1
+            || !statuses.contains(status)) {
             deliver({}, copy("The workflow response was unavailable or invalid (exit %1).",
-                           "Kết quả của luồng không khả dụng hoặc không hợp lệ (mã thoát %1).").arg(exit));
+                             "Kết quả của luồng không khả dụng hoặc không hợp lệ (mã thoát %1).").arg(result.exitCode));
         } else {
             deliver(response, {});
         }
-        process->deleteLater();
     });
-    process->start();
 }
 
 QString responseMessage(const QJsonObject &response, const QString &error)
@@ -308,14 +283,14 @@ public:
         details->setObjectName("planningGitDetails");
         details->setCheckable(true);
         details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        details->setArrowType(Qt::RightArrow);
+        setDashboardDisclosureIcon(details, false);
         details->setText(copy_("Git details", "Chi tiết Git"));
         syncLayout->addWidget(details, 0, Qt::AlignLeft);
         syncDetails_ = textArea(true, "planningPublicationPreview");
         syncLayout->addWidget(syncDetails_, 1);
         syncDetails_->hide();
         connect(details, &QToolButton::toggled, this, [this, details](bool expanded) {
-            details->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+            setDashboardDisclosureIcon(details, expanded);
             syncDetails_->setVisible(expanded);
         });
         connect(syncCommit_, &QPushButton::clicked, details, [details] { details->setChecked(true); });
@@ -541,7 +516,9 @@ private:
 
     void controls() {
         syncControls();
-        tabs_->setEnabled(!busy_);
+        // Preserve access to history and tab navigation while a request is pending.
+        tabs_->widget(0)->setEnabled(!busy_);
+        tabs_->widget(1)->setEnabled(!busy_);
         catalog_->setEnabled(!busy_);
         open_->setEnabled(!busy_ && catalog_->count() > 0);
         add_->setEnabled(!busy_);
@@ -712,6 +689,10 @@ public:
         historyOpen_ = button(historyActions, copy_("Inspect", "Xem kết quả"), "verificationInspect");
         historyWrite_ = button(historyActions, copy_("Export JSON", "Xuất JSON"), "verificationExport");
         historyLayout->addLayout(historyActions);
+        historyStatus_ = caption({});
+        historyStatus_->setObjectName("verificationHistoryStatus");
+        historyStatus_->hide();
+        historyLayout->addWidget(historyStatus_);
         if (benchmark_) {
             auto *comparison = new QHBoxLayout;
             compareBase_ = new QComboBox;
@@ -765,7 +746,7 @@ public:
     bool isRunning() const override { return running_; }
 
     void selectRepository(const QString &path, const QString &revision, const QString &profile) override {
-        if (busy_ || running_ || path.isEmpty() ||
+        if (busy_ || historyBusy_ || running_ || path.isEmpty() ||
             (target().repository == path && target().revision == revision && productProfile_->text() == profile))
             return;
         repository_->setText(path);
@@ -802,22 +783,23 @@ private:
 
     void controls() {
         const bool idle = !busy_ && !running_;
+        const bool editable = idle && !historyBusy_;
         for (auto *field : {repository_, revision_, engine_, productProfile_})
-            field->setEnabled(idle);
+            field->setEnabled(editable);
         for (const auto &name : {"verificationBrowseRepository", "verificationBrowseEngine", "verificationBrowseProfile"})
-            findChild<QPushButton *>(name)->setEnabled(idle);
+            findChild<QPushButton *>(name)->setEnabled(editable);
         discover_->setEnabled(idle);
         capabilities_->setEnabled(idle && capabilities_->count() > 0);
         preview_->setEnabled(idle && !capabilities_->currentData().toString().isEmpty());
         run_->setEnabled(idle && !fingerprint_.isEmpty());
         cancel_->setEnabled(running_ && cancellable_ && !cancelPending_);
-        historyLoad_->setEnabled(idle);
-        historySearch_->setEnabled(idle);
-        historyRun_->setEnabled(idle && historyRun_->count() > 0);
+        historyLoad_->setEnabled(!historyBusy_);
+        historySearch_->setEnabled(!historyBusy_);
+        historyRun_->setEnabled(!historyBusy_ && historyRun_->count() > 0);
         historyOpen_->setEnabled(historyRun_->isEnabled());
         historyWrite_->setEnabled(historyRun_->isEnabled());
         if (compare_) {
-            compareBase_->setEnabled(idle && compareBase_->count() > 0);
+            compareBase_->setEnabled(!historyBusy_ && compareBase_->count() > 0);
             compare_->setEnabled(historyRun_->isEnabled() && compareBase_->isEnabled()
                                  && compareBase_->currentData() != historyRun_->currentData());
         }
@@ -1072,14 +1054,15 @@ private:
     }
 
     void historyAction(const QString &action, QJsonObject request = {}) {
-        busy_ = true;
+        historyBusy_ = true;
+        historyStatus_->show();
+        historyStatus_->setText(copy_("Reading run history…", "Đang đọc lịch sử lượt chạy…"));
         controls();
         if (action != "History")
             request.insert("runId", historyRun_->currentData().toString());
         submit(action, request, [this, action](const auto &response, const auto &error) {
-            busy_ = false;
             const auto result = response.value("result").toObject();
-            status_->setText(responseMessage(response, error));
+            historyStatus_->setText(responseMessage(response, error));
             if (action == "History" && response.value("status") == "PASS") {
                 replaceHistory(result.value("runs").toArray());
             } else if (action == "Export" && response.value("status") == "PASS") {
@@ -1089,30 +1072,32 @@ private:
                     return run.value("runId") == id;
                 });
                 if (id.isEmpty() || report.value("runId") != id) {
-                    status_->setText(copy_("The selected report could not be read.", "Không thể đọc báo cáo đã chọn."));
+                    historyStatus_->setText(copy_("The selected report could not be read.", "Không thể đọc báo cáo đã chọn."));
+                    historyBusy_ = false;
                     controls();
                     return;
                 }
                 const auto path = chooseReportExportPath(this, copy_("Export report", "Xuất báo cáo"),
                     copy_("JSON reports (*.json)", "Báo cáo JSON (*.json)"), "json");
                 if (path.isEmpty()) {
-                    status_->setText(copy_("Export cancelled.", "Đã hủy xuất báo cáo."));
+                    historyStatus_->setText(copy_("Export cancelled.", "Đã hủy xuất báo cáo."));
                 } else if (QFileInfo(path).suffix().compare("json", Qt::CaseInsensitive) != 0 ||
                            (source != history_.cend() && reportExportOverwritesSource(path, source->value("reportPath").toString()))) {
-                    status_->setText(copy_("Choose a different JSON file from the source report.",
+                    historyStatus_->setText(copy_("Choose a different JSON file from the source report.",
                                            "Hãy chọn tệp JSON khác với báo cáo gốc."));
                 } else {
                     QSaveFile file(path);
                     const auto contents = QJsonDocument(report).toJson();
                     if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit())
-                        status_->setText(copy_("The report could not be exported.", "Không thể xuất báo cáo."));
+                        historyStatus_->setText(copy_("The report could not be exported.", "Không thể xuất báo cáo."));
                     else
-                        status_->setText(copy_("Report exported.", "Đã xuất báo cáo."));
+                        historyStatus_->setText(copy_("Report exported.", "Đã xuất báo cáo."));
                 }
             } else {
                 showMeasurement(historySamples_, result.value("benchmark").toObject());
-                historyOutput_->setPlainText(result.isEmpty() ? status_->text() : pretty(result));
+                historyOutput_->setPlainText(result.isEmpty() ? historyStatus_->text() : pretty(result));
             }
+            historyBusy_ = false;
             controls();
         });
     }
@@ -1128,6 +1113,7 @@ private:
     QString selectedHistoryRun_;
     QList<QJsonObject> history_;
     bool busy_ = false;
+    bool historyBusy_ = false;
     bool running_ = false;
     bool cancelPending_ = false;
     bool cancellable_ = false;
@@ -1143,6 +1129,7 @@ private:
     QLabel *status_ = nullptr;
     QPlainTextEdit *output_ = nullptr;
     QPlainTextEdit *historyOutput_ = nullptr;
+    QLabel *historyStatus_ = nullptr;
     QTabWidget *tabs_ = nullptr;
     QLabel *summary_ = nullptr;
     QVBoxLayout *samples_ = nullptr;

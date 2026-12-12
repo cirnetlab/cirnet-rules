@@ -128,7 +128,6 @@ private:
     QTimer activityTimer_;
     QHash<QString,QString> pageFilters_, pageSelections_, pageStates_;
     QString previousPage_;
-    QPushButton *repositoryPicker_ = nullptr;
     QPushButton *searchButton_ = nullptr, *notificationButton_ = nullptr, *recordColumns_ = nullptr;
     bool light_ = true;
     bool inspectorHidden_ = false;

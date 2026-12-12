@@ -20,6 +20,9 @@ int main(int argc, char **argv)
 
     const auto action = get("-Action");
     if (!action.isEmpty()) {
+        const auto root = QDir(get("-Repository"));
+        if ((action == "SyncStatus" || action == "Run") && QFileInfo::exists(root.filePath("slow-workflow")))
+            QThread::msleep(2500);
         QJsonObject result;
         if (action == "List")
             result = {{"basis", QString(64, 'a')}, {"records", QJsonArray{}}};

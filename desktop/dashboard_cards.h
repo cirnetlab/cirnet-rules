@@ -7,6 +7,7 @@
 
 class QGridLayout;
 class QLabel;
+class QMenu;
 class QPushButton;
 class QResizeEvent;
 class QSettings;
@@ -35,7 +36,7 @@ private:
     QString cardTitle(const QString &id) const;
     void arrange();
     void fitHeight();
-    void customize();
+    void customize(QMenu &menu);
 
     QSettings &settings_;
     QHash<QString, Card> cards_;

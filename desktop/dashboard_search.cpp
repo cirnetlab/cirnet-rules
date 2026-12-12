@@ -1,12 +1,16 @@
 #include "dashboard_search.h"
 #include "dashboard_workflow.h"
 
+#include <QEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPainter>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QPushButton>
 #include <QShortcut>
 #include <QTimer>
@@ -15,30 +19,86 @@
 #include <algorithm>
 #include <utility>
 
-DashboardSearch::DashboardSearch(QWidget *parent) : QWidget(parent)
+namespace {
+constexpr int ContextRole = Qt::UserRole + 1;
+
+class SearchResultRow final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    {
+        return {220, option.fontMetrics.height() * 2 + 14};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        auto style = option;
+        initStyleOption(&style, index);
+        style.widget->style()->drawPrimitive(QStyle::PE_PanelItemViewItem, &style, painter, style.widget);
+        const auto area = style.rect.adjusted(12, 4, -12, -4);
+        const auto context = index.data(ContextRole).toString();
+        painter->save();
+        painter->setClipRect(style.rect);
+        auto titleFont = style.font;
+        titleFont.setWeight(QFont::DemiBold);
+        const QFontMetrics titleMetrics(titleFont);
+        auto titleArea = area;
+        if (!context.isEmpty()) titleArea.setHeight(titleMetrics.height() + 1);
+        painter->setFont(titleFont);
+        painter->setPen(style.palette.color(QPalette::Text));
+        painter->drawText(titleArea, Qt::AlignLeft | Qt::AlignVCenter,
+                          titleMetrics.elidedText(style.text, Qt::ElideRight, titleArea.width()));
+        if (!context.isEmpty()) {
+            auto color = style.palette.color(QPalette::Text);
+            color.setAlphaF(0.72);
+            painter->setPen(color);
+            painter->setFont(style.font);
+            const auto contextArea = area.adjusted(0, titleArea.height() + 1, 0, 0);
+            painter->drawText(contextArea, Qt::AlignTop | Qt::AlignLeft,
+                              style.fontMetrics.elidedText(context, Qt::ElideRight, contextArea.width()));
+        }
+        if (style.state & QStyle::State_HasFocus) {
+            painter->setPen(style.palette.color(QPalette::Highlight));
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->drawRoundedRect(QRectF(style.rect).adjusted(1, 1, -1, -1), 5, 5);
+        }
+        painter->restore();
+    }
+};
+}
+
+DashboardSearch::DashboardSearch(QPushButton *anchor, QWidget *parent) : QWidget(parent), anchor_(anchor)
 {
     setObjectName("workspaceSearchPanel");
+    setAttribute(Qt::WA_StyledBackground);
+    parent->installEventFilter(this);
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(14, 10, 14, 10);
+    layout->setSpacing(7);
     auto *controls = new QHBoxLayout;
+    title_ = new QLabel;
+    title_->setObjectName("workspaceSearchTitle");
     query_ = new QLineEdit;
     query_->setObjectName("workspaceSearchInput");
     query_->setClearButtonEnabled(true);
     query_->setMaxLength(160);
     close_ = new QPushButton;
     close_->setObjectName("workspaceSearchClose");
-    controls->addWidget(query_, 1);
+    controls->addWidget(title_, 1);
     controls->addWidget(close_);
     layout->addLayout(controls);
+    layout->addWidget(query_);
     results_ = new QListWidget;
     results_->setObjectName("workspaceSearchResults");
     results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     results_->setUniformItemSizes(true);
-    results_->setMinimumHeight(88);
-    results_->setMaximumHeight(174);
+    results_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    results_->setItemDelegate(new SearchResultRow(results_));
     layout->addWidget(results_);
     feedback_ = new QLabel;
-    feedback_->setObjectName("meta");
+    feedback_->setObjectName("workspaceSearchFeedback");
+    feedback_->setTextFormat(Qt::PlainText);
     feedback_->setWordWrap(true);
     layout->addWidget(feedback_);
 
@@ -48,14 +108,16 @@ DashboardSearch::DashboardSearch(QWidget *parent) : QWidget(parent)
     connect(query_, &QLineEdit::textChanged, this, [this] {
         ++runGeneration_;
         runUnavailable_ = false;
+        observedRunTerm_.clear();
         runs_.clear();
-        rebuild();
         debounce_->start();
+        rebuild();
     });
     connect(debounce_, &QTimer::timeout, this, &DashboardSearch::search);
     connect(close_, &QPushButton::clicked, this, &DashboardSearch::dismiss);
     connect(query_, &QLineEdit::returnPressed, this, [this] { finish(results_->currentRow()); });
     connect(results_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) { finish(results_->row(item)); });
+    connect(results_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) { finish(results_->row(item)); });
     auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escape, &QShortcut::activated, this, &DashboardSearch::dismiss);
@@ -85,6 +147,7 @@ void DashboardSearch::setContext(const DashboardConnection &source, const Dashbo
     if (changedSource || target_.repository != target.repository || target_.revision != target.revision) {
         ++runGeneration_;
         runUnavailable_ = false;
+        observedRunTerm_.clear();
         runs_.clear();
         if (isVisible()) debounce_->start();
     }
@@ -99,12 +162,17 @@ QString DashboardSearch::text(const char *en, const char *vi) const
 
 void DashboardSearch::setPages(const QList<QPair<QString, QString>> &pages, bool vietnamese)
 {
+    if (vietnamese_ == vietnamese && pageNames_ == pages) return;
     vietnamese_ = vietnamese;
+    pageNames_ = pages;
     pages_.clear();
     for (const auto &[route, title] : pages) pages_.append({route, {}, title, {}});
-    query_->setPlaceholderText(text("Find pages, plans, task IDs, documents or runs", "Tìm trang, kế hoạch, ID nhiệm vụ, tài liệu hoặc lượt chạy"));
+    title_->setText(text("Search workspace", "Tìm trong không gian làm việc"));
+    query_->setPlaceholderText(text("Pages, plans, task IDs, documents or runs", "Trang, kế hoạch, mã nhiệm vụ, tài liệu hoặc lượt chạy"));
     query_->setAccessibleName(query_->placeholderText());
-    close_->setText(text("Close search", "Đóng tìm kiếm"));
+    close_->setText("Esc");
+    close_->setToolTip(text("Close search", "Đóng tìm kiếm"));
+    close_->setAccessibleName(close_->toolTip());
     results_->setAccessibleName(text("Global search results", "Kết quả tìm kiếm toàn cục"));
     if (isVisible()) rebuild();
 }
@@ -125,10 +193,28 @@ void DashboardSearch::observePlans(const QJsonObject &observation)
 void DashboardSearch::open()
 {
     show();
+    raise();
     query_->setFocus(Qt::ShortcutFocusReason);
     query_->selectAll();
     rebuild();
     if (!query_->text().trimmed().isEmpty()) debounce_->start();
+}
+
+bool DashboardSearch::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == parentWidget() && event->type() == QEvent::Resize && isVisible())
+        fitPanel();
+    return QWidget::eventFilter(watched, event);
+}
+
+void DashboardSearch::fitPanel()
+{
+    const auto parent = parentWidget();
+    const int right = parent->width() - 22;
+    const int width = qMin(570, qMax(0, right - 22));
+    const int top = anchor_->mapTo(parent, QPoint(0, anchor_->height() + 8)).y();
+    const auto preferred = sizeHint();
+    setGeometry(right - width, top, width, preferred.height());
 }
 
 void DashboardSearch::dismiss()
@@ -138,6 +224,7 @@ void DashboardSearch::dismiss()
     pending_.clear();
     for (const auto &route : std::as_const(unavailable_)) prepared_.remove(route);
     unavailable_.clear();
+    observedRunTerm_.clear();
     ++runGeneration_;
     hide();
     if (dismissed) dismissed();
@@ -150,6 +237,7 @@ void DashboardSearch::search()
         source_.shell.isEmpty() || source_.revision.isEmpty()) return;
     const QStringList routes = source_.fixture ? QStringList{"Tasks"} : QStringList{"Tasks", "Rules", "Archive"};
     for (const auto &key : routes) {
+        if (pending_.size() >= 2) break;
         if (pending_.contains(key) || prepared_.contains(key)) continue;
         auto *&reader = readers_[key];
         if (!reader) {
@@ -161,17 +249,18 @@ void DashboardSearch::search()
         pending_.insert(key);
         reader->request(source_, key);
     }
-    if (!runPending_ && !source_.fixture && !target_.repository.isEmpty() && !target_.revision.isEmpty()) {
+    if (!runPending_ && term != observedRunTerm_ && !source_.fixture && !target_.repository.isEmpty() && !target_.revision.isEmpty()) {
         const auto generation = ++runGeneration_;
         runPending_ = true;
         requestVerification(this, source_, target_, vietnamese_, "Activity", {{"search", term}, {"limit", 30}},
-            [this, generation](const auto &reply, const auto &error) {
+            [this, generation, term](const auto &reply, const auto &error) {
                 runPending_ = false;
                 if (generation != runGeneration_) {
                     if (isVisible() && !debounce_->isActive())
                         QTimer::singleShot(0, this, &DashboardSearch::search);
                     return;
                 }
+                observedRunTerm_ = term;
                 runUnavailable_ = !error.isEmpty() || reply.value("status") != "PASS";
                 runs_.clear();
                 for (const auto &row : reply.value("result").toObject().value("runs").toArray()) {
@@ -215,6 +304,8 @@ void DashboardSearch::readSource(const QString &query, const QJsonObject &reply,
     catalog_.insert(query, records);
     if (!readable) unavailable_.insert(query);
     rebuild();
+    if (isVisible() && !debounce_->isActive())
+        QTimer::singleShot(0, this, &DashboardSearch::search);
 }
 
 void DashboardSearch::rebuild()
@@ -258,13 +349,22 @@ void DashboardSearch::rebuild()
                 if (page.route == entry.route) { context = page.title; break; }
             if (entry.id != entry.title) context += " · " + entry.id;
         }
-        auto *item = new QListWidgetItem(context.isEmpty() ? entry.title : entry.title + "  —  " + context, results_);
-        item->setToolTip(item->text() + (entry.extra.isEmpty() ? QString{} : "\n" + entry.extra));
+        if (context.isEmpty()) context = text("Workspace page", "Trang làm việc");
+        auto *item = new QListWidgetItem(entry.title, results_);
+        item->setData(ContextRole, context);
+        item->setData(Qt::AccessibleDescriptionRole, context);
+        item->setToolTip(entry.title + "\n" + context + (entry.extra.isEmpty() ? QString{} : "\n" + entry.extra));
         if (entry.route == previousRoute && entry.id == previousId) current = i;
     }
-    if (results_->count()) results_->setCurrentRow(current);
-    if (!term.isEmpty() && (!pending_.isEmpty() || runPending_)) {
-        feedback_->setText(text("Reading pinned records and local runs…", "Đang đọc hồ sơ đã ghim và lượt chạy cục bộ…"));
+    results_->setVisible(!matches_.isEmpty());
+    if (results_->count()) {
+        results_->setCurrentRow(current);
+        results_->setFixedHeight(results_->sizeHintForRow(0) * qMin(4, results_->count()) + 2);
+    }
+    if (term.isEmpty()) {
+        feedback_->setText(text("↑ ↓ Select  ·  Enter Open", "↑ ↓ Chọn  ·  Enter Mở"));
+    } else if (!pending_.isEmpty() || runPending_ || debounce_->isActive()) {
+        feedback_->setText(text("Searching local records…", "Đang tìm trong hồ sơ cục bộ…"));
     } else if (count > matches_.size()) {
         feedback_->setText(text("Showing the first %1 matches. Refine the search.", "Đang hiện %1 kết quả đầu tiên. Hãy thu hẹp truy vấn.").arg(matches_.size()));
     } else if (matches_.isEmpty()) {
@@ -273,13 +373,14 @@ void DashboardSearch::rebuild()
     } else if (!term.isEmpty() && (!unavailable_.isEmpty() || runUnavailable_)) {
         feedback_->setText(text("Some sources are unavailable.", "Một số nguồn không khả dụng."));
     } else {
-        feedback_->clear();
+        feedback_->setText(text("%1 results  ·  ↑ ↓ Select  ·  Enter Open", "%1 kết quả  ·  ↑ ↓ Chọn  ·  Enter Mở").arg(count));
     }
+    if (isVisible()) fitPanel();
 }
 
 void DashboardSearch::finish(int row)
 {
-    if (row < 0 || row >= matches_.size()) return;
+    if (!isVisible() || row < 0 || row >= matches_.size()) return;
     const auto match = matches_.at(row);
     dismiss();
     if (activated) activated(match.route, match.id);
