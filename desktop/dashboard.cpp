@@ -531,7 +531,7 @@ Dashboard::Dashboard(DashboardConnection connection, QSettings &preferences, QWi
         search_->open();
     });
     settings_->connectionChangeAllowed = [this] { return !hasActiveVerification(); };
-    connect(settings_, &DashboardSettings::applyRequested, this, &Dashboard::applyConnection);
+    connect(settings_, &DashboardSettings::connectionSaved, this, &Dashboard::applyConnection);
     connect(settings_, &DashboardSettings::preferencesChanged, this, &Dashboard::applyPreferences);
     const auto paintAppearance = [this](const DashboardAppearance &value) {
         appearance_ = value;
@@ -953,11 +953,9 @@ void Dashboard::applyConnection(const DashboardConnection &connection)
         preferences_.sync();
         workspaceFor("Repositories");
     }
-    navigate("Overview");
     renderPage();
     refresh(false);
     startBackgroundRefresh();
-    showNotice(label("Trusted connection saved.", "Đã lưu kết nối tin cậy."), NoticeKind::Success);
 }
 
 void Dashboard::applyPreferences(bool vietnamese, bool automatic)
@@ -1272,6 +1270,7 @@ QWidget *Dashboard::workspaceFor(const QString &key)
                     : status == "BLOCKED" ? NoticeKind::Warning : NoticeKind::Information;
                 showNotice(workload + "  ·  " + status, kind, "Evidence", id);
                 if (refreshTimer_.isActive()) startBackgroundRefresh();
+                QTimer::singleShot(0, settings_, &DashboardSettings::retryPendingConnection);
             };
             if (target_.path != connection_.repository || !target_.profile.isEmpty())
                 verification->selectRepository(target_.path, target_.revision, target_.profile);

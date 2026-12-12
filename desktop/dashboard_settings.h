@@ -50,19 +50,20 @@ public:
     ~DashboardSettings() override;
     void retranslate(bool vietnamese);
     void setAppearance(const DashboardAppearance &appearance);
+    void retryPendingConnection();
     std::function<bool()> connectionChangeAllowed;
 
 signals:
     void appearancePreviewRequested(const DashboardAppearance &appearance);
     void appearanceApplied(const DashboardAppearance &appearance);
     void preferencesChanged(bool vietnamese, bool autoRefresh);
-    void applyRequested(const DashboardConnection &connection);
+    void connectionSaved(const DashboardConnection &connection);
 
 private:
     enum class Message {
         None, NoSuggestions, SuggestionsUsed, InvalidRepository, InvalidRevision,
         InvalidEngine, InvalidShell, InvalidProfile, GitMissing, ResolvingHead, HeadUnavailable,
-        HeadTimedOut, HeadResolved, ActiveVerification
+        HeadTimedOut, HeadResolved, CheckingRevision, RevisionUnavailable, ConnectionSaved, ActiveVerification
     };
 
     template<class T>
@@ -70,10 +71,12 @@ private:
     QString text(const char *english, const char *vietnamese) const;
     void showMessage(Message message);
     void useSuggestions();
-    void resolveHead();
+    void resolveRevision(const QString &revision = {});
     void runGit(bool verifyRoot);
     void stopGit();
-    void apply();
+    void connectionEdited();
+    void saveConnection(bool resolvedHead = false);
+    void commitConnection(const DashboardConnection &next, Message message);
     DashboardConnection connectionDraft() const;
     bool connectionChanged(const DashboardConnection &next) const;
     void previewAppearance();
@@ -109,14 +112,15 @@ private:
     bool updatingAppearance_ = false;
     QPushButton *resolveHead_ = nullptr;
     QPushButton *useSuggestions_ = nullptr;
-    QPushButton *apply_ = nullptr;
     QLabel *status_ = nullptr;
 
     bool vietnamese_ = false;
     Message message_ = Message::None;
     QString inferredRevision_;
     QString gitProgram_;
-    QString lookupRepository_;
+    QString lookupRepository_, lookupRevision_;
+    bool pendingConnection_ = false;
+    QTimer connectionSaveTimer_;
     DashboardProcess *git_ = nullptr;
     QTimer lookupTimer_;
 };

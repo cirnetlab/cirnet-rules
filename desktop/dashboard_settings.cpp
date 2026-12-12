@@ -647,8 +647,9 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     connect(browseRepository, &QPushButton::clicked, this, [this] {
         const auto selected = QFileDialog::getExistingDirectory(this, text("Select the CIRNET Testing checkout", "Chọn kho CIRNET Testing"),
                                                                  pickerStart(repository_->text(), true));
-        if (!selected.isEmpty())
-            repository_->setText(QDir::toNativeSeparators(selected));
+        if (selected.isEmpty()) return;
+        repository_->setText(QDir::toNativeSeparators(selected));
+        connectionSaveTimer_.start();
     });
 
     resolveHead_ = button("workspaceResolveHead");
@@ -669,8 +670,9 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
                                        : text("All files (*)", "Tất cả tệp (*)");
             const auto selected = QFileDialog::getOpenFileName(this, text(english, vietnamese),
                                                                pickerStart(entry->text(), false), filter);
-            if (!selected.isEmpty())
-                entry->setText(QDir::toNativeSeparators(selected));
+            if (selected.isEmpty()) return;
+            entry->setText(QDir::toNativeSeparators(selected));
+            connectionSaveTimer_.start();
         });
     };
     pickFile(browseEngine, engine_, "Select the Task Engine", "Chọn Task Engine", false);
@@ -683,6 +685,10 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
     caption(fixture_, "Isolated fixtures (this session)",
             "Dữ liệu thử nghiệm cô lập (phiên này)");
     workspace->addWidget(fixture_);
+    status_ = label("workspaceStatus");
+    status_->setWordWrap(true);
+    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    workspace->addWidget(status_);
 
     auto *storage = panel(page);
     auto *storageTitle = label("panelTitle");
@@ -710,53 +716,37 @@ DashboardSettings::DashboardSettings(const DashboardConnection &connection, bool
 
     page->addStretch(1);
 
-    auto *footer = new QFrame;
-    footer->setObjectName("panel");
-    auto *actions = new QHBoxLayout(footer);
-    actions->setContentsMargins(12, 6, 12, 6);
-    actions->setSpacing(10);
-    status_ = label("workspaceStatus");
-    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    actions->addWidget(status_, 1);
-    apply_ = button("settingsApply", "primary");
-    caption(apply_, "Apply trusted connection", "Áp dụng kết nối tin cậy");
-    actions->addWidget(apply_, 0, Qt::AlignRight | Qt::AlignVCenter);
-    layout->addWidget(footer);
-
     lookupTimer_.setSingleShot(true);
     connect(&lookupTimer_, &QTimer::timeout, this, [this] {
         stopGit();
         showMessage(Message::HeadTimedOut);
     });
     connect(useSuggestions_, &QPushButton::clicked, this, &DashboardSettings::useSuggestions);
-    connect(resolveHead_, &QPushButton::clicked, this, &DashboardSettings::resolveHead);
-    connect(apply_, &QPushButton::clicked, this, &DashboardSettings::apply);
+    connect(resolveHead_, &QPushButton::clicked, this, [this] { resolveRevision(); });
+    connectionSaveTimer_.setSingleShot(true);
+    connect(&connectionSaveTimer_, &QTimer::timeout, this, [this] { saveConnection(); });
+    for (auto *entry : {repository_, revision_, engine_, shell_, profile_})
+        connect(entry, &QLineEdit::editingFinished, this, [this] { connectionSaveTimer_.start(); });
     const auto savePreferences = [this] {
         emit preferencesChanged(language_->currentIndex() == 1, autoRefresh_->isChecked());
     };
     connect(language_, &QComboBox::currentIndexChanged, this, savePreferences);
     connect(autoRefresh_, &QCheckBox::toggled, this, savePreferences);
     connect(repository_, &QLineEdit::textChanged, this, [this] {
-        stopGit();
         if (!inferredRevision_.isEmpty() && revision_->text() == inferredRevision_)
             revision_->clear();
         inferredRevision_.clear();
-        showMessage(Message::None);
+        connectionEdited();
     });
     connect(revision_, &QLineEdit::textChanged, this, [this] {
-        stopGit();
         inferredRevision_.clear();
-        showMessage(Message::None);
+        connectionEdited();
     });
-    for (auto *entry : {engine_, shell_, profile_}) {
-        connect(entry, &QLineEdit::textChanged, this, [this] {
-            if (!git_)
-                showMessage(Message::None);
-        });
-    }
+    for (auto *entry : {engine_, shell_, profile_})
+        connect(entry, &QLineEdit::textChanged, this, &DashboardSettings::connectionEdited);
     connect(fixture_, &QCheckBox::toggled, this, [this] {
-        if (!git_)
-            showMessage(Message::None);
+        connectionEdited();
+        connectionSaveTimer_.start();
     });
     DashboardAppearance initial;
     initial.mode = light ? Mode::Light : Mode::Dark;
@@ -793,8 +783,8 @@ void DashboardSettings::showMessage(Message message)
     QString description;
     switch (message) {
     case Message::ActiveVerification:
-        description = text("Finish or cancel the active run before changing the trusted connection.",
-                           "Hoàn tất hoặc hủy lượt chạy trước khi đổi kết nối tin cậy.");
+        description = text("Connection changes will be saved after the active run ends.",
+                           "Thay đổi kết nối sẽ được lưu sau khi lượt chạy hiện tại kết thúc.");
         break;
     case Message::None:
         break;
@@ -803,8 +793,8 @@ void DashboardSettings::showMessage(Message message)
                            "Không tìm thấy đường dẫn cục bộ cho các mục trống. Chọn đường dẫn bằng nút Duyệt.");
         break;
     case Message::SuggestionsUsed:
-        description = text("Review the suggested paths and verify the pinned commit before applying.",
-                           "Xem lại các đường dẫn đề xuất và xác minh commit đã cố định trước khi áp dụng.");
+        description = text("Suggested paths filled in. Complete the workspace fields to save them.",
+                           "Đã điền đường dẫn đề xuất. Hoàn tất các trường kết nối để lưu.");
         break;
     case Message::InvalidRepository:
         description = text("Choose the root of an existing local CIRNET Testing worktree.",
@@ -841,15 +831,23 @@ void DashboardSettings::showMessage(Message message)
                            "Đã hết thời gian đọc HEAD cục bộ. Hãy thử lại hoặc nhập mã SHA của commit chính xác.");
         break;
     case Message::HeadResolved:
-        description = text("Local HEAD resolved. Apply the trusted connection to use this commit.",
-                           "Đã tìm thấy HEAD cục bộ. Áp dụng kết nối tin cậy để dùng commit này.");
+        description = text("Local HEAD resolved.", "Đã tìm thấy HEAD cục bộ.");
+        break;
+    case Message::CheckingRevision:
+        description = text("Checking the pinned commit…", "Đang xác minh commit đã ghim…");
+        break;
+    case Message::RevisionUnavailable:
+        description = text("The pinned commit is unavailable in this worktree.", "Commit đã ghim không có trong cây làm việc này.");
+        break;
+    case Message::ConnectionSaved:
+        description = text("Connection saved.", "Đã lưu kết nối.");
         break;
     }
     status_->setText(description);
+    status_->setVisible(!description.isEmpty());
     const bool missingPath = repository_->text().trimmed().isEmpty() || engine_->text().trimmed().isEmpty()
                           || shell_->text().trimmed().isEmpty();
     useSuggestions_->setEnabled(missingPath && !git_);
-    apply_->setEnabled(connectionChanged(connectionDraft()) && !git_);
 }
 
 void DashboardSettings::useSuggestions()
@@ -869,10 +867,13 @@ void DashboardSettings::useSuggestions()
     if (shell_->text().trimmed().isEmpty())
         fillBlank(shell_, suggestShell());
     showMessage(filled ? Message::SuggestionsUsed : Message::NoSuggestions);
+    if (filled && validRevision(revision_->text().trimmed())) connectionSaveTimer_.start();
 }
 
-void DashboardSettings::resolveHead()
+void DashboardSettings::resolveRevision(const QString &revision)
 {
+    connectionSaveTimer_.stop();
+    lookupRevision_ = revision;
     lookupRepository_ = canonicalDirectory(repository_->text().trimmed());
     if (lookupRepository_.isEmpty() || !worktreeRoot(lookupRepository_)) {
         showMessage(Message::InvalidRepository);
@@ -915,7 +916,7 @@ void DashboardSettings::runGit(bool verifyRoot)
     if (verifyRoot)
         command.arguments << "--show-toplevel";
     else
-        command.arguments << "--verify" << "HEAD^{commit}";
+        command.arguments << "--verify" << (lookupRevision_.isEmpty() ? "HEAD" : lookupRevision_) + "^{commit}";
 
     auto *process = new DashboardProcess(std::move(command), this);
     git_ = process;
@@ -930,9 +931,9 @@ void DashboardSettings::runGit(bool verifyRoot)
         }
         if (reply.exitCode != 0 || reply.failure != DashboardCommandResult::Failure::None
             || (verifyRoot ? canonicalDirectory(result).compare(lookupRepository_, pathCase) != 0
-                           : !validRevision(result))) {
+                           : !validRevision(result) || (!lookupRevision_.isEmpty() && result != lookupRevision_))) {
             stopGit();
-            showMessage(Message::HeadUnavailable);
+            showMessage(lookupRevision_.isEmpty() ? Message::HeadUnavailable : Message::RevisionUnavailable);
             return;
         }
         if (verifyRoot) {
@@ -942,17 +943,19 @@ void DashboardSettings::runGit(bool verifyRoot)
             return;
         }
         stopGit();
-        inferredRevision_ = result;
-        const QSignalBlocker repositorySignals(repository_);
-        const QSignalBlocker revisionSignals(revision_);
-        repository_->setText(QDir::toNativeSeparators(lookupRepository_));
-        revision_->setText(result);
-        showMessage(Message::HeadResolved);
+        if (lookupRevision_.isEmpty()) {
+            inferredRevision_ = result;
+            const QSignalBlocker revisionSignals(revision_);
+            revision_->setText(result);
+        }
+        auto next = connectionDraft();
+        next.repository = QDir::toNativeSeparators(lookupRepository_);
+        if (lookupRevision_.isEmpty()) saveConnection(true);
+        else commitConnection(next, Message::ConnectionSaved);
     });
 
-    apply_->setEnabled(false);
     resolveHead_->setEnabled(false);
-    showMessage(Message::ResolvingHead);
+    showMessage(lookupRevision_.isEmpty() ? Message::ResolvingHead : Message::CheckingRevision);
 }
 
 void DashboardSettings::stopGit()
@@ -960,7 +963,6 @@ void DashboardSettings::stopGit()
     lookupTimer_.stop();
     if (auto *process = std::exchange(git_, nullptr))
         process->deleteLater();
-    apply_->setEnabled(true);
     resolveHead_->setEnabled(true);
 }
 
@@ -1156,17 +1158,31 @@ bool DashboardSettings::connectionChanged(const DashboardConnection &next) const
         || next.profile != appliedConnection_.profile || next.fixture != appliedConnection_.fixture;
 }
 
-void DashboardSettings::apply()
+void DashboardSettings::connectionEdited()
 {
+    pendingConnection_ = false;
+    connectionSaveTimer_.stop();
+    stopGit();
+    showMessage(Message::None);
+}
+
+void DashboardSettings::retryPendingConnection()
+{
+    if (pendingConnection_) saveConnection();
+}
+
+void DashboardSettings::saveConnection(bool resolvedHead)
+{
+    if (git_) return;
     auto next = connectionDraft();
-    if (!connectionChanged(next)) return;
+    if (!connectionChanged(next)) {
+        pendingConnection_ = false;
+        if (resolvedHead) showMessage(Message::HeadResolved);
+        return;
+    }
     const bool workspaceChosen = !next.repository.isEmpty() || !next.revision.isEmpty() || !next.engine.isEmpty()
                               || !next.shell.isEmpty() || !next.profile.isEmpty() || next.fixture;
     const auto repository = canonicalDirectory(next.repository);
-    if (connectionChangeAllowed && !connectionChangeAllowed()) {
-        showMessage(Message::ActiveVerification);
-        return;
-    }
     if (workspaceChosen) {
         const auto bridge = QDir(repository).filePath("desktop/read-core.ps1");
         if (repository.isEmpty() || !worktreeRoot(repository) || (!next.installed && !localFile(bridge))) {
@@ -1191,11 +1207,30 @@ void DashboardSettings::apply()
             return;
         }
         next.repository = QDir::toNativeSeparators(repository);
-        const QSignalBlocker repositorySignals(repository_);
-        repository_->setText(next.repository);
+        if (!resolvedHead && (QDir::fromNativeSeparators(appliedConnection_.repository).compare(repository, pathCase) != 0
+                             || next.revision != appliedConnection_.revision)) {
+            resolveRevision(next.revision);
+            return;
+        }
+    }
+    commitConnection(next, resolvedHead ? Message::HeadResolved : Message::ConnectionSaved);
+}
+
+void DashboardSettings::commitConnection(const DashboardConnection &next, Message message)
+{
+    if (connectionChangeAllowed && !connectionChangeAllowed()) {
+        pendingConnection_ = true;
+        showMessage(Message::ActiveVerification);
+        return;
+    }
+    pendingConnection_ = false;
+    const QSignalBlocker repositorySignals(repository_);
+    repository_->setText(next.repository);
+    if (!connectionChanged(next)) {
+        if (message == Message::HeadResolved) showMessage(message);
+        return;
     }
     appliedConnection_ = next;
-    updateAppearanceControls();
-    showMessage(Message::None);
-    emit applyRequested(next);
+    showMessage(message);
+    emit connectionSaved(next);
 }

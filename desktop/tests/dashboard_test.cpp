@@ -295,10 +295,10 @@ void DashboardTest::workspaceSettingsAndResize()
     QCOMPARE(navigation->currentRow(), 11);
 
     auto *repo = window.findChild<QLineEdit *>("workspaceRepository");
-    auto *apply = window.findChild<QPushButton *>("settingsApply");
+    QVERIFY(!window.findChild<QPushButton *>("settingsApply"));
     repo->setText("https://invalid.example/");
-    apply->click();
-    QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local CIRNET Testing"));
+    QTest::keyClick(repo, Qt::Key_Return);
+    QTRY_VERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local CIRNET Testing"));
     QVERIFY(!preferences.contains("repository"));
     for (const auto &name : {"workspaceRevision", "workspaceEngine", "workspacePowerShell", "workspaceProfile"})
         window.findChild<QLineEdit *>(name)->clear();
@@ -309,7 +309,6 @@ void DashboardTest::workspaceSettingsAndResize()
     window.findChild<QCheckBox *>("settingsAutoRefresh")->setChecked(false);
     QVERIFY(!preferences.contains("repository"));
     QCOMPARE(repo->text(), "https://invalid.example/");
-    QVERIFY(apply->isEnabled());
     QCOMPARE(preferences.value("light").toBool(), false);
     QCOMPARE(preferences.value("vietnamese").toBool(), true);
     QCOMPARE(preferences.value("fontSize").toInt(), 11);
@@ -642,7 +641,7 @@ void DashboardTest::nativeAppearance()
     window.findChild<QComboBox *>("settingsLanguage")->setCurrentIndex(1);
     QTRY_COMPARE(heading->text(), QString::fromUtf8("Cài đặt"));
     QVERIFY(capture("09-settings-dark-vi.png"));
-    for (const auto &name : {"workspaceUseSuggestions", "workspaceResolveHead", "settingsApply"}) {
+    for (const auto &name : {"workspaceUseSuggestions", "workspaceResolveHead"}) {
         const auto *button = window.findChild<QPushButton *>(name);
         QVERIFY2(button->width() >= button->sizeHint().width(), name);
     }
@@ -1065,8 +1064,8 @@ void DashboardTest::responsiveWhileBackendBusy()
     QCOMPARE(preferences.value("appearance/codeSize").toInt(), 13);
     auto *repo = window.findChild<QLineEdit *>("workspaceRepository");
     repo->setText("https://invalid.example/");
-    window.findChild<QPushButton *>("settingsApply")->click();
-    QVERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("active run"));
+    QTest::keyClick(repo, Qt::Key_Return);
+    QTRY_VERIFY(window.findChild<QLabel *>("workspaceStatus")->text().contains("existing local CIRNET Testing"));
     QVERIFY(!preferences.contains("repository"));
     QVERIFY(!profile->isEnabled());
     QTRY_VERIFY_WITH_TIMEOUT(profile->isEnabled(), 6000);

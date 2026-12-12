@@ -10,6 +10,10 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QFile>
+#include <QLabel>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QtTest>
@@ -20,6 +24,7 @@ class AppearanceTest final : public QObject {
 private slots:
     void legacyAndContrast();
     void previewApplyAndReset();
+    void automaticConnection();
 };
 
 void AppearanceTest::legacyAndContrast()
@@ -81,7 +86,7 @@ void AppearanceTest::previewApplyAndReset()
     QVERIFY(button("settingsDark"));
     QVERIFY(button("settingsLight"));
     QVERIFY(button("settingsSystem"));
-    QVERIFY(button("settingsApply"));
+    QVERIFY(!button("settingsApply"));
     QVERIFY(button("settingsResetAppearance"));
     QVERIFY(button("settingsDark")->isChecked());
     button("settingsLight")->click();
@@ -160,6 +165,88 @@ void AppearanceTest::previewApplyAndReset()
 
     const auto *scroll = settings.findChild<QScrollArea *>("settingsScroll");
     QVERIFY(scroll && scroll->widget()->minimumSizeHint().width() <= scroll->viewport()->width());
+}
+
+void AppearanceTest::automaticConnection()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QDir checkout(directory.path());
+    QVERIFY(checkout.mkpath("desktop"));
+    const auto git = QStandardPaths::findExecutable("git");
+    QVERIFY(!git.isEmpty());
+    auto runGit = [&](const QStringList &args) -> QByteArray {
+        QProcess process;
+        process.setWorkingDirectory(directory.path());
+        process.start(git, args);
+        if (!process.waitForStarted() || !process.waitForFinished() || process.exitStatus() != QProcess::NormalExit
+            || process.exitCode() != 0) return {};
+        return process.readAllStandardOutput().trimmed();
+    };
+    QVERIFY(!runGit({"init"}).isEmpty());
+    QVERIFY(!runGit({"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "--allow-empty", "-m", "Fixture commit"}).isEmpty());
+    const auto revision = QString::fromLatin1(runGit({"rev-parse", "HEAD"}));
+    QCOMPARE(revision.size(), 40);
+
+    auto engine = checkout.filePath("cirnet-task");
+#ifdef Q_OS_WIN
+    engine += ".exe";
+#endif
+    const auto executable = QCoreApplication::applicationFilePath();
+    QVERIFY(QFile::copy(executable, engine));
+    QFile bridge(checkout.filePath("desktop/read-core.ps1"));
+    QVERIFY(bridge.open(QIODevice::WriteOnly));
+    bridge.close();
+    const auto profilePath = checkout.filePath("profile.json");
+    QFile profileFile(profilePath);
+    QVERIFY(profileFile.open(QIODevice::WriteOnly));
+    QCOMPARE(profileFile.write("{}"), 2);
+    profileFile.close();
+
+    DashboardSettings settings({}, true, false, 10, false);
+    bool allowed = true;
+    settings.connectionChangeAllowed = [&] { return allowed; };
+    DashboardConnection saved;
+    int saves = 0;
+    connect(&settings, &DashboardSettings::connectionSaved, &settings, [&](const DashboardConnection &connection) {
+        saved = connection;
+        ++saves;
+    });
+    settings.show();
+    settings.findChild<QLineEdit *>("workspaceRepository")->setText(directory.path());
+    settings.findChild<QLineEdit *>("workspaceEngine")->setText(engine);
+    settings.findChild<QLineEdit *>("workspacePowerShell")->setText(executable);
+    auto *rev = settings.findChild<QLineEdit *>("workspaceRevision");
+    auto *status = settings.findChild<QLabel *>("workspaceStatus");
+    QVERIFY(rev && status);
+
+    rev->setText(QString(40, '0'));
+    QTest::keyClick(rev, Qt::Key_Return);
+    QTRY_VERIFY(status->text().contains("unavailable"));
+    QCOMPARE(saves, 0);
+    rev->setText(revision);
+    QTest::keyClick(rev, Qt::Key_Return);
+    QTRY_COMPARE(saves, 1);
+    QCOMPARE(saved.revision, revision);
+
+    allowed = false;
+    auto *profile = settings.findChild<QLineEdit *>("workspaceProfile");
+    profile->setText(profilePath);
+    QTest::keyClick(profile, Qt::Key_Return);
+    QTRY_VERIFY(status->text().contains("active run"));
+    QCOMPARE(saves, 1);
+    QVERIFY(saved.profile.isEmpty());
+
+    allowed = true;
+    settings.retryPendingConnection();
+    QCOMPARE(saves, 2);
+    QCOMPARE(saved.profile, profilePath);
+
+    profile->clear();
+    QTest::keyClick(profile, Qt::Key_Return);
+    QTRY_COMPARE(saves, 3);
+    QVERIFY(saved.profile.isEmpty());
 }
 
 QTEST_MAIN(AppearanceTest)
