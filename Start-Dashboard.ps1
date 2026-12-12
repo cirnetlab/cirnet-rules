@@ -21,7 +21,8 @@ function Get-DashboardSourceFingerprint($Repository) {
     foreach ($path in ($paths | Sort-Object -CaseSensitive -Unique)) {
         if ($path -cmatch '^(desktop/tests|management/task-engine-poc/tests)/') { continue }
         $file = Resolve-CirnetPath $Repository.root $path
-        $inputs[$path] = if ([IO.File]::Exists($file)) { Get-CirnetHash $file } else { $null }
+        # Staging a deletion must not change the identity of an already absent source file.
+        if ([IO.File]::Exists($file)) { $inputs[$path] = Get-CirnetHash $file }
     }
     Get-ContinuityValueHash $inputs
 }
