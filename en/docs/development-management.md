@@ -53,6 +53,37 @@ local commit and no origin. The Dashboard launch option `--isolated-authoring`
 enables that same scope. Keep imported Context records staged and follow the
 [governance gates](#phase-7-pilot-and-governance-gates).
 
+### Archive, delete and restore planning records
+
+Right-click a roadmap, milestone or plan in **Roadmap & Plans**. **Archive**
+removes a retired record from the working catalog. **Delete** moves it to the
+same recovery view as a soft-deleted record. Existing revisions, progress
+and evidence stay in the ledger. Select **Archived and deleted** to inspect
+an inactive record and use **Restore** to return it to the working catalog
+with its saved approval state.
+
+The confirmation shows the exact record, revision and resulting state.
+Archive and Delete are blocked while active children or dependents refer to
+the record. Restore requires its parent and dependencies to be active.
+Resolve the listed records before retrying. A lifecycle action appends one
+revision and has no cascade. Inactive plans cannot supply approved execution
+context or accept new progress.
+
+CLI callers can use **PreviewLifecycle** with an ID and operation, then
+pass the returned basis with the ID and explicit owner confirmation:
+
+```powershell
+'{"id":"plan-1","operation":"Archive"}' |
+    pwsh -NoProfile -File scripts/development-plan.ps1 -Action PreviewLifecycle -Repository $management
+'{"id":"plan-1","basis":"<basis from preview>","confirmOwner":true}' |
+    pwsh -NoProfile -File scripts/development-plan.ps1 -Action Archive -Repository $management
+```
+
+**Delete** and **Restore** take the same write request. Use **List** with
+`{"includeInactive":true}` to include inactive records. **Read** supports
+inspection by ID across all states. If the ledger or Git basis changes,
+preview the operation again before authorizing it.
+
 ### Publish planning records on master
 
 Source and development records share the canonical `master` branch.

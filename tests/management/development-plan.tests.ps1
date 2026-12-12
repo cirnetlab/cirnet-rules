@@ -186,6 +186,46 @@ try {
     $catalog = (Invoke-Plan List $null).result
     Assert-True (@($catalog.records | Where-Object { $_.id -in @('first-writer', 'second-writer') }).Count -eq 1) 'The losing write reached disk.'
 
+    $impact = (Invoke-Plan PreviewLifecycle @{ id = 'fixture-roadmap'; operation = 'Delete' }).result
+    Assert-True (-not $impact.canApply -and $impact.blockers[0].id -ceq 'fixture-milestone' -and
+        $impact.blockers[0].relationship -ceq 'child') 'A roadmap preview missed an active child.'
+    $impact = (Invoke-Plan PreviewLifecycle @{ id = 'fixture-plan'; operation = 'Delete' }).result
+    Assert-True (-not $impact.canApply -and $impact.blockers[0].relationship -ceq 'dependent' -and
+        $impact.blockers[0].id -ceq 'standalone') 'A plan preview missed an active dependent.'
+    Invoke-Plan Delete @{ id = 'fixture-plan'; basis = $impact.basis; confirmOwner = $true } BLOCKED | Out-Null
+    Invoke-Plan Archive @{ id = 'standalone'; basis = $impact.basis } BLOCKED | Out-Null
+    Invoke-Plan Archive @{ id = 'standalone'; basis = $revised.basis; confirmOwner = $true } BLOCKED | Out-Null
+    $archived = (Invoke-Plan Archive @{ id = 'standalone'; basis = $impact.basis; confirmOwner = $true }).result
+    Assert-True ($archived.lifecycle -ceq 'archived') 'Archive did not append an inactive revision.'
+    $deleted = (Invoke-Plan Delete @{ id = 'fixture-plan'; basis = $archived.basis; confirmOwner = $true }).result
+    Assert-True ($deleted.lifecycle -ceq 'deleted' -and $deleted.history.Count -eq $revised.history.Count + 1 -and
+        $deleted.progress[0].entry.id -ceq $entry.id) 'Soft delete lost a revision or progress.'
+    Invoke-Plan Context @{ id = 'fixture-plan' } BLOCKED | Out-Null
+    Invoke-Plan RecordProgress @{ id = 'fixture-plan'; basis = $deleted.basis; entry = $entry } BLOCKED | Out-Null
+    $plan.dependencies = @()
+    Save-Plan $deleted.basis $plan BLOCKED | Out-Null
+    $active = (Invoke-Plan List $null).result
+    Assert-True ('fixture-plan' -cnotin $active.records.id -and 'standalone' -cnotin $active.records.id -and
+        $active.progress.Count -eq 1) 'Working catalog either included inactive records or lost the changelog.'
+    $all = (Invoke-Plan List @{ includeInactive = $true }).result
+    Assert-True (@($all.records | Where-Object lifecycle -CNE 'active').Count -eq 2) 'The recovery catalog did not list both inactive records.'
+    $archivedMilestone = (Invoke-Plan Archive @{ id = 'fixture-milestone'; basis = $deleted.basis; confirmOwner = $true }).result
+    $deletedRoadmap = (Invoke-Plan Delete @{ id = 'fixture-roadmap'; basis = $archivedMilestone.basis; confirmOwner = $true }).result
+    $restoreImpact = (Invoke-Plan PreviewLifecycle @{ id = 'fixture-plan'; operation = 'Restore' }).result
+    Assert-True (-not $restoreImpact.canApply -and $restoreImpact.blockers[0].relationship -ceq 'parent') 'Restore allowed an inactive parent.'
+    $restoreImpact = (Invoke-Plan PreviewLifecycle @{ id = 'standalone'; operation = 'Restore' }).result
+    Assert-True (-not $restoreImpact.canApply -and $restoreImpact.blockers[0].relationship -ceq 'dependency') 'Restore allowed an inactive dependency.'
+    $basis = $deletedRoadmap.basis
+    foreach ($id in @('fixture-roadmap', 'fixture-milestone', 'fixture-plan', 'standalone')) {
+        $restored = (Invoke-Plan Restore @{ id = $id; basis = $basis; confirmOwner = $true }).result
+        Assert-True ($restored.lifecycle -ceq 'active' -and $restored.history[-1].lifecycle -cin @('archived', 'deleted')) 'Restore did not preserve lifecycle history.'
+        $basis = $restored.basis
+    }
+    $context = (Invoke-Plan Context @{ id = 'fixture-plan' }).result
+    Assert-True ($context.record.status -ceq 'approved' -and $context.progress.Count -eq 1 -and
+        $context.affectedEvidence.Count -eq $revised.affectedEvidence.Count) 'Restore lost approval or changed existing evidence applicability.'
+    $catalog = (Invoke-Plan List $null).result
+
     [IO.File]::AppendAllText($ledger, [Environment]::NewLine)
     $plan.dependencies = @()
     Save-Plan $catalog.basis $plan BLOCKED | Out-Null

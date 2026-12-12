@@ -11,6 +11,7 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $recordFields = @('id', 'kind', 'title', 'parentId', 'scope', 'repository', 'revision', 'paths', 'status',
     'priority', 'order', 'description', 'dependencies', 'requirements', 'acceptanceCriteria',
     'specification', 'specificationPath', 'references', 'checkpointKey')
+$lifecycleTargets = @{ Archive = 'archived'; Delete = 'deleted'; Restore = 'active' }
 $progressFields = @('id', 'summary', 'status', 'changes', 'decisions', 'blockers', 'checkpointKey', 'repositoryRevision', 'evidence')
 
 function Stop-PlanOperation([string]$Message, [string]$Status = 'FAIL') {
@@ -241,10 +242,15 @@ function Get-RecordIndex($Ledger) {
     $index
 }
 
+function Get-PlanLifecycle($Version) {
+    $Version['lifecycle'] ?? 'active'
+}
+
 function Assert-PlanGraph($Index) {
     $edges = @{}
     foreach ($row in $Index.psbase.Values) {
-        $plan = $row.versions[-1].record
+        $version = $row.versions[-1]
+        $plan = $version.record
         $targets = @($plan.dependencies)
         if ($plan.parentId) {
             $parent = $Index[$plan.parentId]
@@ -256,6 +262,10 @@ function Assert-PlanGraph($Index) {
         }
         foreach ($target in $targets) {
             if (-not $Index.Contains($target)) { Stop-PlanOperation 'A dependency references an unknown record.' }
+            if ((Get-PlanLifecycle $version) -ceq 'active' -and
+                (Get-PlanLifecycle $Index[$target].versions[-1]) -cne 'active') {
+                Stop-PlanOperation "Active record $($plan.id) references inactive record $target." 'BLOCKED'
+            }
         }
         $edges[$plan.id] = $targets
     }
@@ -331,9 +341,10 @@ function Assert-PlanLedger($Ledger) {
             Stop-PlanOperation 'Plan ledger has an empty revision history.'
         }
         $first = $null
+        $previous = $null
         for ($i = 0; $i -lt $row.versions.Count; $i++) {
             $version = $row.versions[$i]
-            Assert-PlanFields $version @('revisionNumber', 'savedAt', 'record') 'record version'
+            Assert-PlanFields $version @('revisionNumber', 'savedAt', 'record', 'lifecycle') 'record version'
             if ($version['revisionNumber'] -isnot [int] -or $version.revisionNumber -ne ($i + 1)) {
                 Stop-PlanOperation 'Plan revisions must have consecutive numbers.'
             }
@@ -346,7 +357,19 @@ function Assert-PlanLedger($Ledger) {
             elseif ($normalized.id -cne $first.id -or $normalized.kind -cne $first.kind) {
                 Stop-PlanOperation 'Plan ID and kind must remain stable across revisions.'
             }
+            if ($version.Contains('lifecycle')) {
+                $lifecycle = $version.lifecycle
+                if ($lifecycle -cnotin @('active', 'archived', 'deleted') -or $lifecycle -isnot [string] -or
+                    $null -eq $previous -or ((Get-PlanLifecycle $previous) -ceq 'active') -eq ($lifecycle -ceq 'active') -or
+                    (Get-ContinuityValueHash $previous.record) -cne (Get-ContinuityValueHash $normalized)) {
+                    Stop-PlanOperation 'Invalid lifecycle transition in plan revision history.'
+                }
+            }
+            elseif ($null -ne $previous -and (Get-PlanLifecycle $previous) -cne 'active') {
+                Stop-PlanOperation 'Inactive planning records require an explicit restore revision.'
+            }
             $version['record'] = $normalized
+            $previous = $version
         }
     }
     $index = Get-RecordIndex $Ledger
@@ -796,6 +819,10 @@ function Get-PlanReadResult($State, $Index, [string]$Id, [bool]$Context) {
     if ($null -eq $row) { Stop-PlanOperation 'The requested planning record was not found.' 'BLOCKED' }
     $latest = $row.versions[-1]
     $record = $latest.record
+    $lifecycle = Get-PlanLifecycle $latest
+    if ($Context -and $lifecycle -cne 'active') {
+        Stop-PlanOperation 'Context requires an active planning record. Restore this record first.' 'BLOCKED'
+    }
     if ($Context -and $record.status -cne 'approved') {
         Stop-PlanOperation 'Context requires an approved planning record.' 'BLOCKED'
     }
@@ -805,6 +832,7 @@ function Get-PlanReadResult($State, $Index, [string]$Id, [bool]$Context) {
         publishedRevision = $State.publishedRevision
         basis = $State.basis
         record = $record
+        lifecycle = $lifecycle
         recordMeta = Get-PlanVersionMeta $latest $Index $State.references
         amendment = Get-PlanAmendment $row
         history = @(for ($i = 0; $i -lt $row.versions.Count - 1; $i++) { $row.versions[$i] })
@@ -812,8 +840,10 @@ function Get-PlanReadResult($State, $Index, [string]$Id, [bool]$Context) {
     $planIds = @($Id)
     if ($Context) {
         $plans = @(foreach ($candidate in $Index.psbase.Values) {
-            $possible = $candidate.versions[-1].record
-            if ($possible.kind -cne 'plan' -or $possible.status -cne 'approved') { continue }
+            $version = $candidate.versions[-1]
+            $possible = $version.record
+            if ($possible.kind -cne 'plan' -or $possible.status -cne 'approved' -or
+                (Get-PlanLifecycle $version) -cne 'active') { continue }
             $ancestor = $possible
             while ($null -ne $ancestor) {
                 if ($ancestor.id -ceq $Id) { $possible; break }
@@ -847,6 +877,44 @@ function Get-PlanReadResult($State, $Index, [string]$Id, [bool]$Context) {
         }
     }
     $result
+}
+
+function Get-PlanLifecyclePreview($State, $Index, [string]$Id, [string]$Operation) {
+    $row = $Index[$Id]
+    if ($null -eq $row) { Stop-PlanOperation 'The requested planning record was not found.' 'BLOCKED' }
+    $version = $row.versions[-1]
+    $record = $version.record
+    $current = Get-PlanLifecycle $version
+    $target = $lifecycleTargets[$Operation]
+    $valid = if ($Operation -ceq 'Restore') { $current -cne 'active' } else { $current -ceq 'active' }
+    $blockers = @(
+        if ($valid -and $Operation -ceq 'Restore') {
+            foreach ($requiredId in @($record.parentId) + $record.dependencies) {
+                if (-not $requiredId) { continue }
+                $required = $Index[$requiredId].versions[-1]
+                if ((Get-PlanLifecycle $required) -cne 'active') {
+                    $relationship = if ($requiredId -ceq $record.parentId) { 'parent' } else { 'dependency' }
+                    @{ id = $requiredId; title = $required.record.title; relationship = $relationship }
+                }
+            }
+        }
+        elseif ($valid) {
+            foreach ($candidate in $Index.psbase.Values) {
+                $dependent = $candidate.versions[-1]
+                if ((Get-PlanLifecycle $dependent) -cne 'active') { continue }
+                $other = $dependent.record
+                $relationship = if ($other.parentId -ceq $Id) { 'child' }
+                    elseif ($Id -cin $other.dependencies) { 'dependent' }
+                if ($relationship) { @{ id = $other.id; title = $other.title; relationship = $relationship } }
+            }
+        }
+    )
+    [ordered]@{
+        id = $Id; title = $record.title; kind = $record.kind; revisionNumber = $version.revisionNumber
+        lifecycle = $current; targetLifecycle = $target; basis = $State.basis
+        canApply = $valid -and $blockers.Count -eq 0
+        blockers = $blockers
+    }
 }
 
 function Assert-PlanBasis($Request, $State) {
@@ -1263,14 +1331,34 @@ function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner,
                 Stop-PlanOperation 'Saving an owner revision requires explicit owner confirmation.' 'BLOCKED'
             }
         }
+        'PreviewLifecycle' {
+            Assert-PlanFields $Request @('id', 'operation') 'PreviewLifecycle request'
+        }
+        { $_ -cin @('Archive', 'Delete', 'Restore') } {
+            Assert-PlanFields $Request @('id', 'basis', 'confirmOwner') "$Action request"
+            if ($Request.Contains('confirmOwner') -and $Request['confirmOwner'] -isnot [bool]) {
+                Stop-PlanOperation 'confirmOwner must be a boolean.'
+            }
+            if (-not ($Owner -or $Request['confirmOwner'])) {
+                Stop-PlanOperation 'A lifecycle change requires explicit owner confirmation.' 'BLOCKED'
+            }
+        }
         'RecordProgress' {
             Assert-PlanFields $Request @('id', 'basis', 'entry') 'RecordProgress request'
             Assert-PlanFields $Request['entry'] $progressFields 'entry'
         }
         { $_ -in @('Read', 'Context') } { Assert-PlanFields $Request @('id', 'publishedRevision') "$Action request" }
-        { $_ -in @('List', 'Export') -and $null -ne $Request } { Assert-PlanFields $Request @('publishedRevision') "$Action request" }
+        'List' {
+            if ($null -ne $Request) {
+                Assert-PlanFields $Request @('publishedRevision', 'includeInactive') 'List request'
+                if ($Request.Contains('includeInactive') -and $Request['includeInactive'] -isnot [bool]) {
+                    Stop-PlanOperation 'includeInactive must be a boolean.'
+                }
+            }
+        }
+        'Export' { Assert-PlanFields $Request @('publishedRevision') 'Export request' }
     }
-    $writes = $Action -in @('Save', 'RecordProgress')
+    $writes = $Action -in @('Save', 'RecordProgress', 'Archive', 'Delete', 'Restore')
     $mutex = if ($writes) { Lock-PlanWorktree $Repository.root }
     try {
         if ($writes) { Assert-PlanWriteScope $Repository $Isolated }
@@ -1296,6 +1384,7 @@ function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner,
                 }
             }
             'List' {
+                $includeInactive = $null -ne $Request -and $Request['includeInactive']
                 return [ordered]@{
                     authority = $state.authority
                     sourcePath = $ledgerPath
@@ -1303,14 +1392,41 @@ function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner,
                     basis = $state.basis
                     records = @(
                         foreach ($version in ($index.psbase.Values | ForEach-Object { $_.versions[-1] } | Sort-Object -Property { $_.record.order }, { $_.record.id })) {
+                            $lifecycle = Get-PlanLifecycle $version
+                            if (-not $includeInactive -and $lifecycle -cne 'active') { continue }
                             $summary = [ordered]@{}
                             foreach ($field in $recordFields) { $summary[$field] = $version.record[$field] }
+                            $summary['lifecycle'] = $lifecycle
                             $summary['meta'] = Get-PlanVersionMeta $version $index $state.references
                             $summary
                         }
                     )
                     progress = @(Get-PlanProgressView $state $index $null)
                 }
+            }
+            'PreviewLifecycle' {
+                $id = Get-PlanId $Request['id'] 'id'
+                $operation = Get-PlanChoice $Request['operation'] 'operation' @('Archive', 'Delete', 'Restore')
+                return Get-PlanLifecyclePreview $state $index $id $operation
+            }
+            { $_ -cin @('Archive', 'Delete', 'Restore') } {
+                Assert-PlanBasis $Request $state
+                $id = Get-PlanId $Request['id'] 'id'
+                $preview = Get-PlanLifecyclePreview $state $index $id $Action
+                if (-not $preview.canApply) {
+                    $ids = @($preview.blockers | ForEach-Object { $_.id } | Sort-Object -Unique)
+                    if ($ids.Count) {
+                        $listed = ($ids | Select-Object -First 10) -join ', '
+                        Stop-PlanOperation "$Action is blocked by $($ids.Count) related record(s): $listed." 'BLOCKED'
+                    }
+                    Stop-PlanOperation "$Action is not available for the current lifecycle state." 'BLOCKED'
+                }
+                $row = $index[$id]
+                $row.versions += [ordered]@{
+                    revisionNumber = $row.versions.Count + 1; savedAt = Get-PlanTimestamp
+                    record = $row.versions[-1].record; lifecycle = $preview.targetLifecycle
+                }
+                Assert-PlanGraph $index
             }
             'Save' {
                 Assert-PlanBasis $Request $state
@@ -1323,6 +1439,9 @@ function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner,
                     $index[$id] = $row
                 }
                 else {
+                    if ((Get-PlanLifecycle $row.versions[-1]) -cne 'active') {
+                        Stop-PlanOperation 'Restore the inactive planning record before editing it.' 'BLOCKED'
+                    }
                     $latest = $row.versions[-1].record
                     if ($latest.kind -cne $record.kind) { Stop-PlanOperation 'An existing record cannot change kind.' }
                     if ((Get-ContinuityValueHash $latest) -ceq (Get-ContinuityValueHash $record)) {
@@ -1336,6 +1455,9 @@ function Invoke-PlanAction($Repository, [string]$Action, $Request, [bool]$Owner,
                 $id = Get-PlanId $Request['id'] 'id'
                 $row = $index[$id]
                 if ($null -eq $row) { Stop-PlanOperation 'The requested plan was not found.' 'BLOCKED' }
+                if ((Get-PlanLifecycle $row.versions[-1]) -cne 'active') {
+                    Stop-PlanOperation 'Restore the inactive plan before recording progress.' 'BLOCKED'
+                }
                 $entryId = Get-PlanId $Request['entry']['id'] 'entry.id'
                 foreach ($event in $state.ledger.progress) {
                     if ($event.planId -cne $id -or $event.entry.id -cne $entryId) { continue }

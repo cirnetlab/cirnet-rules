@@ -3,8 +3,10 @@
 #include "dashboard_workflow.h"
 
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -14,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -100,6 +103,7 @@ class DashboardSupportTest : public QObject {
 
 private slots:
     void nativePlanningProgressAndContinuity();
+    void nativePlanningLifecycle();
     void nativeProductReportInspection();
 };
 
@@ -431,6 +435,112 @@ void DashboardSupportTest::nativePlanningProgressAndContinuity()
     openDocument->click();
     QTRY_VERIFY_WITH_TIMEOUT(archiveDetail->toPlainText().contains("Explicit Context persistence gate"), 45000);
     QVERIFY(screenshot(window, output, "06-historical-document.png"));
+}
+
+void DashboardSupportTest::nativePlanningLifecycle()
+{
+    const auto input = qEnvironmentVariable("CIRNET_DASHBOARD_SUPPORT_FIXTURE");
+    if (input.isEmpty()) QSKIP("No isolated roadmap fixture selected.");
+    QVERIFY(QGuiApplication::platformName() == "windows");
+    const auto fixture = QJsonDocument::fromJson(bytes(input)).object();
+    const QDir output(qEnvironmentVariable("CIRNET_DASHBOARD_SUPPORT_OUTPUT"));
+    QVERIFY(output.exists());
+    const DashboardConnection connection{fixture.value("repository").toString(), fixture.value("revision").toString(),
+        qEnvironmentVariable("CIRNET_DASHBOARD_ENGINE"), qEnvironmentVariable("CIRNET_DASHBOARD_SHELL"),
+        fixture.value("profile").toString(), false, false, true, output.filePath("isolated-runs")};
+    QCOMPARE(gitHead(connection), connection.revision.toLatin1());
+    auto basis = planAction(connection, "List").value("basis").toString();
+    const QList<QJsonObject> records{
+        {{"id", "life-roadmap"}, {"title", "Lifecycle roadmap"}, {"kind", "roadmap"}},
+        {{"id", "life-milestone"}, {"title", "Lifecycle milestone"}, {"kind", "milestone"}, {"parentId", "life-roadmap"}},
+        {{"id", "life-plan"}, {"title", "Lifecycle plan"}, {"kind", "plan"}, {"parentId", "life-milestone"}}
+    };
+    for (const auto &record : records) {
+        QVERIFY(!basis.isEmpty());
+        basis = planAction(connection, "Save", {{"record", record}, {"basis", basis}, {"confirmOwner", true}})
+            .value("basis").toString();
+    }
+    QVERIFY(!basis.isEmpty());
+
+    QSettings preferences(output.filePath("support-lifecycle.ini"), QSettings::IniFormat);
+    preferences.setValue("autoRefresh", false);
+    preferences.setValue("vietnamese", false);
+    preferences.setValue("light", true);
+    Dashboard window(connection, preferences);
+    window.resize(1250, 840);
+    window.findChild<QListWidget *>("navigation")->setCurrentRow(2);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *tree = window.findChild<QTreeWidget *>("roadmapTree");
+    auto *filter = window.findChild<QComboBox *>("planLifecycleView");
+    auto *status = window.findChild<QLabel *>("planStatus");
+    QVERIFY(tree && filter && status);
+    const auto find = [tree](const QString &id) -> QTreeWidgetItem * {
+        QTreeWidgetItemIterator items(tree);
+        for (; *items; ++items)
+            if ((*items)->data(0, Qt::UserRole).toString() == id) return *items;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(find("life-plan"), 30000);
+    const auto invokeAction = [&](const QString &id, const char *action, QMessageBox::StandardButton answer,
+                                  const QString &detail = {}) {
+        auto *item = find(id);
+        if (!item) return false;
+        tree->scrollToItem(item);
+        const auto point = tree->visualItemRect(item).center();
+        bool acted = false, observed = false;
+        QTimer interact;
+        connect(&interact, &QTimer::timeout, &window, [&] {
+            if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget()); menu && !acted) {
+                auto *choice = menu->findChild<QAction *>(action);
+                if (!choice) { menu->close(); return; }
+                acted = true;
+                menu->close();
+                choice->trigger();
+            }
+            auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!dialog || dialog->objectName() != "roadmapLifecycleConfirmation") return;
+            observed = dialog->text().contains(id) && dialog->detailedText().contains(detail);
+            if (answer == QMessageBox::Ok)
+                screenshot(*dialog, output, "roadmap-lifecycle-blocked.png");
+            if (auto *button = dialog->button(answer)) button->click();
+            else dialog->reject();
+        });
+        interact.start(25);
+        QContextMenuEvent event(QContextMenuEvent::Mouse, point, tree->viewport()->mapToGlobal(point));
+        QApplication::sendEvent(tree->viewport(), &event);
+        QElapsedTimer wait;
+        wait.start();
+        while (!observed && wait.elapsed() < 15000) QTest::qWait(25);
+        return acted && observed;
+    };
+    QVERIFY(invokeAction("life-roadmap", "roadmapDelete", QMessageBox::Ok, "life-milestone"));
+    QVERIFY(status->text().contains("block"));
+    QVERIFY(invokeAction("life-plan", "roadmapDelete", QMessageBox::Cancel));
+    QCOMPARE(planAction(connection, "Read", {{"id", "life-plan"}}).value("lifecycle").toString(), "active");
+    QVERIFY(invokeAction("life-plan", "roadmapDelete", QMessageBox::Yes));
+    QTRY_VERIFY_WITH_TIMEOUT(!find("life-plan"), 15000);
+    QVERIFY(invokeAction("life-milestone", "roadmapArchive", QMessageBox::Yes));
+    QTRY_VERIFY_WITH_TIMEOUT(!find("life-milestone"), 15000);
+    filter->setCurrentIndex(1);
+    QTRY_VERIFY(find("life-plan") && find("life-milestone"));
+    QVERIFY(find("life-plan")->text(0).contains("Deleted"));
+    QVERIFY(find("life-milestone")->text(0).contains("Archived"));
+    QVERIFY(screenshot(window, output, "roadmap-lifecycle-recovery.png"));
+    QVERIFY(invokeAction("life-plan", "roadmapRestore", QMessageBox::Ok, "life-milestone"));
+    QVERIFY(invokeAction("life-milestone", "roadmapRestore", QMessageBox::Yes));
+    QTRY_VERIFY_WITH_TIMEOUT(!find("life-milestone"), 15000);
+    QVERIFY(invokeAction("life-plan", "roadmapRestore", QMessageBox::Yes));
+    QTRY_VERIFY_WITH_TIMEOUT(!find("life-plan"), 15000);
+    filter->setCurrentIndex(0);
+    QTRY_VERIFY(find("life-plan") && find("life-milestone"));
+    QCOMPARE(planAction(connection, "Read", {{"id", "life-plan"}}).value("lifecycle").toString(), "active");
+    QCOMPARE(gitHead(connection), connection.revision.toLatin1());
+    window.findChild<QListWidget *>("navigation")->setCurrentRow(11);
+    auto *language = window.findChild<QComboBox *>("settingsLanguage");
+    QVERIFY(language && language->count() == 2);
+    language->setCurrentIndex(1);
+    QTRY_COMPARE(filter->itemText(1), QString::fromUtf8("Đã lưu trữ và đã xóa"));
 }
 
 void DashboardSupportTest::nativeProductReportInspection()

@@ -425,6 +425,12 @@ public:
         root->addWidget(caption(copy_("Edits are saved to the selected Git worktree. The imported Context stays read-only.",
                                       "Thay đổi được lưu vào worktree Git đã chọn. Bản nhập Context được giữ ở chế độ chỉ đọc.")));
         auto *toolbar = new QHBoxLayout;
+        lifecycleView_ = new QComboBox;
+        lifecycleView_->setObjectName("planLifecycleView");
+        lifecycleView_->setAccessibleName(copy_("Planning record view", "Danh sách hồ sơ kế hoạch"));
+        lifecycleView_->addItem(copy_("Working records", "Đang làm việc"), false);
+        lifecycleView_->addItem(copy_("Archived and deleted", "Đã lưu trữ và đã xóa"), true);
+        toolbar->addWidget(lifecycleView_);
         catalog_ = new QComboBox;
         catalog_->setObjectName("planCatalog");
         catalog_->setAccessibleName(copy_("Planning records", "Hồ sơ kế hoạch"));
@@ -563,6 +569,9 @@ public:
         connect(roadmapTree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
             if (item) catalog_->setCurrentIndex(catalog_->findData(item->data(0, Qt::UserRole)));
         });
+        roadmapTree_->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(roadmapTree_, &QWidget::customContextMenuRequested, this, &PlanningWorkspace::showRoadmapMenu);
+        connect(lifecycleView_, &QComboBox::currentIndexChanged, this, [this] { rebuildRoadmap(); controls(); });
         connect(roadmapTree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
             if (item && !busy_) focusRecord(item->data(0, Qt::UserRole).toString());
         });
@@ -592,13 +601,7 @@ public:
         connect(review_, &QPushButton::clicked, this, [this] { reviewLatest(); });
         connect(approve_, &QPushButton::clicked, this, [this] { saveRecord(true); });
         connect(reload_, &QPushButton::clicked, this, [this] { call("List", {}); });
-        connect(add_, &QPushButton::clicked, this, [this] {
-            if (confirmDiscard()) {
-                basis_ = catalogBasis_;
-                showRecord({});
-                controls();
-            }
-        });
+        connect(add_, &QPushButton::clicked, this, [this] { newRecord(); });
         connect(open_, &QPushButton::clicked, this, [this] {
             const auto selected = catalog_->currentData().toString();
             if (!selected.isEmpty() && confirmDiscard())
@@ -625,9 +628,12 @@ public:
         if (copy_.vietnamese == vietnamese) return;
         copy_.vietnamese = vietnamese;
         translateControls(this, translations_, vietnamese);
+        lifecycleView_->setItemText(0, copy_("Working records", "Đang làm việc"));
+        lifecycleView_->setItemText(1, copy_("Archived and deleted", "Đã lưu trữ và đã xóa"));
+        rebuildRoadmap();
     }
 
-    void focusRecord(const QString &id) {
+    void focusRecord(const QString &id, bool edit = false) {
         if (busy_) {
             requestedRecord_ = id;
             return;
@@ -635,7 +641,7 @@ public:
         if (const auto index = catalog_->findData(id); index >= 0 && confirmDiscard()) {
             catalog_->setCurrentIndex(index);
             tabs_->setCurrentIndex(0);
-            call("Read", {{"id", id}});
+            call("Read", {{"id", id}}, edit);
         }
     }
 
@@ -652,8 +658,120 @@ private:
                     QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
     }
 
+    QString lifecycleName(const QString &state) const {
+        if (state == "archived") return copy_("Archived", "Đã lưu trữ");
+        if (state == "deleted") return copy_("Deleted", "Đã xóa");
+        return copy_("Active", "Đang làm việc");
+    }
+
+    void newRecord(const QString &parentId = {}, const QString &childKind = {}) {
+        if (busy_ || !confirmDiscard()) return;
+        basis_ = catalogBasis_;
+        showRecord({});
+        if (!parentId.isEmpty()) {
+            kind_->setCurrentIndex(kind_->findData(childKind));
+            parent_->setText(parentId);
+            dirty_ = true;
+        }
+        tabs_->setCurrentIndex(0);
+        controls();
+        id_->setFocus();
+    }
+
+    void showRoadmapMenu(const QPoint &position) {
+        const auto *item = roadmapTree_->itemAt(position);
+        if (busy_ || !item) return;
+        const auto id = item->data(0, Qt::UserRole).toString();
+        const auto record = planningRecords_.value(id);
+        const auto kind = record.value("kind").toString();
+        const auto active = record.value("lifecycle").toString("active") == "active";
+        QMenu menu(roadmapTree_);
+        menu.setObjectName("roadmapContextMenu");
+        const auto addAction = [&menu](const QString &label, const char *name) {
+            auto *action = menu.addAction(label);
+            action->setObjectName(name);
+            return action;
+        };
+        connect(addAction(copy_("Open", "Mở"), "roadmapOpen"), &QAction::triggered, &menu,
+                [this, id] { focusRecord(id); });
+        if (active) {
+            connect(addAction(copy_("Edit", "Chỉnh sửa"), "roadmapEdit"), &QAction::triggered, &menu,
+                    [this, id] { focusRecord(id, true); });
+            if (kind != "plan") {
+                connect(addAction(copy_("Add child", "Thêm hồ sơ con"), "roadmapAddChild"), &QAction::triggered, &menu,
+                        [this, id, kind] { newRecord(id, kind == "roadmap" ? "milestone" : "plan"); });
+            }
+            menu.addSeparator();
+            connect(addAction(copy_("Archive", "Lưu trữ"), "roadmapArchive"), &QAction::triggered, &menu,
+                    [this, id] { previewLifecycle(id, "Archive"); });
+            connect(addAction(copy_("Delete", "Xóa mềm"), "roadmapDelete"), &QAction::triggered, &menu,
+                    [this, id] { previewLifecycle(id, "Delete"); });
+        } else {
+            connect(addAction(copy_("Restore", "Khôi phục"), "roadmapRestore"), &QAction::triggered, &menu,
+                    [this, id] { previewLifecycle(id, "Restore"); });
+        }
+        menu.exec(roadmapTree_->viewport()->mapToGlobal(position));
+    }
+
+    void previewLifecycle(const QString &id, const QString &operation) {
+        busy_ = true;
+        controls();
+        status_->setText(copy_("Checking affected records…", "Đang kiểm tra hồ sơ bị ảnh hưởng…"));
+        invoke(this, source_, copy_, Workflow::planning, "PreviewLifecycle", {{"id", id}, {"operation", operation}}, {},
+               [this, id, operation](const auto &reply, const auto &error) {
+            busy_ = false;
+            controls();
+            if (reply.value("status") != "PASS") {
+                status_->setText(responseMessage(reply, error));
+                return;
+            }
+            const auto result = reply.value("result").toObject();
+            const auto blocked = !result.value("canApply").toBool();
+            const auto title = operation == "Archive" ? copy_("Archive planning record", "Lưu trữ hồ sơ kế hoạch")
+                : operation == "Delete" ? copy_("Soft-delete planning record", "Xóa mềm hồ sơ kế hoạch")
+                                        : copy_("Restore planning record", "Khôi phục hồ sơ kế hoạch");
+            const auto basis = result.value("basis").toString();
+            if (basis.isEmpty() || result.value("id") != id) {
+                status_->setText(copy_("The lifecycle preview could not be verified.", "Không xác minh được bản xem trước."));
+                return;
+            }
+            const auto scope = copy_("%1 (%2), revision %3  ·  %4 → %5", "%1 (%2), phiên bản %3  ·  %4 → %5")
+                .arg(result.value("title").toString(), id, QString::number(result.value("revisionNumber").toInt()),
+                     lifecycleName(result.value("lifecycle").toString()), lifecycleName(result.value("targetLifecycle").toString()));
+            QStringList blockers;
+            for (const auto &item : result.value("blockers").toArray()) {
+                const auto record = item.toObject();
+                const auto relationship = record.value("relationship").toString();
+                const auto label = relationship == "child" ? copy_("Active child", "Hồ sơ con đang hoạt động")
+                    : relationship == "dependent" ? copy_("Active dependent", "Hồ sơ phụ thuộc đang hoạt động")
+                    : relationship == "parent" ? copy_("Inactive parent", "Hồ sơ cha chưa khôi phục")
+                                               : copy_("Inactive dependency", "Hồ sơ được tham chiếu chưa khôi phục");
+                blockers.append(QStringLiteral("%1 · %2 (%3)").arg(label, record.value("title").toString(),
+                                                                   record.value("id").toString()));
+            }
+            const auto outcome = blockers.isEmpty()
+                ? copy_("This action is unavailable for the current state.", "Thao tác không khả dụng ở trạng thái hiện tại.")
+                : copy_("%1 related record(s) block this action.", "Có %1 hồ sơ liên quan đang chặn thao tác.").arg(blockers.size());
+            QMessageBox dialog(blocked ? QMessageBox::Warning : QMessageBox::Question, title, scope,
+                               blocked ? QMessageBox::Ok : QMessageBox::Yes | QMessageBox::Cancel, this);
+            dialog.setObjectName("roadmapLifecycleConfirmation");
+            dialog.setTextFormat(Qt::PlainText);
+            dialog.setDefaultButton(blocked ? QMessageBox::Ok : QMessageBox::Cancel);
+            dialog.setInformativeText(blocked ? outcome + (blockers.isEmpty() ? QString{} : "\n" + blockers.first())
+                : copy_("Only this record changes. Earlier revisions and evidence remain available.",
+                        "Chỉ hồ sơ này thay đổi. Lịch sử phiên bản và bằng chứng vẫn có thể xem."));
+            if (!blockers.isEmpty()) dialog.setDetailedText(blockers.join('\n'));
+            status_->setText(blocked ? outcome : scope);
+            if (dialog.exec() == QMessageBox::Yes && confirmDiscard())
+                call(operation, {{"id", id}, {"basis", basis}, {"confirmOwner", true}});
+        });
+    }
+
     void rebuildRoadmap() {
         const QSignalBlocker lock(roadmapTree_);
+        const QSignalBlocker selection(catalog_);
+        const auto previous = catalog_->currentData().toString();
+        catalog_->clear();
         roadmapTree_->clear();
         treeNodes_.clear();
         auto records = planningRecords_.values();
@@ -662,27 +780,35 @@ private:
             const int right = b.value("order").toInt();
             return left != right ? left < right : a.value("id").toString() < b.value("id").toString();
         });
+        const bool inactiveView = lifecycleView_->currentData().toBool();
         for (const auto &record : records) {
+            const auto lifecycle = record.value("lifecycle").toString("active");
+            if (inactiveView == (lifecycle == "active")) continue;
             const auto id = record.value("id").toString();
-            auto *node = new QTreeWidgetItem(QStringList{record.value("title").toString(id)});
+            const auto title = record.value("title").toString(id) + (inactiveView ? "  ·  " + lifecycleName(lifecycle) : QString{});
+            auto *node = new QTreeWidgetItem(QStringList{title});
             node->setData(0, Qt::UserRole, id);
-            node->setToolTip(0, id + " · " + record.value("kind").toString() + " · " + record.value("status").toString());
+            node->setToolTip(0, id + " · " + record.value("kind").toString() + " · " + lifecycleName(lifecycle));
             treeNodes_.insert(id, node);
+            catalog_->addItem(id + "  ·  " + title, id);
         }
         for (const auto &record : records) {
             const auto id = record.value("id").toString();
             auto *node = treeNodes_.value(id);
             auto *parent = treeNodes_.value(record.value("parentId").toString());
+            if (!node) continue;
             if (parent && node != parent) parent->addChild(node);
             else roadmapTree_->addTopLevelItem(node);
         }
+        if (catalog_->count()) catalog_->setCurrentIndex(qMax(0, catalog_->findData(previous)));
         roadmapTree_->expandToDepth(1);
         roadmapTree_->setCurrentItem(treeNodes_.value(catalog_->currentData().toString()));
     }
 
-    void showRecord(QJsonObject record) {
+    void showRecord(QJsonObject record, const QString &lifecycle = "active") {
         loaded_ = record;
-        editing_ = record.value("kind") != "plan" || record.value("status") != "approved";
+        loadedActive_ = lifecycle == "active";
+        editing_ = loadedActive_ && (record.value("kind") != "plan" || record.value("status") != "approved");
         needsReview_ = false;
         loadFields(std::move(record));
         originalForm_ = draftRecord();
@@ -756,7 +882,7 @@ private:
         const auto id = loaded_.value("id").toString();
         const bool creating = id.isEmpty();
         invoke(this, source_, copy_, Workflow::planning, creating ? "List" : "Read",
-               creating ? QJsonObject{} : QJsonObject{{"id", id}}, {},
+               creating ? QJsonObject{{"includeInactive", true}} : QJsonObject{{"id", id}}, {},
                [this, draft, creating](const auto &reply, const auto &error) {
             busy_ = false;
             controls();
@@ -775,6 +901,11 @@ private:
             } else {
                 const auto latest = result.value("record").toObject();
                 if (latest.isEmpty()) return;
+                if (result.value("lifecycle").toString("active") != "active") {
+                    status_->setText(copy_("Restore the inactive record before saving. Your draft is preserved.",
+                                          "Hãy khôi phục hồ sơ trước khi lưu. Bản nháp vẫn được giữ."));
+                    return;
+                }
                 auto merged = latest;
                 auto keys = draft.keys();
                 keys.append(originalForm_.keys());
@@ -898,26 +1029,30 @@ private:
         state_->setEnabled(!plan);
         catalog_->setEnabled(!busy_);
         roadmapTree_->setEnabled(!busy_);
+        lifecycleView_->setEnabled(!busy_);
         open_->setEnabled(!busy_ && catalog_->count() > 0);
-        add_->setEnabled(!busy_);
+        add_->setEnabled(!busy_ && !lifecycleView_->currentData().toBool());
         reload_->setEnabled(!busy_);
         const bool writable = !busy_ && !basis_.isEmpty() && !needsReview_;
-        edit_->setVisible(showEditorActions_ && !editing_);
+        edit_->setVisible(showEditorActions_ && loadedActive_ && !editing_);
         edit_->setEnabled(writable);
         review_->setVisible(showEditorActions_ && needsReview_);
         review_->setEnabled(!busy_);
-        save_->setVisible(showEditorActions_ && editing_);
-        save_->setEnabled(writable);
+        const bool hasEditableRecord = editing_ && (!loaded_.isEmpty() || !lifecycleView_->currentData().toBool());
+        save_->setVisible(showEditorActions_ && hasEditableRecord);
+        save_->setEnabled(writable && hasEditableRecord);
         approve_->setVisible(showEditorActions_ && plan && editing_);
         approve_->setEnabled(writable && !dirty_ && loaded_.value("status") == "draft");
         approve_->setToolTip(copy_("Save the draft before approving its revision.", "Lưu bản nháp trước khi duyệt phiên bản."));
     }
 
-    void call(const QString &action, const QJsonObject &request) {
+    void call(const QString &action, const QJsonObject &request, bool edit = false, const QString &notice = {}) {
         busy_ = true;
         controls();
         status_->setText(copy_("Reading planning records…", "Đang đọc hồ sơ kế hoạch…"));
-        invoke(this, source_, copy_, Workflow::planning, action, request, {}, [this, action](const auto &response, const auto &error) {
+        auto query = request;
+        if (action == "List") query.insert("includeInactive", true);
+        invoke(this, source_, copy_, Workflow::planning, action, query, {}, [this, action, edit, notice](const auto &response, const auto &error) {
             busy_ = false;
             const auto result = response.value("result").toObject();
             status_->setText(responseMessage(response, error));
@@ -929,37 +1064,48 @@ private:
                 status_->setToolTip(basis_);
                 status_->setText(copy_("Working snapshot · %1", "Snapshot đang làm việc · %1").arg(basis_.left(12)));
                 if (action == "List") {
-                    const auto selected = catalog_->currentData().toString();
-                    catalog_->clear();
                     planningRecords_.clear();
                     for (const auto &item : result.value("records").toArray()) {
                         const auto record = item.toObject();
                         const auto id = record.value("id").toString();
                         planningRecords_.insert(id, record);
-                        catalog_->addItem(id + "  ·  " + record.value("title").toString(), id);
                     }
-                    if (catalog_->count())
-                        catalog_->setCurrentIndex(qMax(0, catalog_->findData(selected)));
                     rebuildRoadmap();
-                    if (!catalog_->count())
-                        status_->setText(copy_("No planning records. Select New to create one.",
-                                               "Chưa có hồ sơ kế hoạch. Chọn Thêm để tạo hồ sơ."));
-                } else {
-                    showRecord(result.value("record").toObject());
+                    if (!notice.isEmpty()) status_->setText(notice);
+                    else if (!catalog_->count()) {
+                        status_->setText(lifecycleView_->currentData().toBool()
+                            ? copy_("No archived or deleted records.", "Chưa có hồ sơ lưu trữ hoặc đã xóa.")
+                            : copy_("No working records. Select New to create one.",
+                                    "Chưa có hồ sơ đang làm việc. Chọn Thêm để tạo hồ sơ."));
+                    }
+                } else if (action == "Read" || action == "Save") {
+                    const auto lifecycle = result.value("lifecycle").toString("active");
+                    showRecord(result.value("record").toObject(), lifecycle);
+                    if (!loadedActive_) {
+                        tabs_->setCurrentIndex(2);
+                        status_->setText(lifecycleName(lifecycle));
+                    } else if (edit) {
+                        editing_ = true;
+                        tabs_->setCurrentIndex(0);
+                        title_->setFocus();
+                    }
                     history_->setPlainText(pretty({{"record", result.value("recordMeta")}, {"history", result.value("history")},
                                                    {"amendment", result.value("amendment")}, {"progress", result.value("progress")},
                                                    {"affectedEvidence", result.value("affectedEvidence")}}));
                     if (action == "Save") {
                         const auto id = id_->text();
-                        if (const auto index = catalog_->findData(id); index >= 0)
-                            catalog_->setItemText(index, id + "  ·  " + title_->text());
-                        else
-                            catalog_->addItem(id + "  ·  " + title_->text(), id);
-                        catalog_->setCurrentIndex(catalog_->findData(id));
                         planningRecords_.insert(id, result.value("record").toObject());
                         rebuildRoadmap();
+                        catalog_->setCurrentIndex(catalog_->findData(id));
                         status_->setText(copy_("Saved · %1", "Đã lưu · %1").arg(basis_));
                     }
+                } else {
+                    showRecord({});
+                    const auto record = result.value("record").toObject();
+                    const auto message = copy_("%1 · %2", "%1 · %2")
+                        .arg(record.value("title").toString(), lifecycleName(result.value("lifecycle").toString()));
+                    call("List", {}, false, message);
+                    return;
                 }
             } else if (action == "Save" && response.value("status") == "BLOCKED"
                        && response.value("reason").toString().contains("basis changed", Qt::CaseInsensitive)) {
@@ -981,11 +1127,13 @@ private:
     QString catalogBasis_;
     QJsonObject loaded_, originalForm_;
     bool editing_ = true, needsReview_ = false, showEditorActions_ = true;
+    bool loadedActive_ = true;
     bool busy_ = false;
     bool dirty_ = false;
     bool updating_ = false;
     QTabWidget *tabs_ = nullptr;
     QComboBox *catalog_ = nullptr;
+    QComboBox *lifecycleView_ = nullptr;
     QComboBox *kind_ = nullptr;
     QComboBox *state_ = nullptr;
     QLineEdit *id_ = nullptr;

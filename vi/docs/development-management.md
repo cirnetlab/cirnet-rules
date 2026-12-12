@@ -51,6 +51,37 @@ và không có origin. Tùy chọn khởi chạy Dashboard `--isolated-authoring
 phạm vi tương ứng. Giữ hồ sơ Context đã nhập ở trạng thái chuẩn bị và theo dõi
 [các cổng quản trị](#pilot-phase-7-và-các-cổng-quản-trị).
 
+### Lưu trữ, xóa mềm và khôi phục hồ sơ kế hoạch
+
+Nhấp phải vào lộ trình, mốc hoặc kế hoạch trong **Lộ trình và kế hoạch**.
+**Lưu trữ** đưa hồ sơ đã ngừng sử dụng ra khỏi danh sách làm việc. **Xóa
+mềm** đưa hồ sơ vào cùng danh sách khôi phục với trạng thái đã xóa. Các phiên
+bản, tiến độ và bằng chứng vẫn được lưu trong sổ quản lý. Chọn **Đã lưu trữ
+và đã xóa** để xem hồ sơ, rồi dùng **Khôi phục** để đưa hồ sơ về danh sách
+làm việc với trạng thái phê duyệt đã lưu.
+
+Hộp thoại xác nhận hiển thị hồ sơ, phiên bản và trạng thái đích. Lưu trữ và
+xóa bị chặn nếu còn hồ sơ con hoặc hồ sơ phụ thuộc đang hoạt động. Khôi phục
+yêu cầu hồ sơ cha và các hồ sơ được tham chiếu đang hoạt động. Xử lý các hồ
+sơ được liệt kê trước khi thử lại. Mỗi thao tác chỉ thêm một phiên bản cho hồ
+sơ đã chọn. Kế hoạch không hoạt động không thể cấp ngữ cảnh thực thi đã duyệt
+hoặc nhận tiến độ mới.
+
+Với CLI, gọi **PreviewLifecycle** với ID và thao tác, rồi gửi lại basis
+được trả về cùng ID và xác nhận của chủ dự án:
+
+```powershell
+'{"id":"plan-1","operation":"Archive"}' |
+    pwsh -NoProfile -File scripts/development-plan.ps1 -Action PreviewLifecycle -Repository $management
+'{"id":"plan-1","basis":"<basis from preview>","confirmOwner":true}' |
+    pwsh -NoProfile -File scripts/development-plan.ps1 -Action Archive -Repository $management
+```
+
+**Delete** và **Restore** nhận yêu cầu ghi có cùng cấu trúc. Gọi **List**
+với `{"includeInactive":true}` để thấy cả hồ sơ không còn hoạt động.
+**Read** hỗ trợ xem theo ID ở mọi trạng thái. Nếu basis của sổ quản lý hoặc
+Git thay đổi, xem trước lại thao tác trước khi xác nhận.
+
 ### Phát hành hồ sơ kế hoạch trên master
 
 Mã nguồn và hồ sơ phát triển dùng chung nhánh chuẩn `master`.
@@ -527,4 +558,4 @@ Các giai đoạn triển khai toolkit trước đây
 
 
 <!-- source: en/docs/development-management.md -->
-<!-- source-sha256: e577143e52f2b497706e59bf8208e5112f841f58f8d8f16ab1d3e8ab7639e1ab -->
+<!-- source-sha256: a4a7c9737f349bd941c87e8d660542e36c889d570547e403ea6a651dcac1dafd -->
